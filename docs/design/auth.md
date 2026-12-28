@@ -1,6 +1,6 @@
 # Design: login and project membership for the portal and API (D2)
 
-Status: options only. No code yet. Waiting for the owner's choice (see "Owner decision needed").
+Status: decided for the test phase (28 Dec 2026): no identity provider now; the owner's GitHub account is the only identity during testing; local only. See docs/decisions.md. Company SSO and per-person GitHub accounts come later. Dev identity code and T1-07 tests not built yet.
 
 ## Simple explanation (in Hindi)
 

@@ -77,3 +77,12 @@ The owner asked for every pending item that does not need the owner's input to b
 - Enabled for proof: ws_subnet (existing page), ws_instance (EC2), ws_eks_cluster (EKS).
 - Blocked types return 403 on the form API, not 400, because the policy refused them, not the input.
 - The web reads the catalog from the API without login. This is an exception to D4 and is local-only until D2 is answered.
+## Cursor use with SBE code: owner statement (28 Dec 2026)
+
+The owner states that the personal Cursor setup is approved for this use, and that all company approvals (client contract and company sign-off) are in place. Claude has not seen those documents. This statement is recorded as the owner's decision; the documents stay with the owner. The real SBE Terraform source is still not imported (I-1 open).
+## Login during the test phase: owner decision (28 Dec 2026)
+
+- No identity provider is needed now. Set up company SSO later, when the whole flow is done.
+- During testing, one identity is used: the owner's GitHub account (bsarkarlabs-stack). Other people get their own accounts later.
+- Scope: local only (APP_ENV=local, 127.0.0.1). Nothing is exposed outside the laptop until a real login (D2 option B or A) is built and tested (T1-07).
+- Not yet built: the dev identity code (current_user) and the T1-07 tests. They come next when the owner says go.

@@ -137,7 +137,7 @@ def test_request_in_another_project_is_refused_with_the_same_text_as_unknown(que
 
 
 def test_other_project_request_is_not_listed(queue: RequestQueue) -> None:
-    assert [r.id for r in queue.list_pending()] == ["req-0101"]
+    assert [r.id for r in queue.list_pending()] == ["req-0101", "req-0303"]
 
 
 def test_agent_may_not_set_code_ready_or_completed(queue: RequestQueue) -> None:
@@ -158,7 +158,7 @@ def test_failed_removes_workspace_and_is_not_claimable(queue: RequestQueue, work
     _, token = queue.claim("req-0101", "agent-a")
     queue.update_status("req-0101", token, RequestState.FAILED)
     assert workspaces.removed == ["req-0101"]
-    assert queue.list_pending() == []
+    assert "req-0101" not in [r.id for r in queue.list_pending()]
 
 
 def test_failed_clone_stores_nothing(clock: FakeClock, workspaces: FakeWorkspaces) -> None:

@@ -91,4 +91,18 @@ def demo_records() -> list[RequestRecord]:
             state=RequestState.PENDING,
             configuration={"vpc_id": "vpc-mock-01", "cidr_block": "10.10.4.0/24"},
         ),
+        RequestRecord(
+            id="req-0303",
+            project_id="proj-demo",
+            target_id="unified-uat",
+            summary="Mock: security group for the mock VPC",
+            state=RequestState.PENDING,
+            configuration={
+                "vpc_id": "vpc-mock-01",
+                "name": "demo-app-sg",
+                "description": "Demo security group (mock)",
+                "ingress_port": "443",
+                "ingress_cidr": "10.10.0.0/16",
+            },
+        ),
     ]

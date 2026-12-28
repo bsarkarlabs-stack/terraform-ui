@@ -82,7 +82,7 @@ def test_list_shows_only_requests_of_the_allowed_project(tmp_path: Path, source_
     with TestClient(create_app(_settings(tmp_path, str(source_repo))), base_url=LOCAL_BASE) as client:
         is_error, items = _call(client, "list_pending_requests", {})
     assert not is_error
-    assert [item["request_id"] for item in items] == ["req-0101"]
+    assert [item["request_id"] for item in items] == ["req-0101", "req-0303"]
 
 
 def test_claim_of_another_project_is_refused_with_the_generic_text(tmp_path: Path, source_repo: Path) -> None:
@@ -174,7 +174,7 @@ def test_clone_failure_leaves_no_folder_and_request_stays_pending(tmp_path: Path
     assert is_error
     assert "Git failed" in text or "Git could not run" in text
     assert not (work / "req-0101").exists()  # T2-06: nothing left after a failed clone
-    assert [item["request_id"] for item in pending] == ["req-0101"]
+    assert [item["request_id"] for item in pending] == ["req-0101", "req-0303"]
 
 
 def test_schema_tool_returns_the_form_of_an_enabled_type_only(tmp_path: Path, source_repo: Path) -> None:
