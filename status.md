@@ -79,6 +79,7 @@ Until D2 is answered: development uses the local-only identity (option D), and n
 | D12 | Cursor VS Code / Cursor extension panel | Browser portal first (owner decision) | Later |
 | D13 | Security headers (CSP, frame, referrer) in `next.config.ts` | Only needed before any non-local deployment | Before any deployment outside the laptop |
 | D14 | Pinned base image digests for Docker | Tags are pinned; digests need a registry check | Before deployment |
+| D15 | Hosting: where the stack runs | Decided for now: Docker Compose on the owner's laptop (db, api, web on 127.0.0.1). Decide later where it lives (managed Postgres, company cloud, or other). | Owner decides later |
 
 ## Remaining work that does not need a decision (in order)
 
