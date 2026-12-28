@@ -1,0 +1,46 @@
+# Phase M1: portal scaffold and first form
+
+Goal: a running portal (web, api, db) with one real form: private subnet in an existing UAT VPC. Nothing is written to AWS or Git in this phase.
+Blocked by: M0 exit check.
+
+## Scope
+
+- In: Docker Compose, PostgreSQL schema, project registry (SBE targets), read-only VPC data, subnet form, server-side validation, audit events.
+- Out: Cursor, Git commits, GitHub Actions, approval, apply.
+
+## Tasks
+
+- [ ] T-1.1 Repo layout: `web/` (Next.js + TypeScript), `api/` (FastAPI), `db/migrations/`, `docker-compose.yml`, `.env.example` (placeholders only)
+- [ ] T-1.2 Docker Compose: `web`, `api`, `db`; health checks; no host ports except web and api
+- [ ] T-1.3 DB schema and migrations: project, target, stack, request, approval (empty for now), conflict (empty for now), audit_event
+- [ ] T-1.4 Project registry file (YAML) for SBE: targets `unified-uat` and `client-staging`; placeholders for IDs; loaded at startup
+- [ ] T-1.5 Read-only AWS client (boto3) for VPCs, subnets, route tables; uses a profile with the read-only role; no write calls in code
+- [ ] T-1.6 API: `GET /projects`, `GET /targets/{id}/vpcs`, `GET /targets/{id}/vpcs/{vpc}/subnets`, `POST /requests` (subnet type)
+- [ ] T-1.7 Validation service: CIDR inside VPC CIDR, no overlap with existing subnets, AZ in region, route table belongs to VPC
+- [ ] T-1.8 Web form: VPC dropdown, CIDR, AZ, route table; shows API errors next to fields
+- [ ] T-1.9 Audit event on request creation (actor, request ID, target, outcome)
+- [ ] T-1.10 Authentication placeholder: user identity from header in local dev only; real SSO decision recorded as open item
+- [ ] T-1.11 Mark the UI clearly: "UAT read-only, nothing is deployed"
+
+## Tests
+
+- [ ] T1-01 Form lists only live UAT VPCs
+- [ ] T1-02 CIDR outside VPC CIDR: 400
+- [ ] T1-03 CIDR overlapping an existing subnet: 400
+- [ ] T1-04 AZ outside region: 400
+- [ ] T1-05 Browser sends VPC name; backend resolves account from registry
+- [ ] T1-06 Request stored as Pending with audit event
+- [ ] T1-07 Unauthorised user gets 403 on every endpoint
+- [ ] S-05 Form API: bad types, long strings, unknown fields return 400, not 500
+
+## Done when
+
+All T1 tests pass; unit and integration tests run in Docker Compose; `/code-review` run on the milestone diff.
+
+## Open items
+
+- SSO or other login method for the portal (owner decision)
+
+## Log
+
+(date, test ID, result, note)

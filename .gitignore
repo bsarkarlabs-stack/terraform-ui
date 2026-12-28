@@ -1,0 +1,28 @@
+# Terraform: state, plans, local provider cache, real variable values
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.plan
+crash.log
+*.tfvars
+!*.tfvars.example
+
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.cursor/mcp.json.local
+
+# Platform work areas (disposable clones, artifacts)
+work/
+artifacts/
+
+# Tooling
+node_modules/
+__pycache__/
+.venv/
+*.log
+.DS_Store
