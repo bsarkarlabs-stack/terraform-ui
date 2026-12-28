@@ -19,6 +19,12 @@ Allowed tools (from the architecture document, section 6.2). Add nothing without
 | `update_request_status` | Allowed transitions only | scoped write |
 | `get_deployment_result` | Sanitised run status | read |
 
+Status of the tools in code (28 Dec 2026, `api/app/mcp_server.py`):
+- Built: `server_status`, `list_pending_requests`, `claim_request`, `get_request_configuration`, `submit_code_diff`, `update_request_status` (only Pending or Failed by the agent), `get_terraform_schema` (from the pinned provider snapshot; enabled types only).
+- Not built: `get_project_context` (needs the project registry, D3), `get_aws_inventory` (needs I-2), `get_deployment_result` (M5).
+- Rules live in `api/app/services/request_queue.py` (scope, lease, expiry, transitions) and `api/app/services/workspace.py` (clone, diff, paths). Tool functions only call them.
+- `submit_code_diff` takes no diff or file list from the agent. The backend stages the clone and reads both.
+
 Never expose: shell execution, arbitrary file paths, raw secrets, AWS mutation, `terraform apply`, or workflow file edits.
 
 Implementation rules:
@@ -33,7 +39,7 @@ Cursor configuration (project file `.cursor/mcp.json`, committed without secrets
 {
   "mcpServers": {
     "sbe-infrastructure": {
-      "url": "http://localhost:8000/mcp",
+      "url": "http://127.0.0.1:8000/mcp/",
       "headers": { "Authorization": "Bearer ${env:SBE_MCP_TOKEN}" }
     }
   }

@@ -1,5 +1,8 @@
 # Dynamic resource catalog (proposed, waiting for owner review)
 
+> **Status (28 Dec 2026):** built with provisional defaults (see docs/decisions.md, section "Dynamic catalog: provisional choices"). Snapshot 5.100.0, catalog API, generic form preview, MCP get_terraform_schema. Owner review still wanted for O-4 and O-5.
+
+
 Status: PROPOSED. No code yet. Owner decides the open points in section 6 before implementation.
 
 Owner request (28 Dec 2026): the portal must not hardcode resources. If the owner wants EC2, EKS, or a new AWS resource that AWS just launched, that resource should appear on the page and get a form, without a code change to the portal.

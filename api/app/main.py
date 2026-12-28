@@ -8,7 +8,7 @@ from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 
 from app.mcp_server import build_mcp, mcp_lifespan, mount_mcp
-from app.routers import inventory, subnets
+from app.routers import catalog, inventory, subnets
 from app.services.request_queue import RequestQueue
 from app.services.workspace import Workspaces
 from app.settings import McpSettings
@@ -42,6 +42,7 @@ def create_app(settings: McpSettings | None = None, store: RequestStore | None =
     )
     app.include_router(inventory.router)
     app.include_router(subnets.router)
+    app.include_router(catalog.router)
     mount_mcp(app, mcp, cfg.token)
 
     @app.get("/health", tags=["system"])

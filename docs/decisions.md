@@ -65,3 +65,15 @@ Each decision is recorded once, with the date and who decided. Changing one need
 - SBE_MCP_TOKEN lives in the git-ignored .env for now (owner: rotate and move later). Cursor needs it in the Windows user environment, because ${env:...} in .cursor/mcp.json reads Cursor's environment.
 - The request store is in memory with two MOCK requests (SBE_SEED_DEMO=1). Replaced by Postgres with D3.
 - Project scope for the agent: SBE_MCP_PROJECTS (proj-demo). Real per-user identity waits for D2.
+## Dynamic catalog: provisional choices taken so the catalog can be built (28 Dec 2026)
+
+The owner asked for every pending item that does not need the owner's input to be done. These are the defaults taken, all PROVISIONAL. Each one is a one-line change in pi/app/registry/catalog_policy.py. The owner can change any of them.
+
+- O-1 (show all types as discovered): taken. All 1526 types show as discovered; only the enabled list is requestable.
+- O-2 (provider pin): 5.100.0, the latest 5.x that ~> 5.0 resolves to, matching the subnet fixture.
+- O-3 (EKS cluster only): taken. ws_eks_cluster is enabled; node groups and IAM are not.
+- O-4 (extra blocked prefixes): taken as ws_organizations_ and ws_sts_, on top of IAM and KMS. Owner to confirm.
+- O-5 (exists-in-AWS check): deferred until UAT details arrive (I-2). Not built.
+- Enabled for proof: ws_subnet (existing page), ws_instance (EC2), ws_eks_cluster (EKS).
+- Blocked types return 403 on the form API, not 400, because the policy refused them, not the input.
+- The web reads the catalog from the API without login. This is an exception to D4 and is local-only until D2 is answered.

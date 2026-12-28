@@ -94,5 +94,6 @@ def test_only_the_step_4_tools_are_exposed(monkeypatch: pytest.MonkeyPatch) -> N
             "get_request_configuration",
             "submit_code_diff",
             "update_request_status",
+            "get_terraform_schema",
         ]
     )

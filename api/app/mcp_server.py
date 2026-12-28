@@ -19,6 +19,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
 from app.domain.request_state import RequestState
+from app.registry.catalog import CatalogError, pinned_catalog
 from app.services.request_queue import RequestQueue
 from app.store.requests import RequestRecord
 
@@ -101,6 +102,17 @@ def build_mcp(queue: RequestQueue) -> FastMCP:
             "changed_files": list(record.changed_files),
             "diff_ref": record.diff_ref,
         }
+
+    @mcp.tool()
+    def get_terraform_schema(resource_type: str) -> dict[str, Any]:
+        """Form definition for an enabled AWS resource type: fields and required arguments.
+
+        Read from the pinned provider schema. Read-only.
+        """
+        try:
+            return pinned_catalog().form(resource_type)
+        except CatalogError as exc:
+            raise ValueError(str(exc)) from exc
 
     @mcp.tool()
     def update_request_status(

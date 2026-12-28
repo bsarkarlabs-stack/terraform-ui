@@ -175,3 +175,13 @@ def test_clone_failure_leaves_no_folder_and_request_stays_pending(tmp_path: Path
     assert "Git failed" in text or "Git could not run" in text
     assert not (work / "req-0101").exists()  # T2-06: nothing left after a failed clone
     assert [item["request_id"] for item in pending] == ["req-0101"]
+
+
+def test_schema_tool_returns_the_form_of_an_enabled_type_only(tmp_path: Path, source_repo: Path) -> None:
+    with TestClient(create_app(_settings(tmp_path, str(source_repo))), base_url=LOCAL_BASE) as client:
+        ok_error, form = _call(client, "get_terraform_schema", {"resource_type": "aws_instance"})
+        blocked_error, _ = _call(client, "get_terraform_schema", {"resource_type": "aws_iam_role"})
+        bad_error, _ = _call(client, "get_terraform_schema", {"resource_type": "aws_x; rm -rf /"})
+    assert not ok_error
+    assert {f["name"] for f in form["fields"]} >= {"ami", "instance_type", "subnet_id"}
+    assert blocked_error and bad_error  # T2-07 spirit: the agent reads only what the owner enabled

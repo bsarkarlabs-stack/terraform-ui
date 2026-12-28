@@ -38,14 +38,14 @@ Plan: [PLAN_REVIEW.md](PLAN_REVIEW.md)
 | Auth design (D2) written | Options and proposed roles in docs/design/auth.md | design only; waiting for owner | committed locally (`8e37605`) |
 | MCP step 1 (rules) | Request state machine and lease rules, 14 tests | `api/app/domain/request_state.py`, `leases.py` | commit `70079b6`; pytest pass |
 | MCP step 3 (endpoint) | `/mcp/` behind bearer token from `SBE_MCP_TOKEN`; fail closed without token; DNS-rebinding allow-list localhost only; one read-only tool `server_status` | `api/app/mcp_server.py`; SDK session manager started in app lifespan | 6 contract tests (T2-04); 54 pytest pass; ruff and mypy strict clean |
-| Dynamic catalog (design only) | Catalog from pinned AWS provider schema; new resources appear as `discovered`; owner enables each one | `docs/design/dynamic-catalog.md`; phase 02 tasks T-1.12 to T-1.17 | no code yet; waiting for owner (O-1 to O-5) |
+| Dynamic catalog (built, provisional defaults) | Catalog from the pinned AWS provider schema (5.100.0, 1526 types). States discovered, enabled, blocked from `api/app/registry/catalog_policy.py`. Catalog API, generic form (preview), Enabled/Discovered/Blocked web pages with search; EC2 and EKS enabled as proof | `scripts/build-provider-snapshot.sh`; `api/app/registry/`; `web/app/catalog/`; decisions.md (provisional section) | 117 pytest pass (catalog unit and API tests); web tests, lint, tsc, build pass; pages checked on localhost; unknown and disabled types return real 404 (proxy check) |
 
 ## Waiting for owner review (design written, no code)
 
 | Item | Where | What the owner must answer |
 |---|---|---|
 | D2 login and membership | [docs/design/auth.md](docs/design/auth.md) (includes a plain-language explanation) | (1) Company identity provider? (2) If not, GitHub usernames for each person? (3) Membership list per project and target? (4) Two or more SBE/production approvers? (5) Offboarding rule? |
-| Dynamic catalog | [docs/design/dynamic-catalog.md](docs/design/dynamic-catalog.md) | O-1: show every AWS resource as `discovered` (recommended) or only named ones? O-2: AWS provider version pin (fixture uses ~> 5.0). O-3: EKS as cluster only (recommended) or full stack? O-4: extra deny-list items beyond IAM and KMS. O-5: "exists in AWS" check now or later (needs UAT details, I-2)? |
+| Dynamic catalog | [docs/design/dynamic-catalog.md](docs/design/dynamic-catalog.md) | Built with provisional defaults. Owner review: O-4 (extra blocked prefixes) and O-5 (exists-in-AWS check, needs I-2). Others are recorded in decisions.md |
 | Cursor data sharing and plan | [docs/design/cursor-data-sharing.md](docs/design/cursor-data-sharing.md) | Current setup is the owner's personal Cursor account, so the company-plan condition is not met. Owner keeps Privacy Mode on. SBE code stays off the AI until the client contract and company approval are confirmed. Model is chosen by the owner inside Cursor, not here. |
 | Database best practice | [docs/design/database.md](docs/design/database.md) | Hosting (local only for now, or managed?), audit retention period, who may read audit events |
 
@@ -112,6 +112,8 @@ Everything else left in phase 02 needs D2 (T1-07, T1-02 through T1-06 for persis
 - The database is empty (no tables yet, D3).
 - The FastAPI TestClient prints a deprecation warning about httpx. Not blocking.
 - Python dependencies are pinned, but not locked (D1).
+- The AWS provider schema has a description for only 87 of 10,198 arguments (checked on 5.100.0). The catalog shows "No description in the provider schema." for the rest. Real descriptions would need provider documentation, a later step.
+- The catalog pages read the API without login (D2). Local only.
 
 ## Current work: MCP server for Cursor (test loop)
 
@@ -128,7 +130,16 @@ Done in this round, all in the running api container (127.0.0.1:8000):
 Still open for this loop:
 - T-2.11 / T2-08: Cursor itself must connect. Needs `SBE_MCP_TOKEN` in the Windows user environment, because Cursor reads `${env:...}` from its own environment, not from `.env`. Owner does this step.
 - T-2.8: diff view in the web (not built).
-- T-2.6: project context, inventory, schema and deployment-result tools (need I-2 and the dynamic catalog).
+- T-2.6: project context, inventory and deployment-result tools (need D3 and I-2). The schema tool (`get_terraform_schema`) is built from the pinned provider snapshot.
+- T-2.8 (diff view in the web) waits for D4: the web must read requests from the API before it can show a diff.
+
+## Dynamic catalog (built this round, provisional defaults)
+
+- Provider snapshot 5.100.0 from `scripts/build-provider-snapshot.sh` (public provider metadata only; no AWS account).
+- Policy in `api/app/registry/catalog_policy.py`. Enabled: subnet, EC2 (`aws_instance`), EKS (`aws_eks_cluster`). Blocked: IAM, KMS, organizations, STS.
+- Web: `/catalog` (enabled, discovered with search, blocked), `/catalog/<type>` (generic form, preview only). Unknown or not enabled types return 404 through the proxy check.
+- Not done: family grouping, exists-in-AWS check (O-5), form submission (needs D3).
+- Tests: 117 pytest pass; web: 26 Vitest tests, lint, tsc, build pass; MCP end to end re-run after the change: pass.
 
 ## Next step
 

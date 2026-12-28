@@ -47,6 +47,9 @@ services:
     build:
       context: ./web
     restart: unless-stopped
+    environment:
+      # Server-side only: the catalog pages read the API over the compose network.
+      API_BASE_URL: http://api:8000
     depends_on:
       - api
     ports:
