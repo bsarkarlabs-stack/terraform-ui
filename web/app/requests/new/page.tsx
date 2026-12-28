@@ -2,9 +2,12 @@ import { Streamed } from "@/components/Streamed";
 import { UnknownOrForbidden } from "@/components/ApiStates";
 import { NewChangeForm } from "@/components/NewChangeForm";
 import { EmptyState, ErrorState, PageHeader } from "@/components/ui";
+import { listSelector, type SelectorOption } from "@/lib/api/inventory";
 import { listTargets } from "@/lib/api/projects";
 import { fetchCatalog, fetchResourceForm } from "@/lib/catalog-api";
 import { resolveProject } from "@/lib/project-session";
+import { selectorKindFor, type SelectorKind } from "@/lib/selector-fields";
+import type { SelectorValues } from "@/components/NewChangeForm";
 
 type SearchParams = Promise<{ project?: string; target?: string; type?: string }>;
 
@@ -39,6 +42,22 @@ async function NewChangeContent({ searchParams }: { searchParams: SearchParams }
   const target = targets.data.find((t) => t.key === targetParam) ?? targets.data[0];
   const resourceType = enabledTypes.find((i) => i.resource_type === typeParam) ?? enabledTypes[0];
   const form = resourceType ? await fetchResourceForm(resourceType.resource_type) : null;
+  const formReady = form && form.ok && target && resourceType ? form.data : null;
+
+  // Selectors replace typed IDs where a selector exists (D.10-3). Values come from the API's inventory only.
+  const kinds = formReady
+    ? [...new Set(formReady.fields.map((f) => selectorKindFor(f.name)).filter((k): k is SelectorKind => k !== null))]
+    : [];
+  const selectorResults = target
+    ? await Promise.all(kinds.map((kind) => listSelector(slug, target.key, kind)))
+    : [];
+  const selectors: SelectorValues = {};
+  kinds.forEach((kind, index) => {
+    const result = selectorResults[index];
+    const options: SelectorOption[] | null = result?.ok ? result.data.options : null;
+    selectors[kind] = options;
+  });
+
 
   return (
     <>
@@ -91,7 +110,13 @@ async function NewChangeContent({ searchParams }: { searchParams: SearchParams }
       ) : (
         <section aria-labelledby="change-form">
           <h2 id="change-form">Change details</h2>
-          <NewChangeForm slug={slug} targetKey={target.key} targetLabel={`${target.label} (${target.environment})`} form={form.data} />
+          <NewChangeForm
+            slug={slug}
+            targetKey={target.key}
+            targetLabel={`${target.label} (${target.environment})`}
+            form={form.data}
+            selectors={selectors}
+          />
         </section>
       )}
     </>
