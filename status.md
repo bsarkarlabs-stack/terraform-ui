@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-28 (session date)
 Repo: https://github.com/bsarkarlabs-stack/terraform-ui (private, `main`)
-Latest pushed commit: `fbedf80` (fixes, docs gating, status)
+Latest pushed commit: `bea2b29` (API tests T1-01/T1-05, security headers, auth design, status)
 
 ## How this file is used
 
@@ -77,7 +77,7 @@ Until D2 is answered: development uses the local-only identity (option D), and n
 | # | Item | Status |
 |---|---|---|
 | R1 | Browser visual check of every web page (DoD item 5): empty, error and happy states | Not done. Needs a browser check tool; HTML and HTTP checks only so far |
-| R2 | Push local commits (`8e37605` and the next ones) to GitHub | Waiting for owner approval |
+| R2 | Push local commits to GitHub | Done: pushed through `bea2b29` |
 
 Everything else left in phase 02 needs D2 (T1-07, T1-02 through T1-06 for persisted requests), D3 (T1-06), or the owner's inputs. See the deferred list.
 
