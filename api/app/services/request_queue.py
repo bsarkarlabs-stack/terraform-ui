@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
@@ -56,6 +57,9 @@ class RequestQueue:
         self._clock = clock
         self._max_attempts = max_attempts
         self._heartbeat_timeout = heartbeat_timeout
+        # Serializes claim, submit, status change and sweep inside one API process. Across processes the
+        # store's compare-and-set and lease fencing still decide the winner.
+        self._lock = threading.RLock()
 
     # --- reads -------------------------------------------------------------
 
@@ -86,6 +90,10 @@ class RequestQueue:
     # --- writes ------------------------------------------------------------
 
     def claim(self, request_id: str, holder: str) -> tuple[RequestRecord, str]:
+        with self._lock:
+            return self._claim(request_id, holder)
+
+    def _claim(self, request_id: str, holder: str) -> tuple[RequestRecord, str]:
         if not HOLDER_PATTERN.fullmatch(holder):
             raise ValueError("holder must be 1 to 64 letters, digits, dots, dashes or underscores.")
         now = self._clock()
@@ -133,6 +141,10 @@ class RequestQueue:
         return record
 
     def submit_code_diff(self, request_id: str, token: str) -> RequestRecord:
+        with self._lock:
+            return self._submit_code_diff(request_id, token)
+
+    def _submit_code_diff(self, request_id: str, token: str) -> RequestRecord:
         now = self._clock()
         record = self._sweep(self._scoped(request_id), now)
         require_active(record.lease, token, now)
@@ -144,6 +156,10 @@ class RequestQueue:
         return self._store.put(updated)
 
     def update_status(self, request_id: str, token: str, target: RequestState) -> RequestRecord:
+        with self._lock:
+            return self._update_status(request_id, token, target)
+
+    def _update_status(self, request_id: str, token: str, target: RequestState) -> RequestRecord:
         if target not in AGENT_TARGET_STATES:
             raise ValueError("The agent may set only Pending or Failed. Other states are set by the platform.")
         now = self._clock()
@@ -162,12 +178,21 @@ class RequestQueue:
            until its lease expires, so a slow agent is never robbed of work it is still doing.
         3. Clone folders that no active claim owns (left after a crash) are removed. Diffs are never removed.
         """
+        with self._lock:
+            return self._sweep_all_locked()
+
+    def _sweep_all_locked(self) -> dict[str, int]:
         now = self._clock()
         recovered = 0
         for record in self._store.list_all():
-            if is_expired_claim(record.state, record.lease, now):
+            if not is_expired_claim(record.state, record.lease, now):
+                continue
+            try:
                 self._sweep(record, now)
-                recovered += 1
+            except StoreConflict:
+                # Another sweeper or a new claim changed this request first. That writer owns it now.
+                continue
+            recovered += 1
         lost = self._store.mark_lost_sessions(now - self._heartbeat_timeout)
         owned = {
             record.id
@@ -194,7 +219,10 @@ class RequestQueue:
         After the last allowed attempt it becomes Failed instead, so no retry loop can start (B.6)."""
         if not is_expired_claim(record.state, record.lease, now):
             return record
-        self._workspaces.remove(record.id)
         next_state = RequestState.FAILED if record.attempts >= self._max_attempts else RequestState.PENDING
         released = record.with_changes(state=next_state, lease=None, workspace=None)
-        return self._store.put(released)
+        # Write the state first. The compare-and-set refuses a stale record (StoreConflict), so a sweeper that
+        # lost the race never deletes a clone that belongs to someone else. Only the winner removes the clone.
+        saved = self._store.put(released)
+        self._workspaces.remove(record.id)
+        return saved
