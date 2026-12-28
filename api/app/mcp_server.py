@@ -9,6 +9,7 @@ Fail closed: if SBE_MCP_TOKEN is not set, every request to the MCP endpoint gets
 
 from __future__ import annotations
 
+import functools
 import hmac
 from collections.abc import AsyncIterator, Awaitable, Callable, MutableMapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
@@ -20,6 +21,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 
 from app.domain.request_state import RequestState
 from app.registry.catalog import CatalogError, pinned_catalog
+from app.services.activity import ActivityLog
 from app.services.request_queue import RequestQueue
 from app.store.requests import RequestRecord
 
@@ -44,7 +46,42 @@ def _summary(record: RequestRecord) -> dict[str, Any]:
     }
 
 
-def build_mcp(queue: RequestQueue) -> FastMCP:
+def _brief(result: Any) -> str:
+    """Short, safe summary of a successful result for the activity log. Never tokens or values."""
+    if isinstance(result, list):
+        return f"{len(result)} item(s)"
+    if isinstance(result, dict):
+        if "state" in result:
+            return f"state={result['state']}"
+        if "resource_type" in result:
+            return f"fields={len(result.get('fields', []))}"
+        if "configuration" in result:
+            return f"keys={len(result['configuration'])}"
+    return "done"
+
+
+def _audited(tool: str, activity: ActivityLog) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """Write one activity line per call: ok or refused. The original error text is safe by design."""
+
+    def wrap(fn: Callable[..., Any]) -> Callable[..., Any]:
+        @functools.wraps(fn)
+        def inner(*args: Any, **kwargs: Any) -> Any:
+            request_id = kwargs.get("request_id") or kwargs.get("resource_type")
+            holder = kwargs.get("holder")
+            try:
+                result = fn(*args, **kwargs)
+            except Exception as exc:
+                activity.record(tool, request_id, holder, "refused", str(exc))
+                raise
+            activity.record(tool, request_id, holder, "ok", _brief(result))
+            return result
+
+        return inner
+
+    return wrap
+
+
+def build_mcp(queue: RequestQueue, activity: ActivityLog) -> FastMCP:
     # Stateless, plain JSON replies: the simplest mode for one local client (Cursor).
     # streamable_http_path="/" because the app is mounted at /mcp.
     # DNS-rebinding protection stays on. Only localhost hosts are allowed, because the
@@ -67,11 +104,13 @@ def build_mcp(queue: RequestQueue) -> FastMCP:
         return {"server": SERVER_NAME, "status": "ok"}
 
     @mcp.tool()
+    @_audited("list_pending_requests", activity)
     def list_pending_requests() -> list[dict[str, Any]]:
         """List requests in this agent's projects that can be claimed now. Ids and summaries only."""
         return [_summary(record) for record in queue.list_pending()]
 
     @mcp.tool()
+    @_audited("claim_request", activity)
     def claim_request(request_id: str, holder: str) -> dict[str, Any]:
         """Claim a request. Returns lease_token (shown once: keep it), the workspace folder name and the lease expiry.
 
@@ -88,12 +127,14 @@ def build_mcp(queue: RequestQueue) -> FastMCP:
         }
 
     @mcp.tool()
+    @_audited("get_request_configuration", activity)
     def get_request_configuration(request_id: str, lease_token: str) -> dict[str, Any]:
         """Return the request's configuration (form values only). Needs the active lease token."""
         record = queue.get_configuration(request_id, lease_token)
         return {"request_id": record.id, "target_id": record.target_id, "configuration": record.configuration}
 
     @mcp.tool()
+    @_audited("submit_code_diff", activity)
     def submit_code_diff(request_id: str, lease_token: str) -> dict[str, Any]:
         """Submit the changes made in the workspace. The platform reads the diff itself. Nothing is committed."""
         record = queue.submit_code_diff(request_id, lease_token)
@@ -104,6 +145,7 @@ def build_mcp(queue: RequestQueue) -> FastMCP:
         }
 
     @mcp.tool()
+    @_audited("get_terraform_schema", activity)
     def get_terraform_schema(resource_type: str) -> dict[str, Any]:
         """Form definition for an enabled AWS resource type: fields and required arguments.
 
@@ -115,6 +157,7 @@ def build_mcp(queue: RequestQueue) -> FastMCP:
             raise ValueError(str(exc)) from exc
 
     @mcp.tool()
+    @_audited("update_request_status", activity)
     def update_request_status(
         request_id: str,
         lease_token: str,

@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 
 from app.mcp_server import build_mcp, mcp_lifespan, mount_mcp
 from app.routers import catalog, inventory, subnets
+from app.services.activity import ActivityLog
 from app.services.request_queue import RequestQueue
 from app.services.workspace import Workspaces
 from app.settings import McpSettings
@@ -31,7 +32,7 @@ def create_app(settings: McpSettings | None = None, store: RequestStore | None =
         allowed_projects=cfg.projects,
         lease_ttl=cfg.lease_ttl,
     )
-    mcp = build_mcp(queue)
+    mcp = build_mcp(queue, ActivityLog(cfg.work_dir))
     app = FastAPI(
         title="SBE Terraform Platform API",
         version="0.1.0",

@@ -139,6 +139,7 @@ Still open for this loop:
 - Policy in `api/app/registry/catalog_policy.py`. Enabled: subnet, EC2 (`aws_instance`), EKS (`aws_eks_cluster`). Blocked: IAM, KMS, organizations, STS.
 - Web: `/catalog` (enabled, discovered with search, blocked), `/catalog/<type>` (generic form, preview only). Unknown or not enabled types return 404 through the proxy check.
 - Not done: family grouping, exists-in-AWS check (O-5), form submission (needs D3).
+- Visibility in Cursor: every MCP call adds one line to `work/_activity.log` (time, tool, request id, holder, ok or refused, short detail; never tokens or diffs). Keep that file open in Cursor to watch calls live. Calls rejected by the tool's own schema (for example a state other than Pending or Failed) are not logged yet.
 - Tests: 117 pytest pass; web: 26 Vitest tests, lint, tsc, build pass; MCP end to end re-run after the change: pass.
 
 ## Next step

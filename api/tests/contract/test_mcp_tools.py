@@ -185,3 +185,23 @@ def test_schema_tool_returns_the_form_of_an_enabled_type_only(tmp_path: Path, so
     assert not ok_error
     assert {f["name"] for f in form["fields"]} >= {"ami", "instance_type", "subnet_id"}
     assert blocked_error and bad_error  # T2-07 spirit: the agent reads only what the owner enabled
+
+
+def test_every_call_is_logged_for_cursor_without_the_token(tmp_path: Path, source_repo: Path) -> None:
+    # Visibility: each MCP call adds one line to work/_activity.log (owner keeps it open in Cursor).
+    # The lease token and the diff never go into the log.
+    work = tmp_path / "work"
+    with TestClient(create_app(_settings(tmp_path, str(source_repo))), base_url=LOCAL_BASE) as client:
+        _call(client, "claim_request", {"request_id": "req-0202", "holder": "agent-a"})
+        _, claimed = _call(client, "claim_request", {"request_id": "req-0101", "holder": "agent-a"})
+        _call(
+            client,
+            "update_request_status",
+            {"request_id": "req-0101", "lease_token": claimed["lease_token"], "target_state": "Pending"},
+        )
+    text = (work / "_activity.log").read_text(encoding="utf-8")
+    assert "claim_request | req-0202 | agent-a | refused |" in text
+    assert "claim_request | req-0101 | agent-a | ok | state=Claimed" in text
+    assert "update_request_status | req-0101 | - | ok | state=Pending" in text
+    assert claimed["lease_token"] not in text
+    assert TOKEN not in text
