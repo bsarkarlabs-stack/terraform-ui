@@ -3,12 +3,20 @@ import { ForbiddenState, UnknownOrForbidden } from "@/components/ApiStates";
 import { Streamed } from "@/components/Streamed";
 import { EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
 import { listAudit } from "@/lib/api/audit-and-connections";
+import { auditFilterParams, parseAuditFilters } from "@/lib/audit-filters";
 import { resolveProject } from "@/lib/project-session";
 
-type SearchParams = Promise<{ project?: string; outcome?: string; page?: string }>;
+type SearchParams = Promise<{
+  project?: string;
+  outcome?: string;
+  action?: string;
+  request?: string;
+  from?: string;
+  to?: string;
+  page?: string;
+}>;
 
 const PAGE_SIZE = 50;
-const OUTCOMES = ["all", "ok", "refused"] as const;
 
 // Who did what in the project. Refused actions are kept too (B.8). Admins and auditors read it (C7-3).
 export default function AuditPage(props: Parameters<typeof AuditContent>[0]) {
@@ -20,18 +28,25 @@ export default function AuditPage(props: Parameters<typeof AuditContent>[0]) {
 }
 
 async function AuditContent({ searchParams }: { searchParams: SearchParams }) {
-  const { project: raw, outcome: rawOutcome, page: rawPage } = await searchParams;
-  const resolved = await resolveProject(raw);
+  const query = await searchParams;
+  const resolved = await resolveProject(query.project);
   if (resolved.kind === "unavailable") return <ErrorState title="The platform API is not reachable. Try again in a moment." />;
   if (resolved.kind === "unknown") return <UnknownOrForbidden id={resolved.id} />;
   if (resolved.kind === "none") return <EmptyState title="You are not in any project yet">Ask a project admin to add you.</EmptyState>;
 
   const slug = resolved.project.slug;
-  const outcome = (OUTCOMES as readonly string[]).includes(rawOutcome ?? "") ? (rawOutcome as string) : "all";
-  const page = Math.max(1, Number.parseInt(rawPage ?? "1", 10) || 1);
+  // Invalid filter values are dropped here (see parseAuditFilters), so the form shows what is really applied.
+  const filters = parseAuditFilters({
+    outcome: query.outcome,
+    action: query.action,
+    request: query.request,
+    from: query.from,
+    to: query.to,
+  });
+  const page = Math.max(1, Number.parseInt(query.page ?? "1", 10) || 1);
   // One extra row tells us whether a next page exists.
   const listed = await listAudit(slug, {
-    outcome: outcome === "all" ? undefined : outcome,
+    ...filters,
     offset: (page - 1) * PAGE_SIZE,
     limit: PAGE_SIZE + 1,
   });
@@ -42,7 +57,13 @@ async function AuditContent({ searchParams }: { searchParams: SearchParams }) {
   }
   const hasNext = listed.data.length > PAGE_SIZE;
   const rows = listed.data.slice(0, PAGE_SIZE);
-  const base = `/audit?project=${encodeURIComponent(slug)}&outcome=${outcome}`;
+  // Paging keeps every filter, so Next and Previous show the same filtered list.
+  const pageHref = (target: number) => {
+    const params = auditFilterParams(filters);
+    params.set("project", slug);
+    params.set("page", String(target));
+    return `/audit?${params.toString()}`;
+  };
 
   return (
     <>
@@ -55,11 +76,27 @@ async function AuditContent({ searchParams }: { searchParams: SearchParams }) {
         <input type="hidden" name="project" value={slug} />
         <div className="field" style={{ maxWidth: 260 }}>
           <label htmlFor="f-outcome">Outcome</label>
-          <select id="f-outcome" name="outcome" defaultValue={outcome}>
+          <select id="f-outcome" name="outcome" defaultValue={filters.outcome ?? "all"}>
             <option value="all">All</option>
-            <option value="ok">OK</option>
-            <option value="refused">Refused</option>
+            <option value="allowed">Allowed</option>
+            <option value="denied">Denied</option>
           </select>
+        </div>
+        <div className="field" style={{ maxWidth: 260 }}>
+          <label htmlFor="f-action">Action</label>
+          <input id="f-action" name="action" type="text" maxLength={64} defaultValue={filters.action ?? ""} placeholder="for example access.denied" />
+        </div>
+        <div className="field" style={{ maxWidth: 260 }}>
+          <label htmlFor="f-request">Request code</label>
+          <input id="f-request" name="request" type="text" maxLength={32} defaultValue={filters.requestCode ?? ""} placeholder="for example req-0101" />
+        </div>
+        <div className="field" style={{ maxWidth: 260 }}>
+          <label htmlFor="f-from">From date</label>
+          <input id="f-from" name="from" type="date" defaultValue={filters.since?.slice(0, 10) ?? ""} />
+        </div>
+        <div className="field" style={{ maxWidth: 260 }}>
+          <label htmlFor="f-to">To date</label>
+          <input id="f-to" name="to" type="date" defaultValue={filters.until?.slice(0, 10) ?? ""} />
         </div>
         <p>
           <button className="btn secondary" type="submit">
@@ -101,7 +138,7 @@ async function AuditContent({ searchParams }: { searchParams: SearchParams }) {
                       )}
                     </td>
                     <td>
-                      <span className={`badge ${e.outcome === "ok" ? "good" : "bad"}`}>{e.outcome}</span>
+                      <span className={`badge ${e.outcome === "allowed" ? "good" : "bad"}`}>{e.outcome}</span>
                     </td>
                   </tr>
                 ))}
@@ -109,9 +146,9 @@ async function AuditContent({ searchParams }: { searchParams: SearchParams }) {
             </table>
           </TableWrap>
           <nav aria-label="Pages" style={{ display: "flex", gap: 12, marginTop: 12 }}>
-            {page > 1 && <Link href={`${base}&page=${page - 1}`}>Previous page</Link>}
+            {page > 1 && <Link href={pageHref(page - 1)}>Previous page</Link>}
             <span className="hint">Page {page}</span>
-            {hasNext && <Link href={`${base}&page=${page + 1}`}>Next page</Link>}
+            {hasNext && <Link href={pageHref(page + 1)}>Next page</Link>}
           </nav>
         </>
       )}
