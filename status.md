@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-28 (session date)
 Repo: https://github.com/bsarkarlabs-stack/terraform-ui (private, `main`)
-Latest pushed commit: see the git log (the `/docs` and pending-fix commit is listed below once pushed)
+Latest pushed commit: `fbedf80` (fixes, docs gating, status)
 
 ## How this file is used
 
