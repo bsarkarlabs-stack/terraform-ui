@@ -128,7 +128,7 @@ Done in this round, all in the running api container (127.0.0.1:8000):
 - Tests: 100 pytest pass; ruff and mypy strict clean.
 
 Still open for this loop:
-- T-2.11 / T2-08: Cursor itself must connect. Needs `SBE_MCP_TOKEN` in the Windows user environment, because Cursor reads `${env:...}` from its own environment, not from `.env`. Owner does this step.
+- T-2.11 / T2-08: partly done. `SBE_MCP_TOKEN` is set in the Windows user environment (value from `.env`, not printed). A fresh process gets 200 with the token and 401 with a wrong one. Still manual: fully quit and reopen Cursor, open this repo, and confirm the `sbe-infrastructure` server shows its 7 tools (not 401).
 - T-2.8: diff view in the web (not built).
 - T-2.6: project context, inventory and deployment-result tools (need D3 and I-2). The schema tool (`get_terraform_schema`) is built from the pinned provider snapshot.
 - T-2.8 (diff view in the web) waits for D4: the web must read requests from the API before it can show a diff.
