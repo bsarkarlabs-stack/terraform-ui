@@ -1,0 +1,122 @@
+"""Discovery connection detail rules (phase 02d, D.1). Pure validation: no database, no network, no subprocess.
+
+- D1-1 AWS account connection detail: read role reference, region label and environment. A 12-digit account ID is
+  refused in every field, and an ARN is refused as a role reference. A role reference is a short name only.
+- D1-2 Repository connection detail: repository reference (owner/name) and default branch. The source is the local
+  path in SBE_SOURCE_REPO. A URL or an SSH address is refused, because the GitHub connection is not part of this
+  stage. The public view never returns the local path.
+- D1-3 SBE_DISCOVERY_MINUTES is read once in app/config.py (0 disables the scheduled discovery).
+
+Error messages name the field and the reason, never the rejected value, so an account ID is not echoed into logs or
+responses.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Final
+
+from app.db.schema import ENVIRONMENTS
+from app.integrations.aws_discovery import DiscoveryConfigError, validate_region, validate_role_ref
+
+_ACCOUNT_ID_ANYWHERE: Final = re.compile(r"\d{12}")
+_REPO_REF_RE: Final = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
+_BRANCH_RE: Final = re.compile(r"[A-Za-z0-9._/-]{1,120}")
+# A URL (scheme://...) or an SSH address (user@host:path) is a remote source, which this stage does not connect.
+_REMOTE_SOURCE_RE: Final = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://|[^/\\]+@[^/\\]+:")
+
+
+class ConnectionDetailError(ValueError):
+    """A connection detail is refused. `field` names the input; the message never contains the value."""
+
+    def __init__(self, field_name: str, reason: str) -> None:
+        super().__init__(f"{field_name}: {reason}")
+        self.field = field_name
+        self.reason = reason
+
+
+def _refuse_account_id(field_name: str, value: str | None) -> None:
+    if value is not None and _ACCOUNT_ID_ANYWHERE.search(value) is not None:
+        raise ConnectionDetailError(field_name, "an AWS account ID is not allowed here; use a reference name")
+
+
+@dataclass(frozen=True)
+class AwsAccountConnectionDetail:
+    read_role_ref: str | None
+    region_label: str
+    environment: str
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        read_role_ref: str | None,
+        region_label: str,
+        environment: str,
+    ) -> AwsAccountConnectionDetail:
+        _refuse_account_id("read_role_ref", read_role_ref)
+        _refuse_account_id("region_label", region_label)
+        _refuse_account_id("environment", environment)
+        if read_role_ref is not None:
+            try:
+                validate_role_ref(read_role_ref)
+            except DiscoveryConfigError as exc:
+                raise ConnectionDetailError("read_role_ref", "use a short reference name, not an ARN") from exc
+        try:
+            validate_region(region_label)
+        except DiscoveryConfigError as exc:
+            raise ConnectionDetailError("region_label", "must look like an AWS region name") from exc
+        if environment not in ENVIRONMENTS:
+            raise ConnectionDetailError("environment", f"must be one of: {', '.join(ENVIRONMENTS)}")
+        return cls(read_role_ref=read_role_ref, region_label=region_label, environment=environment)
+
+    def public(self) -> dict[str, str | None]:
+        return {
+            "read_role_ref": self.read_role_ref,
+            "region_label": self.region_label,
+            "environment": self.environment,
+        }
+
+
+def local_source_path(source_repo: str | None) -> Path | None:
+    """SBE_SOURCE_REPO as an absolute local path. Unset or blank means no source. A URL or SSH address is refused."""
+    if source_repo is None or not source_repo.strip():
+        return None
+    value = source_repo.strip()
+    if _REMOTE_SOURCE_RE.search(value) is not None:
+        raise ConnectionDetailError("source_repo", "only a local path is connected in this stage")
+    path = Path(value)
+    if not path.is_absolute():
+        raise ConnectionDetailError("source_repo", "the local path must be absolute")
+    return path
+
+
+def source_repo_from_environ(environ: Mapping[str, str]) -> str | None:
+    """The raw SBE_SOURCE_REPO value. Validation happens in `local_source_path`."""
+    return environ.get("SBE_SOURCE_REPO")
+
+
+@dataclass(frozen=True)
+class RepositoryConnectionDetail:
+    repo_ref: str
+    default_branch: str
+    source_path: Path | None = field(default=None, repr=False)
+
+    @classmethod
+    def create(cls, *, repo_ref: str, default_branch: str, source_repo: str | None) -> RepositoryConnectionDetail:
+        _refuse_account_id("repo_ref", repo_ref)
+        _refuse_account_id("default_branch", default_branch)
+        if _REPO_REF_RE.fullmatch(repo_ref) is None:
+            raise ConnectionDetailError("repo_ref", "use owner/name")
+        if _BRANCH_RE.fullmatch(default_branch) is None or default_branch.startswith("-") or ".." in default_branch:
+            raise ConnectionDetailError("default_branch", "use a plain branch name")
+        if default_branch.endswith(("/", ".")):
+            raise ConnectionDetailError("default_branch", "use a plain branch name")
+        return cls(repo_ref=repo_ref, default_branch=default_branch, source_path=local_source_path(source_repo))
+
+    def public(self) -> dict[str, str]:
+        """Sanitized view: the reference and the branch only. The local source path is never included."""
+        return {"repo_ref": self.repo_ref, "default_branch": self.default_branch}

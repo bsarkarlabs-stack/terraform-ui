@@ -11,21 +11,39 @@
 | SBE_HEARTBEAT_TIMEOUT_SECONDS  | Session is `lost` after this many seconds without heartbeat    | 120            |
 | SBE_SWEEP_SECONDS              | Recovery loop interval                                         | 15             |
 | SBE_MAX_ATTEMPTS               | Claims per request before it is Failed (bounded retries)       | 3              |
+| SBE_DISCOVERY_MINUTES          | Scheduled discovery interval per target; 0 disables it, else 1 to 10080 | 60    |
 """
 
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from datetime import timedelta
 
 AUTH_MODES = ("none", "local_test", "oidc")
 STORE_MODES = ("postgres", "memory")
 NON_PRODUCTION_ENVS = ("local", "test")
+DISCOVERY_MINUTES_DEFAULT = 60
+DISCOVERY_MINUTES_MAX = 10080  # one week
+_WHOLE_NUMBER_RE = re.compile(r"[0-9]{1,6}")
 
 
 class ConfigError(RuntimeError):
     """Raised at startup for an unsafe or incomplete configuration. The message names the variable."""
+
+
+def parse_discovery_minutes(raw: str) -> int:
+    """SBE_DISCOVERY_MINUTES: 0 disables the schedule; otherwise 1 to 10080 minutes. Blank means the default."""
+    text = raw.strip()
+    if not text:
+        return DISCOVERY_MINUTES_DEFAULT
+    if _WHOLE_NUMBER_RE.fullmatch(text) is None:
+        raise ConfigError("SBE_DISCOVERY_MINUTES must be a whole number of minutes (0 disables the schedule).")
+    minutes = int(text)
+    if minutes != 0 and not 1 <= minutes <= DISCOVERY_MINUTES_MAX:
+        raise ConfigError(f"SBE_DISCOVERY_MINUTES must be 0 (disabled) or between 1 and {DISCOVERY_MINUTES_MAX}.")
+    return minutes
 
 
 @dataclass(frozen=True)
@@ -38,6 +56,7 @@ class AppSettings:
     sweep_interval: timedelta
     store: str = "postgres"
     max_attempts: int = 3
+    discovery_minutes: int = DISCOVERY_MINUTES_DEFAULT  # 0 means the scheduled discovery is disabled
 
     @property
     def is_local(self) -> bool:
@@ -68,6 +87,7 @@ class AppSettings:
             sweep_interval=timedelta(seconds=sweep),
             store=env.get("SBE_STORE", "postgres"),
             max_attempts=attempts,
+            discovery_minutes=parse_discovery_minutes(env.get("SBE_DISCOVERY_MINUTES", "")),
         )
         settings.validate()
         return settings
