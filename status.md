@@ -59,8 +59,8 @@ Owner statement: from the UI, Cursor generates the code and it is pushed to the 
 
 | # | Question | Default in the plan |
 |---|---|---|
-| Q-A | Push to a request branch and open a PR, or push straight to `main`? | **Answered:** request branch + PR; plan, then approval, then apply |
-| Q-B | Who merges the PR: a person, or automatic after a clean plan (UAT only)? | Partly answered: UAT policy-based auto-apply and human approval for SBE and production (Q3). Exact merge rule still to confirm. |
+| Q-A | Push to a request branch and open a PR, or push straight to `main`? | **Answered (refined):** request branch only for now, no PR yet, never `main`. Plan, approval and apply come with CI/CD later. |
+| Q-B | Who merges the PR: a person, or automatic after a clean plan (UAT only)? | **Answered:** UAT automatic, SBE and production by a person. Set up later with CI/CD. |
 | Q-C | The repo is empty. Should the existing SBE Terraform be the first commit (needs the source, I-1)? | Yes, after owner approval; otherwise the platform cannot diff against real code |
 | Q-D | Which identity makes the commits: a GitHub App bot, or a token for your user? | GitHub App or fine-grained token held only by the backend, scoped to this repo |
 
@@ -108,6 +108,12 @@ Everything else left in phase 02 needs D2 (T1-07, T1-02 through T1-06 for persis
 - The database is empty (no tables yet, D3).
 - The FastAPI TestClient prints a deprecation warning about httpx. Not blocking.
 - Python dependencies are pinned, but not locked (D1).
+
+## Current work: MCP server for Cursor (test loop)
+
+Plan: [.claude/tasks/03-queue-mcp.md](.claude/tasks/03-queue-mcp.md), section "Build plan for the test loop". Order: pure rules, store interface (in-memory), bearer-token MCP endpoint, first tools, clone, Cursor connection (manual).
+
+Started: step 1 (state machine and leases) and step 3 (token gate) are next to build.
 
 ## Next step
 
