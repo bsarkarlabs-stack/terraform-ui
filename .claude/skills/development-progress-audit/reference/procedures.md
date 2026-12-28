@@ -9,7 +9,12 @@
 
 ## Task lifecycle
 
-`planned` → `active` → (`blocked` ↔ `active`) → `done`
+`planned` → `active` → (`blocked` ↔ `active`) → `review` → `done`
+
+- `review`: the developer has committed and reported; the leader has not yet accepted or integrated it. No idle alert
+  is raised for `review`. Use it instead of leaving a finished task as `active`.
+- `done`: accepted by the leader and integrated, or on `main`. A `done` task with uncommitted files raises
+  `done_but_dirty`, so use `branch: null` for work the leader integrated.
 
 The leader updates `work/_monitor/tasks.json`:
 

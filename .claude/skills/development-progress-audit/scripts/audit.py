@@ -198,6 +198,40 @@ def git(args: str) -> list[str]:
     return proc.stdout.splitlines()
 
 
+def worktree_git(path: str, args: str) -> list[str]:
+    """Run git for one worktree through its own metadata directory.
+
+    Worktrees created from Windows carry a Windows gitdir path in their .git file, which WSL git cannot follow.
+    Pointing --git-dir at the main repository's .git/worktrees/<name> avoids that. The main worktree uses plain git.
+    """
+    if to_wsl(path).rstrip("/") == to_wsl(REPO).rstrip("/"):
+        return git(args)
+    name = Path(path).name
+    meta = f"{to_wsl(REPO)}/.git/worktrees/{name}"
+    cmd = f"git --git-dir={shlex.quote(meta)} --work-tree={shlex.quote(to_wsl(path))} {args}"
+    proc = subprocess.run(
+        ["wsl.exe", "-d", "Ubuntu-24.04", "--", "bash", "-lc", cmd],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"git failed with exit {proc.returncode} in worktree {name}")
+    return proc.stdout.splitlines()
+
+
+def worktree_dirty(path: str) -> list[str]:
+    """Changed and untracked files. Line-ending-only differences are ignored, because Windows checkouts add CRLF."""
+    changed = []
+    for line in worktree_git(path, "diff --ignore-cr-at-eol --numstat HEAD"):
+        added, removed, name = line.split("\t", 2)
+        if added != "0" or removed != "0":
+            changed.append(name)
+    untracked = worktree_git(path, "ls-files --others --exclude-standard")
+    return sorted(set(changed) | set(untracked))
+
+
 def collect(now: datetime) -> dict:
     worktrees: list[dict] = []
     current: dict | None = None
@@ -212,13 +246,12 @@ def collect(now: datetime) -> dict:
 
     branch_files: dict[str, list[str]] = {}
     for wt in worktrees:
-        wt_path = shlex.quote(to_wsl(wt["path"]))
         wt["dirty_files"] = []
         wt["minutes_since_commit"] = None
         wt["missing"] = False
         try:
-            wt["dirty_files"] = [line[3:] for line in git(f"-C {wt_path} status --porcelain")]
-            stamp = git(f"-C {wt_path} log -1 --format=%ct")
+            wt["dirty_files"] = worktree_dirty(wt["path"])
+            stamp = worktree_git(wt["path"], "log -1 --format=%ct")
             if stamp:
                 last = datetime.fromtimestamp(int(stamp[0]))
                 wt["minutes_since_commit"] = round((now - last).total_seconds() / 60, 1)

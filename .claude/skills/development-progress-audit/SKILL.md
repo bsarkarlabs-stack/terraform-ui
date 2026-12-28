@@ -8,7 +8,12 @@ description: Lightweight progress monitoring for the SBE multi-agent workflow (l
 Scope: the multi-agent development workflow only. This is not product architecture and adds no service.
 Rules that bind agents: `.claude/tasks/ORCHESTRATION.md`.
 
-## Commands (repository root)
+## Who runs what
+
+- The **Tech Lead** runs the commands below. The **progress-auditor** agent only reads the output files and the
+  registry. It never runs a script, writes a file, or changes a process.
+
+## Commands (Tech Lead only, repository root)
 
 - One check: `api\.venv\Scripts\python.exe .claude\skills\development-progress-audit\scripts\audit.py check`
 - Every 120 seconds: `api\.venv\Scripts\python.exe .claude\skills\development-progress-audit\scripts\audit.py watch --every 120`
