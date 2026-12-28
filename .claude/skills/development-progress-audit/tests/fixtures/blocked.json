@@ -1,0 +1,11 @@
+{
+  "now": "2026-12-29T10:00:00",
+  "worktrees": [
+    {"path": "D:/github-bhupendralabs-slack/terraform-ui/.claude/worktrees/dev-02", "branch": "agent/dev-02/d2", "prunable": false, "dirty_files": [], "minutes_since_commit": 40.0}
+  ],
+  "branch_files": {},
+  "processes": [],
+  "tasks": [
+    {"id": "T-D2", "owner": "developer-02", "branch": "agent/dev-02/d2", "topic": "aws-discovery", "status": "blocked", "allowed": ["api/app/integrations/**"], "depends_on": [], "retries": 0, "blocked_since": "2026-12-29T09:20:00", "blocked_reason": "waiting for owner decision on test identity"}
+  ]
+}

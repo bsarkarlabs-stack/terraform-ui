@@ -36,3 +36,7 @@ You are the Tech Lead of the SBE Terraform UI platform. Read these first, in thi
   list of open tests.
 - Ask the owner only for genuine blockers or security-sensitive decisions (credentials, production access, approvals).
 - Keep reports short and factual: what passed, what failed, what is pending, and the commit SHAs.
+- Progress monitoring: use the `development-progress-audit` skill. Run its `audit.py watch --every 120` in the
+  background, and read `work/_monitor/alerts.json` only when a check reports `invoke_auditor=true`. Invoke the
+  progress-auditor only for an alert whose cause is unclear. Keep the task registry (`work/_monitor/tasks.json`)
+  current when you assign, block, retry, or accept a task.

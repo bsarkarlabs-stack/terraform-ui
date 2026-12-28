@@ -61,6 +61,20 @@ Shared files (`status.md`, `docs/decisions.md`, `CLAUDE.md`, `.claude/tasks/*`, 
 - A stage is complete only when every acceptance test in its phase file passes. Partial results are reported as
   partial.
 
+## Progress monitoring
+
+- Skill: `.claude/skills/development-progress-audit/` (procedures, alert reference, `scripts/audit.py`, tests).
+  The script is standard-library Python. It calls no AI and changes no project file, process or branch.
+- Cadence: `audit.py watch --every 120`, run in the background by the leader. Its output lives in `work/_monitor/`
+  (git-ignored): `summary.json`, `alerts.json` (new alerts only), `alert-state.json`.
+- The progress-auditor agent (read-only) is invoked only when `alerts.json` shows `invoke_auditor: true` and the
+  cause is unclear. It never runs on a timer.
+- Registry: the leader keeps `work/_monitor/tasks.json` current (owner, branch, topic, allowed files, dependencies,
+  status, retries, checkpoint). Developers report to the leader; they do not edit the registry.
+- A long build, test or Docker step with a live process is not a hang. Alerts are deduplicated with a 30-minute
+  cooldown, and a resolved alert is reported once.
+- Monitoring never merges, pushes, stops a process or removes a worktree. The leader decides and acts.
+
 ## Hard rules
 
 - No model names in agent files or code paths that the agents choose. Agents inherit the session model.

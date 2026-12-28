@@ -1,0 +1,15 @@
+{
+  "now": "2026-12-29T10:00:00",
+  "worktrees": [
+    {"path": "D:/github-bhupendralabs-slack/terraform-ui/.claude/worktrees/dev-01-c4", "branch": "agent/dev-01/c4", "prunable": false, "dirty_files": [], "minutes_since_commit": 3.0},
+    {"path": "D:/github-bhupendralabs-slack/terraform-ui/.claude/worktrees/dev-01-c7", "branch": "agent/dev-01/c7", "prunable": false, "dirty_files": ["api/tests/e2e/test_c7.py", "status.md", "api/app/routers/requests_api.py"], "minutes_since_commit": 2.0}
+  ],
+  "branch_files": {
+    "agent/dev-01/c7": ["api/tests/e2e/test_c7.py", "status.md", "api/app/routers/requests_api.py"]
+  },
+  "processes": [{"pid": 5120, "name": "node.exe", "elapsed_min": 5.0}],
+  "tasks": [
+    {"id": "T-C4", "owner": "developer-01", "branch": "agent/dev-01/c4", "topic": "modify-form-e2e", "status": "active", "allowed": ["api/tests/e2e/**"], "depends_on": [], "retries": 0},
+    {"id": "T-C7", "owner": "developer-01", "branch": "agent/dev-01/c7", "topic": "restart-recovery", "status": "active", "allowed": ["api/tests/e2e/**"], "depends_on": ["T-C4"], "retries": 0}
+  ]
+}
