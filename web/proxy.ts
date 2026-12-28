@@ -10,8 +10,8 @@ import { projects, requests } from "@/lib/mock-data";
 function notFoundPage(title: string, message: string, backHref: string, backLabel: string): NextResponse {
   return new NextResponse(
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>${title}</title></head>` +
-      `<body style="font-family:system-ui;padding:32px"><h1>${title}</h1>` +
-      `<p>${message} <a href="${backHref}">${backLabel}</a></p></body></html>`,
+      `<body style="font-family:system-ui;padding:32px"><main><h1>${title}</h1>` +
+      `<p>${message} <a href="${backHref}">${backLabel}</a></p></main></body></html>`,
     { status: 404, headers: { "content-type": "text/html; charset=utf-8" } },
   );
 }

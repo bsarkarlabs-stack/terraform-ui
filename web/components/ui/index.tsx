@@ -116,11 +116,17 @@ export function DefinitionList({ items }: { items: [string, ReactNode][] }) {
   );
 }
 
+// Tables scroll sideways on narrow screens. The hint shows only there, and the wrapper is keyboard-focusable.
 export function TableWrap({ children, caption }: { children: ReactNode; caption: string }) {
   return (
-    <div className="table-wrap" tabIndex={0} role="region" aria-label={caption}>
-      {children}
-    </div>
+    <>
+      <p className="scroll-hint" aria-hidden="true">
+        Scroll sideways to see every column.
+      </p>
+      <div className="table-wrap" tabIndex={0} role="region" aria-label={caption}>
+        {children}
+      </div>
+    </>
   );
 }
 

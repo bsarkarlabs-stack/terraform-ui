@@ -90,7 +90,9 @@ export default async function RequestDetailPage({ params }: PageProps<"/requests
       />
 
       <h2>Generated terraform.tfvars</h2>
-      <pre>{buildSubnetTfvars(request.input, target.region)}</pre>
+      <pre tabIndex={0} role="region" aria-label="Generated terraform.tfvars">
+        {buildSubnetTfvars(request.input, target.region)}
+      </pre>
 
       <h2>Plan summary</h2>
       {request.plan ? (

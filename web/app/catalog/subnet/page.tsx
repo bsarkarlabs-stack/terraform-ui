@@ -68,7 +68,7 @@ export default function SubnetFormPage() {
 
           <div className="field">
             <label htmlFor="vpc">VPC</label>
-            <select id="vpc" value={values.vpcId} onChange={(e) => update("vpcId", e.target.value)}>
+            <select id="vpc" value={values.vpcId} aria-invalid={errors.vpcId ? true : undefined} onChange={(e) => update("vpcId", e.target.value)}>
               {availableVpcs.length === 0 && <option value="">No VPCs for this target</option>}
               {availableVpcs.map((v) => (
                 <option key={v.id} value={v.id}>
@@ -81,20 +81,20 @@ export default function SubnetFormPage() {
 
           <div className="field">
             <label htmlFor="name">Subnet name</label>
-            <input id="name" value={values.subnetName} onChange={(e) => update("subnetName", e.target.value)} />
+            <input id="name" value={values.subnetName} aria-invalid={errors.subnetName ? true : undefined} onChange={(e) => update("subnetName", e.target.value)} />
             {errors.subnetName && <div className="error">{errors.subnetName}</div>}
           </div>
 
           <div className="field">
             <label htmlFor="cidr">CIDR block</label>
-            <input id="cidr" value={values.cidr} onChange={(e) => update("cidr", e.target.value)} />
+            <input id="cidr" value={values.cidr} aria-invalid={errors.cidr ? true : undefined} onChange={(e) => update("cidr", e.target.value)} />
             <div className="hint">Between /16 and /28, inside the VPC range, no overlap with existing subnets.</div>
             {errors.cidr && <div className="error">{errors.cidr}</div>}
           </div>
 
           <div className="field">
             <label htmlFor="az">Availability zone</label>
-            <select id="az" value={values.az} onChange={(e) => update("az", e.target.value)}>
+            <select id="az" value={values.az} aria-invalid={errors.az ? true : undefined} onChange={(e) => update("az", e.target.value)}>
               {(vpc?.azs ?? []).map((az) => (
                 <option key={az} value={az}>
                   {az}
@@ -106,7 +106,7 @@ export default function SubnetFormPage() {
 
           <div className="field">
             <label htmlFor="rt">Route table</label>
-            <select id="rt" value={values.routeTableId} onChange={(e) => update("routeTableId", e.target.value)}>
+            <select id="rt" value={values.routeTableId} aria-invalid={errors.routeTableId ? true : undefined} onChange={(e) => update("routeTableId", e.target.value)}>
               {(vpc?.routeTables ?? []).map((rt) => (
                 <option key={rt} value={rt}>
                   {rt}
@@ -129,14 +129,18 @@ export default function SubnetFormPage() {
 
       <h2>Preview: terraform.tfvars</h2>
       {tfvars ? (
-        <pre>{tfvars}</pre>
+        <pre tabIndex={0} role="region" aria-label="terraform.tfvars preview">
+          {tfvars}
+        </pre>
       ) : (
         <div className="notice">Preview appears when all fields are valid.</div>
       )}
 
       <h2>Preview: main.tf (fixed stack template)</h2>
       <p className="subtitle">Every subnet request uses this same stack. Only the tfvars file changes.</p>
-      <pre>{SUBNET_MAIN_TF}</pre>
+      <pre tabIndex={0} role="region" aria-label="main.tf template preview">
+        {SUBNET_MAIN_TF}
+      </pre>
     </>
   );
 }

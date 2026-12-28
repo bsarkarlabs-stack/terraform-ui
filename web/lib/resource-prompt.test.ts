@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildPrompt, missingRequiredFields } from "./resource-prompt";
+import { MAX_TEXT_LENGTH, buildPrompt, missingRequiredFields, validateValues } from "./resource-prompt";
 import type { FormField } from "./catalog-api";
 
 const fields: FormField[] = [
@@ -19,7 +19,42 @@ describe("missingRequiredFields", () => {
   });
 });
 
+describe("validateValues", () => {
+  it("flags an empty required field and passes an empty optional one", () => {
+    const errors = validateValues(fields, {});
+    expect(errors).toEqual([{ name: "ami", message: "This field is required." }]);
+  });
+
+  it("rejects a number that is not finite", () => {
+    const errors = validateValues(fields, { ami: "ami-1", count: "abc" });
+    expect(errors).toEqual([{ name: "count", message: "Enter a number, for example 2." }]);
+  });
+
+  it("accepts a valid decimal number", () => {
+    expect(validateValues(fields, { ami: "ami-1", count: "2.5" })).toEqual([]);
+  });
+
+  it("limits text length and refuses control characters", () => {
+    const long = "x".repeat(MAX_TEXT_LENGTH + 1);
+    expect(validateValues(fields, { ami: long })[0].message).toBe(`Keep it under ${MAX_TEXT_LENGTH} characters.`);
+    expect(validateValues(fields, { ami: "ami\n1" })[0].message).toBe("Use a single line with no control characters.");
+  });
+});
+
 describe("buildPrompt", () => {
+  it("never writes NaN: an invalid number is left out and reported", () => {
+    const result = buildPrompt({
+      resourceType: "aws_instance",
+      providerVersion: "5.100.0",
+      fields,
+      values: { ami: "ami-123", count: "abc" },
+    });
+    expect(result.text).not.toContain("NaN");
+    expect(result.text).not.toContain("count =");
+    expect(result.text).toContain("These values are invalid and were left out: count.");
+    expect(result.errors.map((e) => e.name)).toEqual(["count"]);
+  });
+
   it("quotes text values, writes numbers and includes only set booleans", () => {
     const result = buildPrompt({
       resourceType: "aws_instance",

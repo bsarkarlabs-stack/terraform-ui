@@ -14,12 +14,14 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en">
       <body>
-        <a className="skip-link" href="#main">
-          Skip to content
-        </a>
-        <div className="mock-banner" role="note">
-          {MOCK_BANNER}
-        </div>
+        <header>
+          <a className="skip-link" href="#main">
+            Skip to content
+          </a>
+          <div className="mock-banner" role="note">
+            {MOCK_BANNER}
+          </div>
+        </header>
         <div className="shell">
           <aside className="sidebar">
             <div className="brand">SBE Terraform</div>
