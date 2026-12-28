@@ -59,8 +59,8 @@ Owner statement: from the UI, Cursor generates the code and it is pushed to the 
 
 | # | Question | Default in the plan |
 |---|---|---|
-| Q-A | Push to a request branch and open a PR, or push straight to `main`? | Request branch + PR (safer; matches the plan) |
-| Q-B | Who merges the PR: a person, or automatic after a clean plan (UAT only)? | Automatic for UAT; human for SBE and production |
+| Q-A | Push to a request branch and open a PR, or push straight to `main`? | **Answered:** request branch + PR; plan, then approval, then apply |
+| Q-B | Who merges the PR: a person, or automatic after a clean plan (UAT only)? | Partly answered: UAT policy-based auto-apply and human approval for SBE and production (Q3). Exact merge rule still to confirm. |
 | Q-C | The repo is empty. Should the existing SBE Terraform be the first commit (needs the source, I-1)? | Yes, after owner approval; otherwise the platform cannot diff against real code |
 | Q-D | Which identity makes the commits: a GitHub App bot, or a token for your user? | GitHub App or fine-grained token held only by the backend, scoped to this repo |
 

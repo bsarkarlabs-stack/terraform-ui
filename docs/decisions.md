@@ -29,7 +29,9 @@ Each decision is recorded once, with the date and who decided. Changing one need
 |---|---|---|
 | 2026-12-28 | Terraform source clone lives in its own repo (`sbe-terraform-source`) because the source changes for every project | Repo created; import waits for I-1 |
 | 2026-12-28 | The Cursor AI model is chosen by the owner inside Cursor's settings, not in this repo | Owner decision, recorded here only as a rule |
-| 2026-12-28 | Flow: from the UI, Cursor generates the Terraform change automatically; the backend validates it and pushes it to the SBE source repo (`sbe-terraform-source`) | Owner statement. Open: push to a request branch and open a PR (plan default), or push straight to `main`? Who merges, and is merge automatic for UAT? See status.md "Questions" |
+| 2026-12-28 | Flow: from the UI, Cursor generates the Terraform change automatically; the backend validates it and pushes it to the SBE source repo (`sbe-terraform-source`) | Owner statement |
+| 2026-12-28 | Changes go to a request branch and a PR; the sequence is plan, then approval, then apply (no direct push to `main`) | Owner confirmed (answers Q-A) |
+| 2026-12-28 | Merge and apply rules follow Q3 (UAT policy-based auto-apply; SBE and production need human approval) | Owner confirmed in the flow statement (partly answers Q-B) |
 
 ## Deferred (not decided on purpose; see status.md section "Deferred")
 
