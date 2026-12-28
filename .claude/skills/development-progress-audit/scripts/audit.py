@@ -267,6 +267,11 @@ def collect(now: datetime) -> dict:
             wt["missing"] = True
         if wt["branch"] and wt["branch"] != "main":
             branch_files[wt["branch"]] = git(f"diff --name-only main...{shlex.quote(wt['branch'])}")
+    for wt in worktrees:
+        # WSL cannot follow Windows gitdir paths, so git can report a live worktree as prunable. The folder on
+        # Windows is the real test: only a registered worktree whose folder is gone is prunable.
+        if wt["prunable"] and Path(wt["path"]).exists():
+            wt["prunable"] = False
     return {"worktrees": worktrees, "branch_files": branch_files}
 
 
