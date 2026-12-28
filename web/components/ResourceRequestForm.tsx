@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import type { FormField, ResourceForm } from "@/lib/catalog-api";
 import { buildPrompt, type FieldValues } from "@/lib/resource-prompt";
@@ -117,7 +118,7 @@ export function ResourceRequestForm({ form }: { form: ResourceForm }) {
         <h2 id="prompt-heading">Prompt for the Cursor agent (temporary)</h2>
         <p className="hint">
           Temporary. This prompt is copied and pasted by hand. The main way to ask for a change is{" "}
-          <a href="/requests/new">New change</a>, which saves the request and shows its status here.
+          <Link href="/requests/new">New change</Link>, which saves the request and shows its status here.
         </p>
         {blocked && (
           <p role="status" className="alert warn">

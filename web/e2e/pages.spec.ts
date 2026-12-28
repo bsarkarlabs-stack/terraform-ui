@@ -42,7 +42,8 @@ test("T-C14: integrations that are not built yet say so, and show no success", a
     `/requests/req-0101/plan?project=${PROJECT}`,
   ]) {
     await page.goto(path);
-    await expect(page.locator("main"), path).toContainText(/pending/i);
+    // The page states the pending state in its own words ("not connected yet", "not built yet", "pending"), never as a success.
+    await expect(page.locator("main"), path).toContainText(/pending|not connected|not built yet/i);
   }
 });
 

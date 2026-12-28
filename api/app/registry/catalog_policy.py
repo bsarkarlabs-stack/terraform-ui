@@ -23,6 +23,8 @@ BLOCKED_PREFIXES: tuple[str, ...] = (
 )
 
 FORM_FIELDS: dict[str, tuple[str, ...]] = {
+    # A subnet request needs its CIDR and zone; the provider marks them optional, so they are listed here.
+    "aws_subnet": ("cidr_block", "availability_zone"),
     "aws_instance": ("ami", "instance_type", "subnet_id"),
     "aws_eks_cluster": ("name", "role_arn", "version"),
 }

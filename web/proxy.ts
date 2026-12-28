@@ -1,10 +1,24 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { API_BASE } from "@/lib/api/client";
 import { fetchResourceForm } from "@/lib/catalog-api";
 
 // Unknown ids and unavailable resource types get a real 404 status before any page streams.
 // A notFound() inside a streamed page would still send HTTP 200 (soft 404), so the check happens here.
-// Catalog: a fast lookup of the form in the API. Requests and projects check their own ids in the page (notFound).
-// If the API is not reachable, the request goes on, and the catalog page shows the "not reachable" message.
+// The API decides: a project or request the caller cannot see gets the same 404 as one that does not exist.
+// If the API is not reachable, the request goes on, and the page shows its own "not reachable" message.
+
+// Returns the API status for a read, or null when the API cannot be reached within the time limit.
+async function apiStatus(path: string): Promise<number | null> {
+  try {
+    const response = await fetch(`${API_BASE}${path}`, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(5000),
+    });
+    return response.status;
+  } catch {
+    return null;
+  }
+}
 
 function notFoundPage(title: string, message: string, backHref: string, backLabel: string): NextResponse {
   return new NextResponse(
@@ -17,8 +31,6 @@ function notFoundPage(title: string, message: string, backHref: string, backLabe
 
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
-
-  // Request pages check their own id against the API and call notFound() before streaming (C4-4), so no check here.
 
   // Only AWS type names reach the API check. "/catalog/subnet" keeps its reviewed page and is not checked here.
   const catalogMatch = /^\/catalog\/(aws_[^/]+)$/.exec(path);
@@ -34,9 +46,39 @@ export async function proxy(request: NextRequest) {
     }
   }
 
+  // Project pages: the project id in the path is its slug (C2-1). "/projects/new" is the create page.
+  const projectMatch = /^\/projects\/([^/]+)(?:\/settings)?$/.exec(path);
+  if (projectMatch && projectMatch[1] !== "new") {
+    const status = await apiStatus(`/api/v1/projects/${encodeURIComponent(decodeURIComponent(projectMatch[1]))}`);
+    if (status === 404 || status === 403) {
+      return notFoundPage(
+        "404: Project not found",
+        "No project with this name is available to you.",
+        "/projects",
+        "Back to projects",
+      );
+    }
+  }
+
+  // Request pages need the project (query "project"); without it the page picks the default project itself.
+  const requestMatch = /^\/requests\/([^/]+)(?:\/(?:diff|plan))?$/.exec(path);
+  const projectSlug = request.nextUrl.searchParams.get("project");
+  if (requestMatch && requestMatch[1] !== "new" && projectSlug && /^[a-z0-9][a-z0-9-]{0,62}$/.test(projectSlug)) {
+    const code = encodeURIComponent(decodeURIComponent(requestMatch[1]));
+    const status = await apiStatus(`/api/v1/projects/${encodeURIComponent(projectSlug)}/requests/${code}`);
+    if (status === 404 || status === 403) {
+      return notFoundPage(
+        "404: Request not found",
+        "No request with this code is available in this project.",
+        `/requests?project=${encodeURIComponent(projectSlug)}`,
+        "Back to requests",
+      );
+    }
+  }
+
   return NextResponse.next();
 }
 
 export const config = {
-  matcher: ["/catalog/:path*"],
+  matcher: ["/catalog/:path*", "/projects/:path*", "/requests/:path*"],
 };
