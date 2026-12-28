@@ -1,0 +1,127 @@
+"""Discovery runs and inventory items (phase 02d, D.5). SQLAlchemy Core objects on the shared metadata, so Alembic
+autogenerate and the migration round-trip test see them. The migration is api/migrations/versions/0004_discovery.py.
+
+Rules encoded here: project_id on every row; the scope keys (project, target, account reference, region) stored on
+every row; composite foreign keys so a row cannot point into another project; CHECK on every enumerated status; a
+run is idempotent per (project, idempotency key). Items keep the three D.4 status fields separate.
+"""
+
+from __future__ import annotations
+
+from typing import Any, cast
+
+from sqlalchemy import (
+    CheckConstraint,
+    Column,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    String,
+    Table,
+    UniqueConstraint,
+    Uuid,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+
+from app.db.schema import metadata
+
+RUN_KINDS = ("aws",)
+RUN_STATUSES = ("running", "succeeded", "failed", "partial")
+RESOURCE_TYPES = ("vpc", "subnet", "security_group", "route_table", "ami", "instance", "instance_profile")
+SOURCE_STATUSES = ("ok", "partial", "failed", "not_run", "pending")
+DEPLOYMENT_STATUSES = ("deployed", "not_deployed", "unknown", "not_verified", "pending")
+OWNERSHIP_STATUSES = ("managed", "unmanaged", "unknown", "not_verified", "pending")
+ATTRIBUTES_LIMIT_BYTES = 4096
+
+
+def _in(table: str, column: str, values: tuple[str, ...]) -> CheckConstraint:
+    quoted = ", ".join(f"'{v}'" for v in values)
+    return CheckConstraint(f"{column} IN ({quoted})", name=f"ck_{table}_{column}")
+
+
+def _id() -> Column[Any]:
+    return Column("id", cast(Any, Uuid), primary_key=True, server_default=text("gen_random_uuid()"))
+
+
+def _created() -> Column[Any]:
+    return Column("created_at", cast(Any, DateTime(timezone=True)), nullable=False, server_default=text("now()"))
+
+
+def _project() -> Column[Any]:
+    return Column("project_id", cast(Any, Uuid), ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False)
+
+
+discovery_runs = Table(
+    "discovery_runs",
+    metadata,
+    _id(),
+    _project(),
+    Column("target_id", cast(Any, Uuid), nullable=False),
+    Column("account_ref", String(120), nullable=False),  # opaque reference, never the 12-digit account ID
+    Column("region", String(64), nullable=False),  # region label
+    Column("kind", String(16), nullable=False),
+    Column("status", String(16), nullable=False),
+    Column("error_code", String(64), nullable=True),  # short code only, never a message
+    Column("idempotency_key", String(128), nullable=False),
+    Column("requested_by", String(64), nullable=False),  # login, for the audit trail
+    Column("item_count", Integer, nullable=False, server_default="0"),
+    Column("started_at", cast(Any, DateTime(timezone=True)), nullable=False, server_default=text("now()")),
+    Column("finished_at", cast(Any, DateTime(timezone=True)), nullable=True),
+    _created(),
+    ForeignKeyConstraint(
+        ["target_id", "project_id"], ["targets.id", "targets.project_id"], name="fk_discovery_runs_target"
+    ),
+    UniqueConstraint("project_id", "idempotency_key", name="uq_discovery_runs_project_key"),
+    UniqueConstraint("id", "project_id", name="uq_discovery_runs_id_project"),
+    CheckConstraint(
+        "(status = 'running' AND finished_at IS NULL) OR (status <> 'running' AND finished_at IS NOT NULL)",
+        name="ck_discovery_runs_finished",
+    ),
+    CheckConstraint("item_count >= 0", name="ck_discovery_runs_item_count"),
+    _in("discovery_runs", "kind", RUN_KINDS),
+    _in("discovery_runs", "status", RUN_STATUSES),
+    Index("ix_discovery_runs_project_target_started", "project_id", "target_id", "started_at"),
+)
+
+inventory_items = Table(
+    "inventory_items",
+    metadata,
+    _id(),
+    _project(),
+    Column("target_id", cast(Any, Uuid), nullable=False),
+    Column("account_ref", String(120), nullable=False),
+    Column("region", String(64), nullable=False),
+    Column("stack", String(200), nullable=True),  # Terraform stack, when a declaration matches (D.3 not wired yet)
+    Column("terraform_address", String(300), nullable=True),
+    Column("resource_type", String(32), nullable=False),
+    Column("identifier", String(128), nullable=False),  # the cloud resource identifier
+    Column("name", String(256), nullable=True),  # a hint (Name tag or name), never identity
+    Column("source_status", String(16), nullable=False),
+    Column("deployment_status", String(16), nullable=False),
+    Column("ownership_status", String(16), nullable=False),
+    Column("attributes", cast(Any, JSONB), nullable=False, server_default=text("'{}'::jsonb")),
+    Column("observed_run_id", cast(Any, Uuid), nullable=False),
+    Column("observed_at", cast(Any, DateTime(timezone=True)), nullable=False, server_default=text("now()")),
+    _created(),
+    ForeignKeyConstraint(
+        ["target_id", "project_id"], ["targets.id", "targets.project_id"], name="fk_inventory_items_target"
+    ),
+    ForeignKeyConstraint(
+        ["observed_run_id", "project_id"],
+        ["discovery_runs.id", "discovery_runs.project_id"],
+        name="fk_inventory_items_run",
+    ),
+    UniqueConstraint("target_id", "resource_type", "identifier", name="uq_inventory_items_target_identifier"),
+    UniqueConstraint("id", "project_id", name="uq_inventory_items_id_project"),
+    CheckConstraint(
+        f"pg_column_size(attributes) <= {ATTRIBUTES_LIMIT_BYTES}", name="ck_inventory_items_attributes_size"
+    ),
+    _in("inventory_items", "resource_type", RESOURCE_TYPES),
+    _in("inventory_items", "source_status", SOURCE_STATUSES),
+    _in("inventory_items", "deployment_status", DEPLOYMENT_STATUSES),
+    _in("inventory_items", "ownership_status", OWNERSHIP_STATUSES),
+    Index("ix_inventory_items_project_target", "project_id", "target_id"),
+)

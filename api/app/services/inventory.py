@@ -1,0 +1,376 @@
+"""Discovery runs and the inventory (phase 02d, D.5). Business rules only; the router handles HTTP.
+
+- start_run: one run per (project, Idempotency-Key). The same key with the same target is a replay and returns the
+  existing run. The same key with another target is a conflict. Only admins and requesters may start a run. The run
+  row and its audit event (`discovery.run.start`) are written in the same transaction.
+- execute_run: the background part, run by the process that accepted the request. One run at a time per process
+  (RUN_LOCK). It reads AWS only through the read-only client in app/integrations/aws_discovery.py, turns the collector
+  outcomes into per-type scan states, calls reconcile() (D.4) and stores the rows. The rules are not repeated here.
+- No Terraform source is read in this step (D.3 persistence is not wired), so every stack is `not_run`. AWS items
+  therefore get ownership `unknown`, never `unmanaged` (D.4 rule 4).
+- A resource that disappears from AWS is not deleted: sbe_app has no DELETE grant. Its row keeps the observed_run_id
+  and observed_at of the last run that saw it, so a stale reference stays visible.
+
+Errors are stored as short codes (NotConfigured, InvalidConfig, InternalError, ...), never as messages.
+"""
+
+from __future__ import annotations
+
+import threading
+import uuid
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, Final
+
+from sqlalchemy import Connection, Engine, Row, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+from app.auth.rbac import ProjectContext, target_allowed, visible_target_ids
+from app.db.inventory import discovery_runs, inventory_items
+from app.db.schema import aws_accounts, targets
+from app.discovery.reconcile import AwsObservation, AwsScan, ReconciledResource, ReconcileScope, reconcile
+from app.integrations.aws_discovery import (
+    AwsDiscoveryResult,
+    DiscoveryConfigError,
+    NotConfiguredRoleResolver,
+    create_session,
+    discover_aws_inventory,
+)
+from app.integrations.interfaces import NotConfiguredError
+from app.services.audit import record
+
+AMI_NAME_PATTERN: Final = "sbe-*"
+RUN_ROLES: Final[frozenset[str]] = frozenset({"admin", "requester"})
+RUN_LOCK = threading.Lock()
+
+Collector = Callable[[str | None, str], AwsDiscoveryResult]
+
+
+@dataclass(frozen=True)
+class StartResult:
+    outcome: str  # created, replayed, denied, conflict, no_account, not_found
+    run_id: uuid.UUID | None = None
+
+
+def start_run(conn: Connection, ctx: ProjectContext, target_key: str, idempotency_key: str) -> StartResult:
+    """Record a new run for the target, or return the existing run for the same key (see the module rules)."""
+    if ctx.role not in RUN_ROLES:
+        record(
+            conn,
+            project_id=ctx.project_id,
+            actor_type="user",
+            actor_id=ctx.identity.login,
+            action="access.denied",
+            outcome="denied",
+            target_type="target",
+            target_id=target_key,
+            detail={"permission": "start_discovery", "role": ctx.role},
+        )
+        return StartResult("denied")
+    target = conn.execute(
+        select(targets.c.id, targets.c.aws_account_id, targets.c.region_label).where(
+            targets.c.project_id == ctx.project_id,
+            targets.c.key == target_key,
+            targets.c.status == "active",
+        )
+    ).first()
+    if target is None:
+        return StartResult("not_found")
+    if not target_allowed(conn, ctx, target.id, "create_request", target_key):
+        return StartResult("denied")
+    account = None
+    if target.aws_account_id is not None:
+        account = conn.execute(
+            select(aws_accounts.c.account_ref).where(
+                aws_accounts.c.id == target.aws_account_id,
+                aws_accounts.c.project_id == ctx.project_id,
+            )
+        ).first()
+    if account is None:
+        return StartResult("no_account")
+    run_id = conn.execute(
+        pg_insert(discovery_runs)
+        .values(
+            project_id=ctx.project_id,
+            target_id=target.id,
+            account_ref=account.account_ref,
+            region=target.region_label,
+            kind="aws",
+            status="running",
+            idempotency_key=idempotency_key,
+            requested_by=ctx.identity.login[:64],
+        )
+        .on_conflict_do_nothing(constraint="uq_discovery_runs_project_key")
+        .returning(discovery_runs.c.id)
+    ).scalar_one_or_none()
+    if run_id is not None:
+        record(
+            conn,
+            project_id=ctx.project_id,
+            actor_type="user",
+            actor_id=ctx.identity.login,
+            action="discovery.run.start",
+            outcome="allowed",
+            target_type="target",
+            target_id=target_key,
+            detail={"state": "running"},
+        )
+        return StartResult("created", uuid.UUID(str(run_id)))
+    existing = conn.execute(
+        select(discovery_runs.c.id, discovery_runs.c.target_id).where(
+            discovery_runs.c.project_id == ctx.project_id,
+            discovery_runs.c.idempotency_key == idempotency_key,
+        )
+    ).one()
+    if existing.target_id != target.id:
+        return StartResult("conflict")
+    return StartResult("replayed", uuid.UUID(str(existing.id)))
+
+
+def collect_aws(read_role_ref: str | None, region: str) -> AwsDiscoveryResult:
+    """The real collector. Until the owner approves a read role, the resolver raises NotConfiguredError."""
+    if read_role_ref is None:
+        raise NotConfiguredError("AWS read role is not set on the account")
+    session = create_session(NotConfiguredRoleResolver(), read_role_ref, region)
+    return discover_aws_inventory(session, region, ami_name_pattern=AMI_NAME_PATTERN)
+
+
+def _scan_states(result: AwsDiscoveryResult) -> dict[str, str]:
+    states: dict[str, str] = {}
+    for outcome in result.outcomes:
+        if outcome.complete:
+            states[outcome.resource_type] = "succeeded"
+        elif outcome.pages > 0:
+            states[outcome.resource_type] = "partial"
+        else:
+            states[outcome.resource_type] = "failed"
+    return states
+
+
+def _reconcile_aws(scope: ReconcileScope, result: AwsDiscoveryResult) -> Sequence[ReconciledResource]:
+    observations = [
+        AwsObservation(scope=scope, resource_type=item.resource_type, identifier=item.identifier, name=item.name)
+        for item in result.items
+    ]
+    # No Terraform declarations and no source scan in this step: every stack is not_run (D.4 rule 4).
+    return reconcile(scope, [], observations, AwsScan(scope=scope, states=_scan_states(result)), {})
+
+
+def _load_run(engine: Engine, run_id: uuid.UUID) -> tuple[Row[Any], str | None] | None:
+    with engine.connect() as conn:
+        run = conn.execute(
+            select(
+                discovery_runs.c.project_id,
+                discovery_runs.c.target_id,
+                discovery_runs.c.account_ref,
+                discovery_runs.c.region,
+                discovery_runs.c.status,
+            ).where(discovery_runs.c.id == run_id)
+        ).first()
+        if run is None:
+            return None
+        read_role = conn.execute(
+            select(aws_accounts.c.read_role_ref)
+            .select_from(targets.join(aws_accounts, aws_accounts.c.id == targets.c.aws_account_id))
+            .where(targets.c.id == run.target_id)
+        ).scalar_one_or_none()
+    return run, read_role
+
+
+def execute_run(engine: Engine, run_id: uuid.UUID, *, collect: Collector | None = None) -> None:
+    """Background work for one accepted run. Every failure is recorded as a short code; nothing is logged."""
+    collector = collect or collect_aws
+    with RUN_LOCK:
+        loaded = _load_run(engine, run_id)
+        if loaded is None or loaded[0].status != "running":
+            return
+        run, read_role = loaded
+        scope = ReconcileScope(
+            project_id=str(run.project_id),
+            target_id=str(run.target_id),
+            account_ref=str(run.account_ref),
+            region=str(run.region),
+        )
+        result: AwsDiscoveryResult | None = None
+        error_code: str | None = None
+        try:
+            result = collector(read_role, scope.region)
+        except NotConfiguredError:
+            error_code = "NotConfigured"
+        except DiscoveryConfigError:
+            error_code = "InvalidConfig"
+        except Exception:  # any other failure is recorded by code only, never by message
+            error_code = "InternalError"
+
+        if result is None:
+            _finish(engine, run_id, status="failed", error_code=error_code, items=None)
+            return
+        rows = _reconcile_aws(scope, result)
+        _finish(
+            engine,
+            run_id,
+            status=result.status,
+            error_code=result.error_code,
+            items=(result, rows),
+            scope=scope,
+        )
+
+
+def _finish(
+    engine: Engine,
+    run_id: uuid.UUID,
+    *,
+    status: str,
+    error_code: str | None,
+    items: tuple[AwsDiscoveryResult, Sequence[ReconciledResource]] | None,
+    scope: ReconcileScope | None = None,
+) -> None:
+    now = datetime.now(UTC)
+    with engine.begin() as conn:
+        item_count = 0
+        if items is not None and scope is not None:
+            result, rows = items
+            discovered = {(item.resource_type, item.identifier): item for item in result.items}
+            for row in rows:
+                if row.origin != "aws":
+                    continue  # Terraform declarations are not persisted in this step
+                item = discovered[(row.resource_type, row.identifier or "")]
+                values = {
+                    "project_id": uuid.UUID(scope.project_id),
+                    "target_id": uuid.UUID(scope.target_id),
+                    "account_ref": scope.account_ref,
+                    "region": scope.region,
+                    "stack": None,
+                    "terraform_address": None,
+                    "resource_type": row.resource_type,
+                    "identifier": item.identifier,
+                    "name": item.name,
+                    "source_status": row.source_status,
+                    "deployment_status": row.deployment_status,
+                    "ownership_status": row.ownership_status,
+                    "attributes": dict(item.attributes),
+                    "observed_run_id": run_id,
+                    "observed_at": now,
+                }
+                insert_stmt = pg_insert(inventory_items).values(**values)
+                conn.execute(
+                    insert_stmt.on_conflict_do_update(
+                        constraint="uq_inventory_items_target_identifier",
+                        set_={
+                            key: insert_stmt.excluded[key]
+                            for key in values
+                            if key not in ("project_id", "target_id", "resource_type", "identifier")
+                        },
+                    )
+                )
+                item_count += 1
+        conn.execute(
+            update(discovery_runs)
+            .where(discovery_runs.c.id == run_id)
+            .values(status=status, error_code=error_code, finished_at=now, item_count=item_count)
+        )
+
+
+_RUN_COLUMNS: Final = (
+    discovery_runs.c.id,
+    discovery_runs.c.kind,
+    discovery_runs.c.status,
+    discovery_runs.c.error_code,
+    discovery_runs.c.item_count,
+    discovery_runs.c.started_at,
+    discovery_runs.c.finished_at,
+    targets.c.key.label("target"),
+)
+
+
+def get_run(conn: Connection, run_id: uuid.UUID) -> Row[Any] | None:
+    """One run with its target key. The caller has already checked project membership for the run's project."""
+    return conn.execute(
+        select(*_RUN_COLUMNS)
+        .join(targets, targets.c.id == discovery_runs.c.target_id)
+        .where(discovery_runs.c.id == run_id)
+    ).first()
+
+
+def list_runs(conn: Connection, ctx: ProjectContext) -> list[Row[Any]]:
+    visible = visible_target_ids(conn, ctx, "read")
+    query = (
+        select(*_RUN_COLUMNS)
+        .join(targets, targets.c.id == discovery_runs.c.target_id)
+        .where(discovery_runs.c.project_id == ctx.project_id)
+        .order_by(discovery_runs.c.started_at.desc(), discovery_runs.c.id)
+    )
+    if visible is not None:
+        query = query.where(discovery_runs.c.target_id.in_(visible))
+    return list(conn.execute(query).all())
+
+
+def list_items(
+    conn: Connection,
+    ctx: ProjectContext,
+    *,
+    target_id: uuid.UUID | None,
+    resource_type: str | None,
+    source_status: str | None,
+    deployment_status: str | None,
+    ownership_status: str | None,
+) -> list[Row[Any]]:
+    visible = visible_target_ids(conn, ctx, "read")
+    query = (
+        select(*_ITEM_COLUMNS)
+        .join(targets, targets.c.id == inventory_items.c.target_id)
+        .where(inventory_items.c.project_id == ctx.project_id)
+        .order_by(targets.c.key, inventory_items.c.resource_type, inventory_items.c.identifier)
+    )
+    if visible is not None:
+        query = query.where(inventory_items.c.target_id.in_(visible))
+    if target_id is not None:
+        query = query.where(inventory_items.c.target_id == target_id)
+    if resource_type is not None:
+        query = query.where(inventory_items.c.resource_type == resource_type)
+    if source_status is not None:
+        query = query.where(inventory_items.c.source_status == source_status)
+    if deployment_status is not None:
+        query = query.where(inventory_items.c.deployment_status == deployment_status)
+    if ownership_status is not None:
+        query = query.where(inventory_items.c.ownership_status == ownership_status)
+    return list(conn.execute(query).all())
+
+
+def get_item(conn: Connection, ctx: ProjectContext, item_id: uuid.UUID) -> Row[Any] | None:
+    visible = visible_target_ids(conn, ctx, "read")
+    query = (
+        select(*_ITEM_COLUMNS)
+        .join(targets, targets.c.id == inventory_items.c.target_id)
+        .where(inventory_items.c.id == item_id, inventory_items.c.project_id == ctx.project_id)
+    )
+    if visible is not None:
+        query = query.where(inventory_items.c.target_id.in_(visible))
+    return conn.execute(query).first()
+
+
+def target_id_for_key(conn: Connection, ctx: ProjectContext, target_key: str) -> uuid.UUID | None:
+    value = conn.execute(
+        select(targets.c.id).where(targets.c.project_id == ctx.project_id, targets.c.key == target_key)
+    ).scalar_one_or_none()
+    return uuid.UUID(str(value)) if value is not None else None
+
+
+_ITEM_COLUMNS: Final = (
+    inventory_items.c.id,
+    targets.c.key.label("target"),
+    inventory_items.c.account_ref,
+    inventory_items.c.region,
+    inventory_items.c.stack,
+    inventory_items.c.terraform_address,
+    inventory_items.c.resource_type,
+    inventory_items.c.identifier,
+    inventory_items.c.name,
+    inventory_items.c.source_status,
+    inventory_items.c.deployment_status,
+    inventory_items.c.ownership_status,
+    inventory_items.c.attributes,
+    inventory_items.c.observed_run_id,
+    inventory_items.c.observed_at,
+)
