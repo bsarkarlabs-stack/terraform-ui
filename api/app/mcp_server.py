@@ -26,17 +26,18 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from sqlalchemy import Engine, select
 
+from app.db.inventory import RESOURCE_TYPES
 from app.db.schema import projects, target_memberships
 from app.domain.leases import LeaseError
 from app.domain.request_state import RequestState
 from app.integrations.interfaces import (
-    NotConfiguredAwsInventory,
     NotConfiguredDeploymentResult,
     NotConfiguredError,
 )
 from app.registry.catalog import CatalogError, pinned_catalog
 from app.services.activity import ActivityLog
 from app.services.audit import record as audit_record
+from app.services.inventory import read_inventory_for_agent
 from app.services.project_context import ProjectNotFound, project_context
 from app.services.request_queue import HOLDER_PATTERN, NOT_IN_SCOPE, RequestQueue, ScopeError
 from app.services.requests_db import create_request, cursor_actor, get_request, target_id_for
@@ -228,9 +229,24 @@ def build_mcp(queue: RequestQueue, activity: ActivityLog, engine: Engine | None 
         if engine is None:
             raise ValueError("Project context needs the persistent store.")
         try:
-            return project_context(engine, project_slug)
+            context = project_context(engine, project_slug)
         except ProjectNotFound as exc:
             raise ScopeError(NOT_IN_SCOPE) from exc
+        # D.9: every read leaves an mcp.read audit row (the same as the activity log line from tool_audit).
+        with engine.begin() as conn:
+            project_id = conn.execute(select(projects.c.id).where(projects.c.slug == project_slug)).scalar_one()
+            audit_record(
+                conn,
+                project_id=project_id,
+                actor_type="agent",
+                actor_id="mcp",
+                action="mcp.read",
+                outcome="allowed",
+                target_type="project",
+                target_id=project_slug,
+                detail={"permission": "read", "count": len(context["targets"])},
+            )
+        return context
 
     @mcp.tool()
     @tool_audit("create_request_from_cursor")
@@ -290,10 +306,26 @@ def build_mcp(queue: RequestQueue, activity: ActivityLog, engine: Engine | None 
 
     @mcp.tool()
     @tool_audit("get_aws_inventory")
-    def get_aws_inventory(project_slug: str, account_label: str) -> list[dict[str, str]]:
-        """AWS inventory for a project account. Not configured yet: returns a clear error until Stage D."""
+    def get_aws_inventory(project_slug: str, target_key: str, resource_type: str | None = None) -> list[dict[str, Any]]:
+        """Read-only, sanitized AWS inventory for one target: names, identifiers, types, addresses and the three
+        status fields (source, deployment, ownership). An item that is not verified says so; it is never shown as
+        deployed. No attributes, account references or regions."""
         require_project(project_slug)
-        return NotConfiguredAwsInventory().list_resources(project_slug, account_label)
+        if engine is None:
+            raise ValueError("Inventory needs the persistent store.")
+        if resource_type is not None and resource_type not in RESOURCE_TYPES:
+            raise ValueError("unknown resource type")
+        with engine.begin() as conn:
+            project_id = conn.execute(select(projects.c.id).where(projects.c.slug == project_slug)).scalar_one_or_none()
+            if project_id is None:
+                raise ScopeError(NOT_IN_SCOPE)
+            try:
+                target_uuid = target_id_for(conn, project_id, target_key)
+            except HTTPException as exc:
+                raise _to_value_error(exc) from exc
+            if _target_is_restricted(conn, project_id, target_uuid):
+                raise ScopeError("Target is not open to agents in this project.")
+            return read_inventory_for_agent(conn, project_id, target_uuid, target_key, resource_type)
 
     @mcp.tool()
     @tool_audit("get_deployment_result")

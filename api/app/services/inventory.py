@@ -512,3 +512,76 @@ _ITEM_COLUMNS: Final = (
     inventory_items.c.observed_run_id,
     inventory_items.c.observed_at,
 )
+
+
+# D.9: what an AI agent may read through the MCP tool get_aws_inventory. Identifiers, names, types, addresses and the
+# three status fields only. Never the attributes (which can hold configuration values), the account reference, the
+# region, or the run ids.
+AGENT_ITEM_FIELDS: Final = (
+    "target",
+    "resource_type",
+    "identifier",
+    "name",
+    "stack",
+    "terraform_address",
+    "source_status",
+    "deployment_status",
+    "ownership_status",
+    "observed_at",
+)
+
+
+def read_inventory_for_agent(
+    conn: Connection,
+    project_id: uuid.UUID,
+    target_id: uuid.UUID,
+    target_key: str,
+    resource_type: str | None,
+) -> list[dict[str, Any]]:
+    """Sanitized inventory for one target. The caller has checked project scope and that the target is not restricted.
+    Writes one `mcp.read` audit row in the same transaction. Only AGENT_ITEM_FIELDS leave this function."""
+    query = (
+        select(
+            inventory_items.c.resource_type,
+            inventory_items.c.identifier,
+            inventory_items.c.name,
+            inventory_items.c.stack,
+            inventory_items.c.terraform_address,
+            inventory_items.c.source_status,
+            inventory_items.c.deployment_status,
+            inventory_items.c.ownership_status,
+            inventory_items.c.observed_at,
+        )
+        .where(inventory_items.c.project_id == project_id, inventory_items.c.target_id == target_id)
+        .order_by(inventory_items.c.resource_type, inventory_items.c.identifier)
+    )
+    if resource_type is not None:
+        query = query.where(inventory_items.c.resource_type == resource_type)
+    rows = conn.execute(query).all()
+    items = [
+        {
+            "target": target_key,
+            "resource_type": row.resource_type,
+            "identifier": row.identifier,
+            "name": row.name,
+            "stack": row.stack,
+            "terraform_address": row.terraform_address,
+            "source_status": row.source_status,
+            "deployment_status": row.deployment_status,
+            "ownership_status": row.ownership_status,
+            "observed_at": row.observed_at.isoformat() if row.observed_at is not None else None,
+        }
+        for row in rows
+    ]
+    record(
+        conn,
+        project_id=project_id,
+        actor_type="agent",
+        actor_id="mcp",
+        action="mcp.read",
+        outcome="allowed",
+        target_type="target",
+        target_id=target_key,
+        detail={"permission": "read", "count": len(items)},
+    )
+    return items
