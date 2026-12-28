@@ -1,68 +1,34 @@
-import { Suspense } from "react";
-import { Alert, EmptyState, LoadingState, PageHeader, TableWrap, UnknownProject } from "@/components/ui";
-import { lookupProject, projectSecrets } from "@/lib/projects";
+import { Streamed } from "@/components/Streamed";
+import { UnknownOrForbidden } from "@/components/ApiStates";
+import { Alert, EmptyState, ErrorState, PageHeader } from "@/components/ui";
+import { resolveProject } from "@/lib/project-session";
 
 type SearchParams = Promise<{ project?: string }>;
 
-export default function SecretsPage({ searchParams }: { searchParams: SearchParams }) {
+// Secret references only: a name and where it lives, never the value (B.8). Not built yet, so nothing is listed.
+export default function SecretsPage(props: Parameters<typeof SecretsContent>[0]) {
   return (
-    <Suspense fallback={<LoadingState label="Loading secret references" />}>
-      <SecretsContent searchParams={searchParams} />
-    </Suspense>
+    <Streamed>
+      <SecretsContent {...props} />
+    </Streamed>
   );
 }
 
 async function SecretsContent({ searchParams }: { searchParams: SearchParams }) {
   const { project: raw } = await searchParams;
-  const found = lookupProject(raw);
-  if (!("project" in found)) return <UnknownProject id={found.unknownId} />;
-  const refs = projectSecrets(found.project.id);
+  const resolved = await resolveProject(raw);
+  if (resolved.kind === "unavailable") return <ErrorState title="The platform API is not reachable. Try again in a moment." />;
+  if (resolved.kind === "unknown") return <UnknownOrForbidden id={resolved.id} />;
+  if (resolved.kind === "none") return <EmptyState title="You are not in any project yet">Ask a project admin to add you.</EmptyState>;
 
   return (
     <>
-      <PageHeader
-        title="Secrets"
-        mock
-        subtitle="References only: a name and where the value lives. Values are never stored, shown or sent to Cursor."
-      />
-
+      <PageHeader title="Secrets" subtitle="Where this project's secrets are kept. Only references are shown, never values." />
       <Alert tone="info">
-        The portal keeps references (names and ARNs), never secret values. A new value is entered through a separate,
-        secured path that is not built yet. Rotation is shown as a status only.
+        Secret references are not built yet. The platform never stores secret values, and this page will list only names
+        and locations.
       </Alert>
-
-      {refs.length === 0 ? (
-        <EmptyState title="No secret references for this project">
-          References are added with the project settings (phase B). Nothing is stored here.
-        </EmptyState>
-      ) : (
-        <TableWrap caption="Secret references">
-          <table>
-            <thead>
-              <tr>
-                <th>Reference name</th>
-                <th>Stored in</th>
-                <th>Used by</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {refs.map((s) => (
-                <tr key={s.name}>
-                  <td>
-                    <code>{s.name}</code>
-                  </td>
-                  <td>{s.store}</td>
-                  <td>{s.usedBy}</td>
-                  <td>
-                    <span className={`badge ${s.status === "Rotation due" ? "attention" : ""}`}>{s.status}</span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </TableWrap>
-      )}
+      <EmptyState title="No secret references yet">Secret references are added in a later stage.</EmptyState>
     </>
   );
 }

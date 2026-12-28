@@ -1,129 +1,54 @@
-import Link from "next/link";
-import { Suspense } from "react";
-import { EmptyState, LoadingState, MockNotice, PageHeader, TableWrap, UnknownProject } from "@/components/ui";
-import { inventory, type InventoryItem } from "@/lib/mock-data";
-import { lookupProject, projectInventory, projectTargets, targetLabel } from "@/lib/projects";
+import { Streamed } from "@/components/Streamed";
+import { UnknownOrForbidden } from "@/components/ApiStates";
+import { Alert, EmptyState, ErrorState, PageHeader } from "@/components/ui";
+import { resolveProject } from "@/lib/project-session";
 
-type SearchParams = Promise<{ project?: string; target?: string; type?: string }>;
+type SearchParams = Promise<{ project?: string }>;
 
-const TYPE_LABEL: Record<InventoryItem["type"], string> = {
-  vpc: "VPC",
-  subnet: "Subnet",
-  security_group: "Security group",
-  instance: "EC2 instance",
-};
+// Status words the inventory will use once discovery exists (Stage D). They are shown as labels only.
+const STATUS_WORDS = [
+  "Terraform-defined",
+  "Deployed",
+  "Not deployed",
+  "Unmanaged",
+  "Pending",
+  "Unverified",
+] as const;
 
-export default function InventoryPage({ searchParams }: { searchParams: SearchParams }) {
+// No rows are shown. The AWS discovery service (Stage D) is not built, so there is nothing real to list (C9-2).
+export default function InventoryPage(props: Parameters<typeof InventoryContent>[0]) {
   return (
-    <Suspense fallback={<LoadingState label="Loading inventory" />}>
-      <InventoryContent searchParams={searchParams} />
-    </Suspense>
+    <Streamed>
+      <InventoryContent {...props} />
+    </Streamed>
   );
 }
 
 async function InventoryContent({ searchParams }: { searchParams: SearchParams }) {
-  const { project: raw, target = "", type = "" } = await searchParams;
-  const found = lookupProject(raw);
-  if (!("project" in found)) return <UnknownProject id={found.unknownId} />;
-  const projectId = found.project.id;
-
-  const targets = projectTargets(projectId);
-  const all = projectInventory(projectId);
-  const items = all.filter(
-    (item) => (target === "" || item.targetId === target) && (type === "" || item.type === type),
-  );
+  const { project: raw } = await searchParams;
+  const resolved = await resolveProject(raw);
+  if (resolved.kind === "unavailable") return <ErrorState title="The platform API is not reachable. Try again in a moment." />;
+  if (resolved.kind === "unknown") return <UnknownOrForbidden id={resolved.id} />;
+  if (resolved.kind === "none") return <EmptyState title="You are not in any project yet">Ask a project admin to add you.</EmptyState>;
 
   return (
     <>
       <PageHeader
-        title="Infrastructure inventory"
-        mock
-        subtitle={`Resources found in the accounts of ${found.project.name}. Use a row to start a change to it.`}
+        title="Inventory"
+        subtitle="Resources in this project's AWS accounts, and how each one relates to Terraform."
       />
-      <MockNotice>
-        This list is not read from AWS. Real discovery uses a read-only role (phase M0). Managed and not-managed labels are
-        examples.
-      </MockNotice>
-
-      <form method="get" action="/inventory" aria-label="Filter inventory" className="panel" style={{ marginBottom: 16 }}>
-        <input type="hidden" name="project" value={projectId} />
-        <div className="form-grid">
-          <div className="field">
-            <label htmlFor="f-target">Target</label>
-            <select id="f-target" name="target" defaultValue={target}>
-              <option value="">All targets</option>
-              {targets.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label htmlFor="f-type">Resource type</label>
-            <select id="f-type" name="type" defaultValue={type}>
-              <option value="">All types</option>
-              {(Object.keys(TYPE_LABEL) as InventoryItem["type"][]).map((t) => (
-                <option key={t} value={t}>
-                  {TYPE_LABEL[t]}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-        <p>
-          <button className="btn secondary" type="submit">
-            Apply filters
-          </button>
-        </p>
-      </form>
-
-      {all.length === 0 ? (
-        <EmptyState title="Nothing discovered for this project">
-          No inventory yet. Discovery is not connected.
-        </EmptyState>
-      ) : items.length === 0 ? (
-        <EmptyState title="No resources match these filters">Change the filters above.</EmptyState>
-      ) : (
-        <TableWrap caption="Inventory">
-          <table>
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Type</th>
-                <th>Address or range</th>
-                <th>Target</th>
-                <th>Managed</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item) => (
-                <tr key={item.id}>
-                  <td>{item.name}</td>
-                  <td>{TYPE_LABEL[item.type]}</td>
-                  <td>{item.cidr}</td>
-                  <td>{targetLabel(item.targetId)}</td>
-                  <td>
-                    <span className={`badge ${item.managed === "Terraform managed" ? "good" : "attention"}`}>
-                      {item.managed}
-                    </span>
-                  </td>
-                  <td>
-                    {item.type === "vpc" ? (
-                      <Link href="/catalog/subnet">Add a subnet</Link>
-                    ) : (
-                      <span className="hint">Modify: not connected</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </TableWrap>
-      )}
-
-      <p className="hint">{inventory.length} mock resources across all projects.</p>
+      <Alert tone="info">
+        Inventory is not connected yet. It needs the read-only AWS discovery service (Stage D). Until then this page shows
+        no resources, and no resource is marked as deployed.
+      </Alert>
+      <h2>Status meanings</h2>
+      <ul className="plain-list">
+        {STATUS_WORDS.map((s) => (
+          <li key={s}>
+            <strong>{s}</strong>
+          </li>
+        ))}
+      </ul>
     </>
   );
 }

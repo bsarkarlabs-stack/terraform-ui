@@ -1,9 +1,20 @@
 // Change requests (C1-2). Server-only. The Idempotency-Key is created by the caller per submit attempt (C4-1).
 import { apiGet, apiPost, segment, type ApiResult } from "./client";
-import type { CreateRequestIn, RequestDetailOut, RequestOut } from "./types";
+import type { CreateRequestIn, RequestDetailOut, RequestDiffOut, RequestOut } from "./types";
 
-export function listRequests(slug: string): Promise<ApiResult<RequestOut[]>> {
-  return apiGet<RequestOut[]>(`/api/v1/projects/${segment(slug)}/requests`);
+export type RequestListOptions = { state?: string; offset?: number; limit?: number };
+
+export function listRequests(slug: string, options: RequestListOptions = {}): Promise<ApiResult<RequestOut[]>> {
+  const params = new URLSearchParams();
+  if (options.state) params.set("state", options.state);
+  if (options.offset !== undefined) params.set("offset", String(options.offset));
+  if (options.limit !== undefined) params.set("limit", String(options.limit));
+  const query = params.toString();
+  return apiGet<RequestOut[]>(`/api/v1/projects/${segment(slug)}/requests${query ? `?${query}` : ""}`);
+}
+
+export function getRequestDiff(slug: string, code: string): Promise<ApiResult<RequestDiffOut>> {
+  return apiGet<RequestDiffOut>(`/api/v1/projects/${segment(slug)}/requests/${segment(code)}/diff`);
 }
 
 export function getRequest(slug: string, code: string): Promise<ApiResult<RequestDetailOut>> {

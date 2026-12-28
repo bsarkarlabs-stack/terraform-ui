@@ -1,112 +1,123 @@
-import Link from "next/link";
+﻿import Link from "next/link";
 import { notFound } from "next/navigation";
-import { StateBadge } from "@/components/StateBadge";
-import { DefinitionList, EmptyState, MockNotice, PageHeader, TableWrap } from "@/components/ui";
-import { REQUEST_STATES, auditEvents, requests, targets } from "@/lib/mock-data";
-import { projectHref, requestById, targetLabel } from "@/lib/projects";
-import { buildSubnetTfvars } from "@/lib/subnet-hcl";
+import { UnknownOrForbidden } from "@/components/ApiStates";
 import { RequestSubnav } from "@/components/RequestSubnav";
+import { StateBadge } from "@/components/StateBadge";
+import { DefinitionList, EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
+import { getRequest } from "@/lib/api/requests";
+import { resolveProject } from "@/lib/project-session";
 
-// Mock IDs are known at build time, so each detail page can be prerendered.
-export function generateStaticParams() {
-  return requests.map((r) => ({ id: r.id }));
+type Params = Promise<{ id: string }>;
+
+export const instant = false; // blocking: notFound() gives a real 404 status
+type SearchParams = Promise<{ project?: string }>;
+
+// The main path of a request. Failure states are shown only when they are the current state.
+const PROGRESS_PATH = ["Pending", "Claimed", "CodeReady", "Validated", "Completed"] as const;
+
+function configValue(value: unknown): string {
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
+  return JSON.stringify(value);
 }
 
-export default async function RequestDetailPage({ params }: PageProps<"/requests/[id]">) {
+// Not awaited inside a Suspense boundary, so notFound() returns a real 404 status (not a soft 404).
+export default async function RequestDetailPage({ params, searchParams }: { params: Params; searchParams: SearchParams }) {
   const { id } = await params;
-  const request = requestById(id);
-  if (!request) notFound();
+  const { project: raw } = await searchParams;
+  const resolved = await resolveProject(raw);
+  if (resolved.kind === "unavailable") {
+    return <ErrorState title="The platform API is not reachable. Try again in a moment." />;
+  }
+  if (resolved.kind === "unknown") return <UnknownOrForbidden id={resolved.id} />;
+  if (resolved.kind === "none") {
+    return (
+      <EmptyState title="You are not in any project yet">Ask a project admin to add you.</EmptyState>
+    );
+  }
 
-  const target = targets.find((t) => t.id === request.targetId) ?? targets[0];
-  const currentIndex = REQUEST_STATES.indexOf(request.state);
-  // The timeline shows the main path. Failure states appear only when they are the current state.
-  const path = REQUEST_STATES.filter((s) => s !== "Rejected" && s !== "Failed" && s !== "NeedsCorrection");
-  const history = auditEvents.filter((e) => e.subject === request.id);
+  const slug = resolved.project.slug;
+  const found = await getRequest(slug, id);
+  if (!found.ok) {
+    if (found.kind === "not_found") notFound();
+    if (found.kind === "forbidden") return <UnknownOrForbidden id={slug} />;
+    return <ErrorState title="This request could not be loaded. Try again in a moment." />;
+  }
+  const request = found.data;
+  const listHref = `/requests?project=${encodeURIComponent(slug)}`;
+  const onPath = (PROGRESS_PATH as readonly string[]).includes(request.state);
+  const configEntries = Object.entries(request.configuration);
 
   return (
     <>
       <p>
-        <Link href={projectHref("/requests", request.projectId)}>Back to change requests</Link>
+        <Link href={listHref}>Back to change requests</Link>
       </p>
       <PageHeader
-        title={request.id}
-        mock
-        subtitle={`${request.summary} · ${targetLabel(request.targetId)} · requested by ${request.requestedBy} · ${request.createdAt}`}
+        title={request.code}
+        subtitle={`${request.summary} · ${request.target_key} · ${request.origin === "cursor" ? "Cursor" : "Dashboard"} · ${request.created_at}`}
         actions={<StateBadge state={request.state} />}
       />
-      <RequestSubnav requestId={request.id} current="overview" />
+      <RequestSubnav requestId={request.code} projectSlug={slug} current="overview" />
 
       <h2>Progress</h2>
       <ol className="timeline" aria-label="Request progress">
-        {path.map((s) => (
-          <li key={s} className={REQUEST_STATES.indexOf(s) === currentIndex ? "current" : undefined}>
+        {PROGRESS_PATH.map((s) => (
+          <li key={s} className={s === request.state ? "current" : undefined}>
             {s}
           </li>
         ))}
+        {!onPath && (
+          <li className="current" aria-current="step">
+            {request.state}
+          </li>
+        )}
       </ol>
+      <p>
+        {request.lease_holder ? (
+          <>
+            Claimed by the agent <strong>{request.lease_holder}</strong>.
+          </>
+        ) : (
+          <>No agent holds this request right now.</>
+        )}
+      </p>
 
-      {request.note && <div className="notice warn">{request.note}</div>}
-
-      <h2>Checks</h2>
-      {!request.checks || request.checks.length === 0 ? (
-        <EmptyState title="No checks have run yet">
-          Checks run after Cursor returns a diff (phase M3). Nothing has been checked for this request.
-        </EmptyState>
-      ) : (
-        <TableWrap caption="Validation checks">
-          <table>
-            <thead>
-              <tr>
-                <th>Check</th>
-                <th>Result</th>
-                <th>Detail</th>
-              </tr>
-            </thead>
-            <tbody>
-              {request.checks.map((c) => (
-                <tr key={c.name}>
-                  <td>{c.name}</td>
-                  <td>
-                    <span className={`badge ${c.result === "pass" ? "good" : "bad"}`}>{c.result}</span>
-                  </td>
-                  <td>{c.detail}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </TableWrap>
-      )}
-
-      <h2>Input</h2>
+      <h2>Request</h2>
       <DefinitionList
         items={[
-          ["VPC", request.input.vpcId],
-          ["Subnet name", request.input.subnetName],
-          ["CIDR", request.input.cidr],
-          ["Availability zone", request.input.az],
-          ["Route table", request.input.routeTableId],
-          ["Target", `${target.label} (${target.environment})`],
+          ["Operation", request.operation],
+          ["Resource type", request.resource_type],
+          ["Target", request.target_key],
+          ["Origin", request.origin === "cursor" ? "Cursor" : "Dashboard"],
         ]}
       />
 
-      <h2>Generated terraform.tfvars</h2>
-      <pre tabIndex={0} role="region" aria-label="Generated terraform.tfvars">
-        {buildSubnetTfvars(request.input, target.region)}
-      </pre>
-
-      <h2>Plan summary</h2>
-      {request.plan ? (
-        <p>
-          {request.plan.add} to add, {request.plan.change} to change, {request.plan.destroy} to destroy.{" "}
-          <Link href={`/requests/${request.id}/plan`}>Open the plan review</Link>
-        </p>
+      <h2>Configuration</h2>
+      {configEntries.length === 0 ? (
+        <EmptyState title="No configuration">This request has no configuration values.</EmptyState>
       ) : (
-        <EmptyState title="No plan yet">A plan appears here after the GitHub plan step (phase M4).</EmptyState>
+        <DefinitionList items={configEntries.map(([key, value]) => [key, configValue(value)])} />
       )}
 
+      <h2>Code diff</h2>
+      <p>
+        <Link href={`/requests/${encodeURIComponent(request.code)}/diff?project=${encodeURIComponent(slug)}`}>
+          Open the code diff
+        </Link>{" "}
+        (written by the Cursor Agent, not by this portal).
+      </p>
+
+      <h2>Checks</h2>
+      <EmptyState title="Checks are not built yet">
+        Validation checks arrive in Stage F, after the Cursor Agent submits a diff.
+      </EmptyState>
+
+      <h2>Plan</h2>
+      <EmptyState title="No plan yet">A plan arrives in Stage G, after the GitHub plan step.</EmptyState>
+
       <h2>History</h2>
-      {history.length === 0 ? (
-        <EmptyState title="No events recorded">Events are stored in the audit log once the backend exists.</EmptyState>
+      {request.history.length === 0 ? (
+        <EmptyState title="No events recorded">The request history appears here once the request has events.</EmptyState>
       ) : (
         <TableWrap caption="Request history">
           <table>
@@ -114,25 +125,25 @@ export default async function RequestDetailPage({ params }: PageProps<"/requests
               <tr>
                 <th>When</th>
                 <th>Who</th>
-                <th>Action</th>
-                <th>Outcome</th>
+                <th>From</th>
+                <th>To</th>
+                <th>Reason</th>
               </tr>
             </thead>
             <tbody>
-              {history.map((e) => (
-                <tr key={`${e.at}-${e.action}`}>
+              {request.history.map((e, i) => (
+                <tr key={`${e.at}-${i}`}>
                   <td>{e.at}</td>
-                  <td>{e.actor}</td>
-                  <td>{e.action}</td>
-                  <td>{e.outcome}</td>
+                  <td>{e.actor_id}</td>
+                  <td>{e.from_state ?? "-"}</td>
+                  <td>{e.to_state}</td>
+                  <td>{e.reason ?? "-"}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </TableWrap>
       )}
-
-      <MockNotice>History and plan are examples. They are not read from the backend or from GitHub.</MockNotice>
     </>
   );
 }

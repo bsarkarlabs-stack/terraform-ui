@@ -1,4 +1,11 @@
-import { MockSubnetInput } from "./mock-data";
+// The values one subnet request carries. The API validates them; this file only writes the tfvars preview.
+export type SubnetInput = {
+  vpcId: string;
+  subnetName: string;
+  cidr: string;
+  az: string;
+  routeTableId: string;
+};
 
 // Fixed stack template. The same text is kept in tests/fixtures/hcl/valid-subnet/main.tf,
 // and a unit test fails if the two drift apart. Requests change only the tfvars file.
@@ -68,7 +75,7 @@ function hclString(value: string): string {
 }
 
 // Builds terraform.tfvars for one request. Keys are padded so `terraform fmt` accepts the file.
-export function buildSubnetTfvars(input: MockSubnetInput, region: string): string {
+export function buildSubnetTfvars(input: SubnetInput, region: string): string {
   const rows: [string, string][] = [
     ["region", region],
     ["vpc_id", input.vpcId],

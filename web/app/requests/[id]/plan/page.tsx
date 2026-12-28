@@ -1,109 +1,54 @@
-import { notFound } from "next/navigation";
+﻿import { notFound } from "next/navigation";
+import { UnknownOrForbidden } from "@/components/ApiStates";
 import { RequestSubnav } from "@/components/RequestSubnav";
 import { StateBadge } from "@/components/StateBadge";
-import { Alert, EmptyState, Kpi, MockNotice, PageHeader, TableWrap } from "@/components/ui";
-import { environmentPolicies, requests, targets } from "@/lib/mock-data";
-import { requestById, targetLabel } from "@/lib/projects";
+import { Alert, EmptyState, ErrorState, PageHeader } from "@/components/ui";
+import { getRequest } from "@/lib/api/requests";
+import { resolveProject } from "@/lib/project-session";
 
-export function generateStaticParams() {
-  return requests.map((r) => ({ id: r.id }));
-}
+type Params = Promise<{ id: string }>;
 
-export default async function RequestPlanPage({ params }: PageProps<"/requests/[id]/plan">) {
+export const instant = false; // blocking: notFound() gives a real 404 status
+type SearchParams = Promise<{ project?: string }>;
+
+// Plan review needs the GitHub plan step (Stage G) and approval (Stage G). Until then this page shows a
+// pending state only. No plan data is shown, and nothing here approves or rejects anything.
+export default async function RequestPlanPage({ params, searchParams }: { params: Params; searchParams: SearchParams }) {
   const { id } = await params;
-  const request = requestById(id);
-  if (!request) notFound();
+  const { project: raw } = await searchParams;
+  const resolved = await resolveProject(raw);
+  if (resolved.kind === "unavailable") {
+    return <ErrorState title="The platform API is not reachable. Try again in a moment." />;
+  }
+  if (resolved.kind === "unknown") return <UnknownOrForbidden id={resolved.id} />;
+  if (resolved.kind === "none") {
+    return <EmptyState title="You are not in any project yet">Ask a project admin to add you.</EmptyState>;
+  }
 
-  const target = targets.find((t) => t.id === request.targetId) ?? targets[0];
-  const policy = environmentPolicies.find((p) => p.environment === target.environment);
-  const plan = request.plan;
-  const canDecide = request.state === "AwaitingApproval";
+  const slug = resolved.project.slug;
+  const request = await getRequest(slug, id);
+  if (!request.ok) {
+    if (request.kind === "not_found") notFound();
+    if (request.kind === "forbidden") return <UnknownOrForbidden id={slug} />;
+    return <ErrorState title="This request could not be loaded. Try again in a moment." />;
+  }
+  const detail = request.data;
 
   return (
     <>
       <PageHeader
-        title={`${request.id}: plan review`}
-        mock
-        subtitle={`${request.summary} · ${targetLabel(request.targetId)} (${target.environment})`}
-        actions={<StateBadge state={request.state} />}
+        title={`${detail.code}: plan review`}
+        subtitle={`${detail.summary} · ${detail.target_key}`}
+        actions={<StateBadge state={detail.state} />}
       />
-      <RequestSubnav requestId={request.id} current="plan" />
+      <RequestSubnav requestId={detail.code} projectSlug={slug} current="plan" />
 
-      {!plan ? (
-        <EmptyState title="No plan for this request">
-          A plan is created by the GitHub plan workflow after the code is committed (phase M4).
-        </EmptyState>
-      ) : (
-        <>
-          <div className="cards">
-            <Kpi label="To add" value={plan.add} />
-            <Kpi label="To change" value={plan.change} />
-            <Kpi label="To destroy" value={plan.destroy} />
-          </div>
+      <EmptyState title="Plan review is not connected yet">
+        A Terraform plan and the approval step arrive in Stage G. Until then, no plan is created and nothing can be
+        approved or rejected from this page.
+      </EmptyState>
 
-          <h2>Resources</h2>
-          <TableWrap caption="Planned resource actions">
-            <table>
-              <thead>
-                <tr>
-                  <th>Address</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {plan.resources.map((r) => (
-                  <tr key={r}>
-                    <td>
-                      <code>{r.split(" (")[0]}</code>
-                    </td>
-                    <td>{r.includes("(create)") ? "create" : r.includes("(update)") ? "update" : "other"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </TableWrap>
-
-          <h2>Source and rule</h2>
-          <dl className="kv">
-            <div className="kv-row">
-              <dt>Commit (mock reference)</dt>
-              <dd>
-                <code>{plan.commit}</code>
-              </dd>
-            </div>
-            <div className="kv-row">
-              <dt>Target account</dt>
-              <dd>{target.accountLabel} (placeholder)</dd>
-            </div>
-            <div className="kv-row">
-              <dt>Approval rule</dt>
-              <dd>{policy?.approvalRule ?? "Not set"}</dd>
-            </div>
-          </dl>
-
-          <h2>Decision</h2>
-          {canDecide ? (
-            <Alert tone="info">
-              A human approver must decide. The requester cannot approve their own request. Approve and reject are not
-              connected yet (phase M5).
-            </Alert>
-          ) : (
-            <Alert tone="info">
-              No decision is open. The current state is {request.state}.
-            </Alert>
-          )}
-          <p>
-            <span className="button-disabled" aria-disabled="true" title="Needs the approval step (phase M5)">
-              Approve (not connected)
-            </span>{" "}
-            <span className="button-disabled" aria-disabled="true" title="Needs the approval step (phase M5)">
-              Reject (not connected)
-            </span>
-          </p>
-        </>
-      )}
-
-      <MockNotice>The plan is an example. No Terraform plan was run and nothing was applied.</MockNotice>
+      <Alert tone="info">Approve and reject buttons are added with the approval step (Stage G).</Alert>
     </>
   );
 }

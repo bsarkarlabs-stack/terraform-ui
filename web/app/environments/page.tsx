@@ -1,61 +1,61 @@
-import { Suspense } from "react";
-import { EmptyState, LoadingState, PageHeader, TableWrap, UnknownProject } from "@/components/ui";
-import { environmentPolicies } from "@/lib/mock-data";
-import { lookupProject, projectTargets } from "@/lib/projects";
+import { Streamed } from "@/components/Streamed";
+import { UnknownOrForbidden } from "@/components/ApiStates";
+import { EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
+import { listTargets } from "@/lib/api/projects";
+import { resolveProject } from "@/lib/project-session";
 
 type SearchParams = Promise<{ project?: string }>;
 
-export default function EnvironmentsPage({ searchParams }: { searchParams: SearchParams }) {
+// Targets are the environments a project can change (C3-2). Read-only here; they come from the registry.
+export default function EnvironmentsPage(props: Parameters<typeof EnvironmentsContent>[0]) {
   return (
-    <Suspense fallback={<LoadingState label="Loading environments" />}>
-      <EnvironmentsContent searchParams={searchParams} />
-    </Suspense>
+    <Streamed>
+      <EnvironmentsContent {...props} />
+    </Streamed>
   );
 }
 
 async function EnvironmentsContent({ searchParams }: { searchParams: SearchParams }) {
   const { project: raw } = await searchParams;
-  const found = lookupProject(raw);
-  if (!("project" in found)) return <UnknownProject id={found.unknownId} />;
-  const targets = projectTargets(found.project.id);
+  const resolved = await resolveProject(raw);
+  if (resolved.kind === "unavailable") return <ErrorState title="The platform API is not reachable. Try again in a moment." />;
+  if (resolved.kind === "unknown") return <UnknownOrForbidden id={resolved.id} />;
+  if (resolved.kind === "none") return <EmptyState title="You are not in any project yet">Ask a project admin to add you.</EmptyState>;
+
+  const targets = await listTargets(resolved.project.slug);
+  if (!targets.ok) {
+    if (targets.kind === "not_found" || targets.kind === "forbidden") return <UnknownOrForbidden id={resolved.project.slug} />;
+    return <ErrorState title="Environments could not be loaded. Try again in a moment." />;
+  }
 
   return (
     <>
       <PageHeader
         title="Environments"
-        mock
-        subtitle="Each environment has its own apply and approval rule. These rules are the owner's decisions (docs/decisions.md). They are shown here as text only and are not enforced yet."
+        subtitle="A target is one environment of one AWS account. Only targets you may see are listed."
       />
-
-      {targets.length === 0 ? (
-        <EmptyState title="No environments for this project">Add a target in AWS accounts first.</EmptyState>
+      {targets.data.length === 0 ? (
+        <EmptyState title="No environments yet">An environment appears once an AWS account is referenced.</EmptyState>
       ) : (
-        <TableWrap caption="Environment rules">
+        <TableWrap caption="Targets">
           <table>
             <thead>
               <tr>
+                <th>Target</th>
                 <th>Environment</th>
-                <th>Targets in this project</th>
-                <th>Apply rule</th>
-                <th>Approval rule</th>
-                <th>State key pattern</th>
+                <th>Region</th>
+                <th>Status</th>
               </tr>
             </thead>
             <tbody>
-              {environmentPolicies.map((policy) => {
-                const inProject = targets.filter((t) => t.environment === policy.environment);
-                return (
-                  <tr key={policy.environment}>
-                    <td>{policy.label}</td>
-                    <td>{inProject.length === 0 ? "None" : inProject.map((t) => t.label).join(", ")}</td>
-                    <td>{policy.applyRule}</td>
-                    <td>{policy.approvalRule}</td>
-                    <td>
-                      <code>{policy.stateKeyPattern}</code>
-                    </td>
-                  </tr>
-                );
-              })}
+              {targets.data.map((t) => (
+                <tr key={t.key}>
+                  <td>{t.label}</td>
+                  <td>{t.environment}</td>
+                  <td>{t.region_label}</td>
+                  <td>{t.status}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </TableWrap>

@@ -1,10 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { fetchResourceForm } from "@/lib/catalog-api";
-import { projects, requests } from "@/lib/mock-data";
 
 // Unknown ids and unavailable resource types get a real 404 status before any page streams.
 // A notFound() inside a streamed page would still send HTTP 200 (soft 404), so the check happens here.
-// Requests and projects: mock lists (until the backend step). Catalog: a fast lookup of the form in the API.
+// Catalog: a fast lookup of the form in the API. Requests and projects check their own ids in the page (notFound).
 // If the API is not reachable, the request goes on, and the catalog page shows the "not reachable" message.
 
 function notFoundPage(title: string, message: string, backHref: string, backLabel: string): NextResponse {
@@ -19,27 +18,7 @@ function notFoundPage(title: string, message: string, backHref: string, backLabe
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
 
-  // /requests/new is a real page. Any other id (with optional /diff or /plan) must be a known mock request.
-  const requestMatch = /^\/requests\/([^/]+)(\/(diff|plan))?$/.exec(path);
-  if (requestMatch && requestMatch[1] !== "new" && !requests.some((r) => r.id === requestMatch[1])) {
-    return notFoundPage(
-      "404: Request not found",
-      "No mock request has this ID.",
-      "/requests",
-      "Back to change requests",
-    );
-  }
-
-  // /projects/<id> and /projects/<id>/settings must name a known project.
-  const projectMatch = /^\/projects\/([^/]+)(\/settings)?$/.exec(path);
-  if (projectMatch && !projects.some((p) => p.id === projectMatch[1])) {
-    return notFoundPage(
-      "404: Project not found",
-      "No project has this ID.",
-      "/projects",
-      "Back to projects",
-    );
-  }
+  // Request pages check their own id against the API and call notFound() before streaming (C4-4), so no check here.
 
   // Only AWS type names reach the API check. "/catalog/subnet" keeps its reviewed page and is not checked here.
   const catalogMatch = /^\/catalog\/(aws_[^/]+)$/.exec(path);
@@ -59,5 +38,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/requests/:path*", "/projects/:path*", "/catalog/:path*"],
+  matcher: ["/catalog/:path*"],
 };

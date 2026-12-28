@@ -1,75 +1,116 @@
-import { Suspense } from "react";
-import { Alert, ErrorState, LoadingState, PageHeader, TableWrap } from "@/components/ui";
-import { integrationCatalog } from "@/lib/mock-data";
-import { checkMcpEndpoint } from "@/lib/integration-api";
+import { Streamed } from "@/components/Streamed";
+import { UnknownOrForbidden } from "@/components/ApiStates";
+import { EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
+import { getConnections, listAgents } from "@/lib/api/audit-and-connections";
+import { resolveProject } from "@/lib/project-session";
 
-export default function IntegrationsPage() {
+type SearchParams = Promise<{ project?: string }>;
+
+// Agents and connections (C9-4). The agent list is real. GitHub and background execution are not connected yet,
+// and each one says so in its own row.
+export default function IntegrationsPage(props: Parameters<typeof IntegrationsContent>[0]) {
+  return (
+    <Streamed>
+      <IntegrationsContent {...props} />
+    </Streamed>
+  );
+}
+
+async function IntegrationsContent({ searchParams }: { searchParams: SearchParams }) {
+  const { project: raw } = await searchParams;
+  const resolved = await resolveProject(raw);
+  if (resolved.kind === "unavailable") return <ErrorState title="The platform API is not reachable. Try again in a moment." />;
+  if (resolved.kind === "unknown") return <UnknownOrForbidden id={resolved.id} />;
+  if (resolved.kind === "none") return <EmptyState title="You are not in any project yet">Ask a project admin to add you.</EmptyState>;
+
+  const slug = resolved.project.slug;
+  const [agents, connections] = await Promise.all([listAgents(slug), getConnections(slug)]);
+  if (!agents.ok || !connections.ok) {
+    if ((!agents.ok && agents.kind === "forbidden") || (!connections.ok && connections.kind === "forbidden")) {
+      return <UnknownOrForbidden id={slug} />;
+    }
+    return <ErrorState title="Integrations could not be loaded. Try again in a moment." />;
+  }
+
   return (
     <>
       <PageHeader
         title="Integrations"
-        subtitle="Cursor and MCP, source repository, GitHub Actions and sign-in. Only the MCP row is checked live; the others are not connected yet."
+        subtitle="Agents that work on requests, and the systems this project connects to. Each status is shown as it is."
       />
-      <Suspense fallback={<LoadingState label="Checking the MCP endpoint" />}>
-        <McpSection />
-      </Suspense>
 
-      <h2>Other integrations</h2>
-      <TableWrap caption="Integration status">
+      <h2>Cursor agents</h2>
+      {agents.data.length === 0 ? (
+        <EmptyState title="No agent has registered yet">
+          Manual Cursor IDE work registers an agent when it first calls the platform. Background execution is not
+          configured.
+        </EmptyState>
+      ) : (
+        <TableWrap caption="Agents in this project">
+          <table>
+            <thead>
+              <tr>
+                <th>Agent</th>
+                <th>Execution</th>
+                <th>Session</th>
+                <th>Last heartbeat</th>
+                <th>Connection</th>
+              </tr>
+            </thead>
+            <tbody>
+              {agents.data.map((a) => (
+                <tr key={a.name}>
+                  <td>{a.name}</td>
+                  <td>{a.execution_mode === "manual" ? "Manual Cursor IDE" : a.execution_mode}</td>
+                  <td>{a.session_status}</td>
+                  <td>{a.last_heartbeat_at}</td>
+                  <td>
+                    <span className={`badge ${a.heartbeat_fresh ? "good" : "neutral"}`}>
+                      {a.heartbeat_fresh ? "Connected" : "Disconnected"}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableWrap>
+      )}
+      <p className="hint">Background execution: not configured. Background agents are a later stage.</p>
+
+      <h2>Systems</h2>
+      <TableWrap caption="Connection status">
         <table>
           <thead>
             <tr>
-              <th>Integration</th>
+              <th>System</th>
               <th>Status</th>
               <th>Note</th>
             </tr>
           </thead>
           <tbody>
-            {integrationCatalog
-              .filter((i) => i.id !== "mcp")
-              .map((i) => (
-                <tr key={i.id}>
-                  <td>{i.name}</td>
-                  <td>
-                    <span className="badge attention">{i.status}</span>
-                  </td>
-                  <td>{i.note}</td>
-                </tr>
-              ))}
+            <tr>
+              <td>AWS accounts</td>
+              <td>{connections.data.aws_accounts.length} reference(s)</td>
+              <td>References only. Read access is checked in a later stage.</td>
+            </tr>
+            <tr>
+              <td>Source repositories</td>
+              <td>{connections.data.repositories.length} reference(s)</td>
+              <td>Stored by name. GitHub push and Actions are not connected yet.</td>
+            </tr>
+            <tr>
+              <td>GitHub Actions</td>
+              <td>Not connected</td>
+              <td>Plan and apply workflows arrive in Stage G.</td>
+            </tr>
+            <tr>
+              <td>HashiCorp Terraform MCP</td>
+              <td>Not connected</td>
+              <td>Set up in Stage E, with the registry toolset only.</td>
+            </tr>
           </tbody>
         </table>
       </TableWrap>
-    </>
-  );
-}
-
-async function McpSection() {
-  const check = await checkMcpEndpoint();
-  return (
-    <>
-      <h2>Cursor MCP server (sbe-infrastructure)</h2>
-      {!check.ok ? (
-        <ErrorState title="The MCP endpoint is not reachable.">
-          Start the stack with docker compose up -d. The Cursor agent cannot claim requests until the API answers.
-        </ErrorState>
-      ) : check.tokenRequired ? (
-        <Alert tone="success">
-          Reachable (HTTP {check.status}). The endpoint asks for the bearer token, as it should. The token itself is not
-          checked or shown here.
-        </Alert>
-      ) : (
-        <Alert tone="warn">
-          Reachable (HTTP {check.status}), but the endpoint did not ask for a token. Check the server configuration before
-          using it.
-        </Alert>
-      )}
-      <div className="panel">
-        <p>
-          Cursor reads the token from its own environment variable (<code>SBE_MCP_TOKEN</code>). The project file{" "}
-          <code>.cursor/mcp.json</code> holds the reference, never the value. Activity is written to{" "}
-          <code>work/_activity.log</code>.
-        </p>
-      </div>
     </>
   );
 }

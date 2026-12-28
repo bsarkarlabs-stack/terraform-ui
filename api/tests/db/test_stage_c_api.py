@@ -52,6 +52,16 @@ def _slug() -> str:
     return f"c-{uuid.uuid4().hex[:12]}"
 
 
+def test_c2_05_me_reports_login_and_platform_admin_flag(app_engine: Engine, tmp_path: Path) -> None:
+    admin = _platform_admin(app_engine)
+    plain = make_user(app_engine)
+    admin_me = _client(tmp_path, app_engine, admin["login"]).get("/api/v1/me")
+    plain_me = _client(tmp_path, app_engine, plain["login"]).get("/api/v1/me")
+    assert admin_me.status_code == 200
+    assert admin_me.json() == {"login": admin["login"], "platform_admin": True}
+    assert plain_me.json() == {"login": plain["login"], "platform_admin": False}
+
+
 def _project_actions(engine: Engine, project_id: uuid.UUID) -> list[str]:
     """Audit actions recorded for one project (the test's own project, not the whole table)."""
     with engine.connect() as conn:
@@ -332,6 +342,35 @@ def test_c4_01_request_list_pages_and_filters_by_state(app_engine: Engine, tmp_p
     assert len(pending) == 3
     assert client.get(base, params={"state": "Released"}).json() == []
     assert client.get(base, params={"limit": 500}).status_code == 400
+
+
+def test_c4_04_request_detail_returns_configuration_and_no_lease_token(app_engine: Engine, tmp_path: Path) -> None:
+    project = make_project(app_engine)
+    requester = make_user(app_engine, project, "requester")
+    target = make_target(app_engine, project)
+    client = _client(tmp_path, app_engine, requester["login"])
+    base = f"/api/v1/projects/{project['slug']}/requests"
+    created = client.post(
+        base,
+        json={
+            "target_key": target["key"],
+            "operation": "create",
+            "resource_type": "aws_subnet",
+            "summary": "Detail fields test",
+            "configuration": {"subnet_name": "app-private-a", "cidr_block": "10.20.1.0/24"},
+        },
+        headers={"Idempotency-Key": f"detail-key-{uuid.uuid4().hex}"},
+    )
+    assert created.status_code == 201
+    code = created.json()["code"]
+
+    detail = client.get(f"{base}/{code}")
+    assert detail.status_code == 200
+    body = detail.json()
+    assert body["configuration"] == {"subnet_name": "app-private-a", "cidr_block": "10.20.1.0/24"}
+    assert body["lease_holder"] is None  # nothing is claimed yet
+    assert "lease_token" not in body
+    assert body["history"]  # the creation event is present
 
 
 # --- C.5: the diff endpoint ----------------------------------------------------------------------

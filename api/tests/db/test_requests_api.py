@@ -109,7 +109,10 @@ def test_t_b3_01_create_list_and_detail_with_history(tmp_path: Path, app_engine:
         detail = client.get(f"/api/v1/projects/{project['slug']}/requests/{code}").json()
     assert detail["history"][0]["to_state"] == "Pending"
     assert detail["history"][0]["actor_id"] == project["login"]
-    assert "configuration" not in detail  # the stored configuration is not echoed back
+    # Stage C (C4-4): the detail shows the configuration the requester submitted. Secrets are refused on input,
+    # so only references and plain values are ever stored. The lease token is never part of this response.
+    assert detail["configuration"] == GOOD_BODY["configuration"]
+    assert "lease_token" not in detail
 
 
 def test_t_b3_02_idempotent_replay_returns_same_request_and_conflicts_on_changed_input(

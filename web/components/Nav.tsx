@@ -7,7 +7,7 @@ import { projectHref, selectedProjectId } from "@/lib/projects";
 type Item = {
   label: string;
   // Paths that carry the selected project in ?project=. Project-id paths are built from the selection.
-  href: (projectId: string) => string;
+  href: (projectId: string | null) => string;
   scoped: boolean;
   active: (pathname: string) => boolean;
 };
@@ -50,7 +50,7 @@ const sections: { title: string; items: Item[] }[] = [
     items: [
       {
         label: "Project settings",
-        href: (id) => `/projects/${id}/settings`,
+        href: (id) => (id ? `/projects/${encodeURIComponent(id)}/settings` : "/projects"),
         scoped: false,
         active: (p) => p.endsWith("/settings") && p.startsWith("/projects/"),
       },

@@ -20,7 +20,7 @@ export type ApiFailure =
 
 export type ApiResult<T> = { ok: true; data: T } | ({ ok: false } & ApiFailure);
 
-type Method = "GET" | "POST" | "PATCH";
+type Method = "GET" | "POST" | "PATCH" | "DELETE";
 
 type RequestOptions = {
   body?: unknown;
@@ -29,8 +29,25 @@ type RequestOptions = {
 
 // FastAPI 422 bodies list the failing fields. Only the field names and a fixed message reach the UI.
 export function fieldErrors(body: unknown): Record<string, string> | null {
+  // Subnet validation answers with {"valid": false, "errors": {field: message}}. These messages are written for
+  // display by the API's validation rules, so they are shown as they are.
+  if (body && typeof body === "object" && "errors" in body) {
+    const errors = (body as { errors: unknown }).errors;
+    if (errors && typeof errors === "object" && !Array.isArray(errors)) {
+      const found: Record<string, string> = {};
+      for (const [field, message] of Object.entries(errors)) {
+        if (typeof message === "string") found[field] = message;
+      }
+      return Object.keys(found).length > 0 ? found : null;
+    }
+  }
   if (!body || typeof body !== "object" || !("detail" in body)) return null;
   const detail = (body as { detail: unknown }).detail;
+  // Business-rule refusals name one field: {"field": "...", "reason": "..."}. Only the field name is used.
+  if (detail && typeof detail === "object" && !Array.isArray(detail) && "field" in detail) {
+    const field = (detail as { field: unknown }).field;
+    return typeof field === "string" ? { [field]: "Check this value." } : null;
+  }
   if (!Array.isArray(detail)) return null;
   const fields: Record<string, string> = {};
   for (const item of detail) {

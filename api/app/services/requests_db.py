@@ -26,7 +26,17 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 
 from app.auth.identity import Identity
-from app.db.schema import agents, idempotency_records, jobs, platform_events, request_events, requests, targets
+from app.db.schema import (
+    agent_sessions,
+    agents,
+    idempotency_records,
+    jobs,
+    leases,
+    platform_events,
+    request_events,
+    requests,
+    targets,
+)
 from app.domain.secret_check import contains_secret
 from app.registry.catalog_policy import BLOCKED_PREFIXES, ENABLED
 from app.services.audit import record
@@ -276,6 +286,7 @@ def get_request(
             requests.c.created_at,
             targets.c.key.label("target_key"),
             requests.c.target_id,
+            requests.c.configuration,
         )
         .join(targets, targets.c.id == requests.c.target_id)
         .where(requests.c.project_id == project_id, requests.c.code == code)
@@ -299,6 +310,14 @@ def get_request(
     detail = _row_dict(row)
     detail.pop("id", None)
     detail.pop("target_id", None)
+    # The agent that holds the active lease, by name only. The lease token is never read or returned.
+    detail["lease_holder"] = conn.execute(
+        select(agents.c.name)
+        .select_from(leases)
+        .join(agent_sessions, agent_sessions.c.id == leases.c.agent_session_id)
+        .join(agents, agents.c.id == agent_sessions.c.agent_id)
+        .where(leases.c.request_id == row.id, leases.c.released_at.is_(None))
+    ).scalar_one_or_none()
     detail["history"] = [
         {
             "from_state": event.from_state,

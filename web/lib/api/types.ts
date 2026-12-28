@@ -3,7 +3,19 @@
 
 export type ProjectRole = "viewer" | "requester" | "approver" | "auditor" | "admin";
 
-export type ProjectOut = { slug: string; name: string; role: ProjectRole };
+export type ProjectOut = {
+  slug: string;
+  name: string;
+  role: ProjectRole;
+  description: string;
+  policy_label: string;
+};
+
+export type MeOut = { login: string; platform_admin: boolean };
+
+export type ProjectCreateIn = { slug: string; name: string; description?: string };
+
+export type ProjectUpdateIn = { name?: string; description?: string; policy_label?: string };
 
 export type TargetOut = {
   key: string;
@@ -42,7 +54,22 @@ export type HistoryOut = {
   at: string;
 };
 
-export type RequestDetailOut = RequestOut & { history: HistoryOut[] };
+// lease_holder is the agent name that holds the active lease, or null. The lease token is never sent.
+export type RequestDetailOut = RequestOut & {
+  configuration: Record<string, unknown>;
+  lease_holder: string | null;
+  history: HistoryOut[];
+};
+
+export type RequestDiffOut = {
+  code: string;
+  revision: number | null;
+  changed_files: string[];
+  diff: string;
+  truncated: boolean;
+  redacted_lines: number;
+  made_by: string;
+};
 
 export type CreateRequestIn = {
   target_key: string;
@@ -76,13 +103,3 @@ export type RepositoryOut = { label: string; repo_ref: string; default_branch: s
 
 export type ConnectionsOut = { aws_accounts: AwsAccountOut[]; repositories: RepositoryOut[] };
 
-export type SubnetValidateRequest = {
-  target_id: string;
-  vpc_id: string;
-  subnet_name: string;
-  cidr: string;
-  az: string;
-  route_table_id: string;
-};
-
-export type SubnetValidateResponse = { valid: boolean; errors: Record<string, string> };

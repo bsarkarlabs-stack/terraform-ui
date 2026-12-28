@@ -1,57 +1,101 @@
+﻿import Link from "next/link";
 import { notFound } from "next/navigation";
+import { UnknownOrForbidden } from "@/components/ApiStates";
 import { DiffView } from "@/components/DiffView";
 import { RequestSubnav } from "@/components/RequestSubnav";
 import { StateBadge } from "@/components/StateBadge";
-import { EmptyState, MockNotice, PageHeader } from "@/components/ui";
-import { requests, targets } from "@/lib/mock-data";
-import { buildMockDiff, parseUnifiedDiff } from "@/lib/diff";
-import { requestById, targetLabel } from "@/lib/projects";
+import { Alert, EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
+import { getRequest, getRequestDiff } from "@/lib/api/requests";
+import { resolveProject } from "@/lib/project-session";
 
-export function generateStaticParams() {
-  return requests.map((r) => ({ id: r.id }));
-}
+type Params = Promise<{ id: string }>;
 
-export default async function RequestDiffPage({ params }: PageProps<"/requests/[id]/diff">) {
+export const instant = false; // blocking: notFound() gives a real 404 status
+type SearchParams = Promise<{ project?: string }>;
+
+// The diff is the one the Cursor Agent submitted (C5-1). The portal never writes it.
+export default async function RequestDiffPage({ params, searchParams }: { params: Params; searchParams: SearchParams }) {
   const { id } = await params;
-  const request = requestById(id);
-  if (!request) notFound();
+  const { project: raw } = await searchParams;
+  const resolved = await resolveProject(raw);
+  if (resolved.kind === "unavailable") {
+    return <ErrorState title="The platform API is not reachable. Try again in a moment." />;
+  }
+  if (resolved.kind === "unknown") return <UnknownOrForbidden id={resolved.id} />;
+  if (resolved.kind === "none") {
+    return <EmptyState title="You are not in any project yet">Ask a project admin to add you.</EmptyState>;
+  }
 
-  const target = targets.find((t) => t.id === request.targetId) ?? targets[0];
-  const patch = buildMockDiff(request, target.region);
-  const changed = patch ? parseUnifiedDiff(patch).filter((l) => l.kind === "add" || l.kind === "del").length : 0;
+  const slug = resolved.project.slug;
+  const [request, diff] = await Promise.all([getRequest(slug, id), getRequestDiff(slug, id)]);
+  if (!request.ok) {
+    if (request.kind === "not_found") notFound();
+    if (request.kind === "forbidden") return <UnknownOrForbidden id={slug} />;
+    return <ErrorState title="This request could not be loaded. Try again in a moment." />;
+  }
+  const detail = request.data;
 
   return (
     <>
       <PageHeader
-        title={`${request.id}: code diff`}
-        mock
-        subtitle={`${request.summary} · ${targetLabel(request.targetId)}`}
-        actions={<StateBadge state={request.state} />}
+        title={`${detail.code}: code diff`}
+        subtitle={`${detail.summary} · ${detail.target_key}`}
+        actions={<StateBadge state={detail.state} />}
       />
-      <RequestSubnav requestId={request.id} current="diff" />
+      <RequestSubnav requestId={detail.code} projectSlug={slug} current="diff" />
 
-      {patch === null ? (
+      {!diff.ok ? (
+        <ErrorState title="The code diff could not be loaded. Try again in a moment." />
+      ) : diff.data.revision === null ? (
         <EmptyState title="No code yet">
-          Cursor has not returned a diff for this request. The diff appears here after the agent submits one (phase M2).
+          The Cursor Agent has not submitted a diff for this request. It appears here after the agent submits one.
         </EmptyState>
       ) : (
         <>
+          <p className="hint">
+            Written by {diff.data.made_by}, revision {diff.data.revision}.{" "}
+            <Link href={`/requests/${encodeURIComponent(detail.code)}?project=${encodeURIComponent(slug)}`}>
+              Back to the request
+            </Link>
+          </p>
+
+          {diff.data.truncated && (
+            <Alert tone="warn">The diff is longer than the display limit, so only the first part is shown.</Alert>
+          )}
+          {diff.data.redacted_lines > 0 && (
+            <Alert tone="info">
+              {diff.data.redacted_lines} line(s) looked like secrets and were replaced before display.
+            </Alert>
+          )}
+
           <h2>Changed files</h2>
-          <ul className="plain-list">
-            <li>
-              <code>subnet/{request.targetId}.tfvars</code> (new file, {changed} lines added)
-            </li>
-          </ul>
+          <TableWrap caption="Changed files">
+            <table>
+              <thead>
+                <tr>
+                  <th>File</th>
+                </tr>
+              </thead>
+              <tbody>
+                {diff.data.changed_files.map((f) => (
+                  <tr key={f}>
+                    <td>
+                      <code>{f}</code>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableWrap>
 
           <h2>Diff</h2>
-          <DiffView patch={patch} label={`Mock diff for ${request.id}`} />
+          {diff.data.diff.trim() === "" ? (
+            <EmptyState title="The diff is empty">The stored diff has no lines to show.</EmptyState>
+          ) : (
+            <DiffView patch={diff.data.diff} label={`Code diff for ${detail.code}`} />
+          )}
         </>
       )}
-
-      <MockNotice>
-        This diff is built from the request input, not from Cursor. The real diff is stored by the backend and checked
-        before any commit (phase M3).
-      </MockNotice>
     </>
   );
 }

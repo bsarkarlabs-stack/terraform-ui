@@ -148,3 +148,7 @@ The owner states that the personal Cursor setup is approved for this use, and th
 
 - API error shape stays FastAPI's `{"detail"}`. The plan suggested `{error, message}`. The web maps errors by status code and never shows `detail`, so the UI does not depend on it. Change in one place: `api/app` error handling and `web/lib/api/client.ts`.
 - The web calls the API only from the server. No browser-side API address.
+- Request detail now returns `configuration` and `lease_holder` (the agent name holding the active lease, never the token). This reverses the Stage B choice "stored configuration is not echoed back". Stage C plan item C4-4 requires the configuration in the detail view, and the owner approved that plan. Secrets are refused on input, so only references and plain values are stored. Test `test_t_b3_01` is updated to match.
+- Validation errors return 400 (the global handler), not 422. Tests follow this.
+- Project creator becomes that project's admin. Decided by the assistant with no explicit sign-off; the owner will confirm at Stage C review.
+- Any project member can read the members list. Decided by the assistant with no explicit sign-off; the owner will confirm at Stage C review.

@@ -1,47 +1,58 @@
 import Link from "next/link";
-import { EmptyState, PageHeader, TableWrap } from "@/components/ui";
-import { projects } from "@/lib/mock-data";
-import { isOpen, projectRequests, projectTargets } from "@/lib/projects";
+import { Streamed } from "@/components/Streamed";
+import { EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
+import { getMe, listProjects } from "@/lib/api/projects";
 
+// Projects you are a member of (B.2). The create button is shown to platform admins only; the API checks again.
 export default function ProjectsPage() {
+  return (
+    <Streamed>
+      <ProjectsContent />
+    </Streamed>
+  );
+}
+
+async function ProjectsContent() {
+  const [listed, me] = await Promise.all([listProjects(), getMe()]);
+  if (!listed.ok) return <ErrorState title="Projects could not be loaded. Try again in a moment." />;
+  const canCreate = me.ok && me.data.platform_admin;
+
   return (
     <>
       <PageHeader
         title="Projects"
-        mock
         subtitle="Each project has its own AWS accounts, environments, source repository and users. Data is never shared between projects."
         actions={
-          <span className="button-disabled" aria-disabled="true" title="Needs the backend (phase B)">
-            Create project (not connected)
-          </span>
+          canCreate ? (
+            <Link className="btn primary" href="/projects/new">
+              Create project
+            </Link>
+          ) : undefined
         }
       />
 
-      {projects.length === 0 ? (
-        <EmptyState title="No projects yet">Create the first project once the backend is connected.</EmptyState>
+      {listed.data.length === 0 ? (
+        <EmptyState title="You are not in any project yet">
+          {canCreate ? "Create the first project to get started." : "Ask a platform admin to add you to a project."}
+        </EmptyState>
       ) : (
-        <TableWrap caption="Projects">
+        <TableWrap caption="Projects you belong to">
           <table>
             <thead>
               <tr>
                 <th>Project</th>
-                <th>Status</th>
-                <th>Targets</th>
-                <th>Open requests</th>
-                <th>Source repository</th>
+                <th>Your role</th>
+                <th>Description</th>
               </tr>
             </thead>
             <tbody>
-              {projects.map((p) => (
-                <tr key={p.id}>
+              {listed.data.map((p) => (
+                <tr key={p.slug}>
                   <td>
-                    <Link href={`/projects/${p.id}`}>{p.name}</Link>
-                    <div className="hint">{p.description}</div>
+                    <Link href={`/projects/${encodeURIComponent(p.slug)}`}>{p.name}</Link>
                   </td>
-                  <td>{p.status === "onboarding" ? "Onboarding" : "Active"}</td>
-                  <td>{projectTargets(p.id).length}</td>
-                  <td>{projectRequests(p.id).filter(isOpen).length}</td>
-                  <td>{p.sourceRepo}</td>
+                  <td>{p.role}</td>
+                  <td>{p.description || "-"}</td>
                 </tr>
               ))}
             </tbody>

@@ -38,6 +38,23 @@ describe("status mapping (C1-1, C8-3)", () => {
   });
 });
 
+describe("field errors (C2-3, C8-3)", () => {
+  it("maps a FastAPI validation list to its field names", () => {
+    const body = { detail: [{ loc: ["body", "summary"], msg: "x" }] };
+    expect(fieldErrors(body)).toEqual({ summary: "Check this value." });
+  });
+
+  it("maps a single business-rule refusal to its field name only", () => {
+    const body = { detail: { field: "repo_ref", reason: "Use owner/name." } };
+    expect(fieldErrors(body)).toEqual({ repo_ref: "Check this value." });
+    expect(JSON.stringify(fieldErrors(body))).not.toContain("owner/name");
+  });
+
+  it("returns null for a plain string detail", () => {
+    expect(fieldErrors({ detail: "not found" })).toBeNull();
+  });
+});
+
 describe("apiCall", () => {
   it("returns the data on 200 and never caches", async () => {
     const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(respond(200, [{ slug: "p1" }]));

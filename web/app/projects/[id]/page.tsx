@@ -1,34 +1,34 @@
-import Link from "next/link";
+﻿import Link from "next/link";
 import { notFound } from "next/navigation";
-import { EmptyState, DefinitionList, PageHeader, TableWrap } from "@/components/ui";
-import { integrationCatalog, projects, users } from "@/lib/mock-data";
-import { projectTargets } from "@/lib/projects";
+import { DefinitionList, EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
+import { getProject, listTargets } from "@/lib/api/projects";
 
-// Known project ids are fixed at build time (mock). The proxy also returns a real 404 for unknown ids.
-export function generateStaticParams() {
-  return projects.map((p) => ({ id: p.id }));
-}
+type Params = Promise<{ id: string }>;
 
-export default async function ProjectOverviewPage({ params }: PageProps<"/projects/[id]">) {
+export const instant = false; // blocking: notFound() gives a real 404 status
+
+// The project id in the path is its slug (C2-1). A project you cannot see is the same as one that does not exist.
+export default async function ProjectOverviewPage({ params }: { params: Params }) {
   const { id } = await params;
-  const project = projects.find((p) => p.id === id);
-  if (!project) notFound();
-
-  const targets = projectTargets(project.id);
-  const members = users.filter((u) => u.roles[project.id]?.length);
+  const project = await getProject(id);
+  if (!project.ok) {
+    if (project.kind === "not_found" || project.kind === "forbidden") notFound();
+    return <ErrorState title="This project could not be loaded. Try again in a moment." />;
+  }
+  const targets = await listTargets(id);
+  const slug = encodeURIComponent(project.data.slug);
 
   return (
     <>
       <PageHeader
-        title={project.name}
-        subtitle={project.description}
-        mock
+        title={project.data.name}
+        subtitle={project.data.description || "No description."}
         actions={
           <>
-            <Link className="btn primary" href={`/requests/new?project=${project.id}`}>
+            <Link className="btn primary" href={`/requests/new?project=${slug}`}>
               New change
             </Link>
-            <Link className="btn secondary" href={`/projects/${project.id}/settings`}>
+            <Link className="btn secondary" href={`/projects/${slug}/settings`}>
               Project settings
             </Link>
           </>
@@ -37,60 +37,37 @@ export default async function ProjectOverviewPage({ params }: PageProps<"/projec
 
       <DefinitionList
         items={[
-          ["Project id", project.id],
-          ["Status", project.status === "onboarding" ? "Onboarding (empty)" : "Active"],
-          ["Source repository", project.sourceRepo],
-          ["Automation repository", project.automationRepo],
-          ["AWS accounts and environments", `${targets.length} target(s), mock`],
-          ["Integrations connected", `0 of ${integrationCatalog.length}`],
+          ["Project name (short)", project.data.slug],
+          ["Your role", project.data.role],
+          ["Policy label", project.data.policy_label],
         ]}
       />
 
-      <h2>Accounts and environments</h2>
-      {targets.length === 0 ? (
-        <EmptyState title="No AWS accounts yet" action={{ href: "/accounts", label: "Open AWS accounts" }}>
-          Accounts are added in the project registry (phase B). Nothing is connected here.
+      <h2>Targets and environments</h2>
+      {!targets.ok ? (
+        <ErrorState title="Targets could not be loaded. Try again in a moment." />
+      ) : targets.data.length === 0 ? (
+        <EmptyState title="No targets yet" action={{ href: `/accounts?project=${slug}`, label: "Open AWS accounts" }}>
+          A target is added once an AWS account is connected by reference.
         </EmptyState>
       ) : (
-        <TableWrap caption="Accounts and environments for this project">
+        <TableWrap caption="Targets for this project">
           <table>
             <thead>
               <tr>
                 <th>Target</th>
                 <th>Environment</th>
-                <th>Account (placeholder)</th>
+                <th>Region</th>
+                <th>Status</th>
               </tr>
             </thead>
             <tbody>
-              {targets.map((t) => (
-                <tr key={t.id}>
+              {targets.data.map((t) => (
+                <tr key={t.key}>
                   <td>{t.label}</td>
                   <td>{t.environment}</td>
-                  <td>{t.accountLabel}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </TableWrap>
-      )}
-
-      <h2>Members (planned roles, not enforced yet)</h2>
-      {members.length === 0 ? (
-        <EmptyState title="No members yet">Users and roles are planned in phase B (D2).</EmptyState>
-      ) : (
-        <TableWrap caption="Members of this project">
-          <table>
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Roles</th>
-              </tr>
-            </thead>
-            <tbody>
-              {members.map((u) => (
-                <tr key={u.id}>
-                  <td>{u.displayName}</td>
-                  <td>{(u.roles[project.id] ?? []).join(", ")}</td>
+                  <td>{t.region_label}</td>
+                  <td>{t.status}</td>
                 </tr>
               ))}
             </tbody>

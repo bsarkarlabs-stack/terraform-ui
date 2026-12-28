@@ -1,0 +1,93 @@
+"use server";
+
+// Submits a create request to the platform API (C4-1, C4-2). Server-only: the browser sends the form values here,
+// and this action checks them against the catalog form before the API is called.
+import { createRequest } from "@/lib/api/requests";
+import type { CreateRequestIn } from "@/lib/api/types";
+import { fetchResourceForm } from "@/lib/catalog-api";
+import { projectQuery } from "@/lib/project-session";
+
+export type ChangeInput = {
+  slug: string;
+  targetKey: string;
+  resourceType: string;
+  summary: string;
+  values: Record<string, string | boolean>;
+  idempotencyKey: string;
+};
+
+export type ChangeResult =
+  | { ok: true; href: string }
+  | { ok: false; message: string; fields: Record<string, string> };
+
+const SUMMARY_MAX = 200;
+const KEY_PATTERN = /^[A-Za-z0-9-]{8,64}$/;
+
+export async function submitChange(input: ChangeInput): Promise<ChangeResult> {
+  const fail = (message: string, fields: Record<string, string> = {}): ChangeResult => ({
+    ok: false,
+    message,
+    fields,
+  });
+
+  if (!KEY_PATTERN.test(input.idempotencyKey)) {
+    return fail("The form could not be sent. Reload the page and try again.");
+  }
+
+  const summary = input.summary.trim();
+  const fields: Record<string, string> = {};
+  if (summary === "") fields.summary = "Enter a short summary.";
+  else if (summary.length > SUMMARY_MAX) fields.summary = `Keep the summary under ${SUMMARY_MAX} characters.`;
+
+  // Only the fields the catalog form defines are sent. Anything else in the input is ignored.
+  const form = await fetchResourceForm(input.resourceType);
+  if (!form.ok) return fail("The resource type could not be checked. Try again in a moment.");
+
+  const configuration: Record<string, string | number | boolean> = {};
+  for (const field of form.data.fields) {
+    const raw = input.values[field.name];
+    if (field.kind === "bool") {
+      configuration[field.name] = raw === true;
+      continue;
+    }
+    const text = typeof raw === "string" ? raw.trim() : "";
+    if (text === "") {
+      if (field.required) fields[field.name] = "This field is required.";
+      continue;
+    }
+    if (field.kind === "number") {
+      const value = Number(text);
+      if (!Number.isFinite(value)) {
+        fields[field.name] = "Enter a number.";
+        continue;
+      }
+      configuration[field.name] = value;
+    } else {
+      configuration[field.name] = text;
+    }
+  }
+  if (Object.keys(fields).length > 0) return fail("Fix the highlighted fields.", fields);
+
+  const body: CreateRequestIn = {
+    target_key: input.targetKey,
+    operation: "create",
+    resource_type: input.resourceType,
+    summary,
+    configuration,
+  };
+  const created = await createRequest(input.slug, body, input.idempotencyKey);
+  if (!created.ok) {
+    if (created.kind === "conflict") {
+      return fail(
+        "This change is already open for this target, or this attempt was sent with different values. Change the values, or start again.",
+      );
+    }
+    if (created.kind === "invalid") {
+      return fail("The platform did not accept these values.", created.fields ?? {});
+    }
+    if (created.kind === "not_found") return fail("This project or target is not available to you.");
+    if (created.kind === "forbidden") return fail("Your role in this project does not allow creating changes.");
+    return fail("The change could not be sent. Try again in a moment.");
+  }
+  return { ok: true, href: `/requests/${encodeURIComponent(created.data.code)}?${projectQuery(input.slug)}` };
+}

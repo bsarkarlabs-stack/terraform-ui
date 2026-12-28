@@ -49,6 +49,8 @@ class HistoryOut(BaseModel):
 
 
 class RequestDetailOut(RequestOut):
+    configuration: dict[str, Any]
+    lease_holder: str | None  # agent name holding the active lease; never the lease token
     history: list[HistoryOut]
 
 

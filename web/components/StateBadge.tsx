@@ -1,6 +1,5 @@
-import { RequestState } from "@/lib/mock-data";
 import { stateTone } from "@/lib/request-view";
 
-export function StateBadge({ state }: { state: RequestState }) {
+export function StateBadge({ state }: { state: string }) {
   return <span className={`badge ${stateTone(state)}`}>{state}</span>;
 }

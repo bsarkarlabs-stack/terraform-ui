@@ -1,87 +1,44 @@
-import { notFound } from "next/navigation";
-import { ProjectSettingsForm } from "@/components/ProjectSettingsForm";
-import { EmptyState, PageHeader, TableWrap } from "@/components/ui";
-import { environmentPolicies, integrationCatalog, projects } from "@/lib/mock-data";
-import { projectTargets } from "@/lib/projects";
+﻿import Link from "next/link";
+import { ProjectSettingsForm } from "@/components/ProjectForms";
+import { ErrorState, PageHeader } from "@/components/ui";
+import { getProject } from "@/lib/api/projects";
 
-export function generateStaticParams() {
-  return projects.map((p) => ({ id: p.id }));
-}
+type Params = Promise<{ id: string }>;
 
-export default async function ProjectSettingsPage({ params }: PageProps<"/projects/[id]/settings">) {
+export const instant = false; // blocking: notFound() gives a real 404 status
+
+// Project admins change these (C2-4). The API checks the role on save, so the form is not the only guard.
+export default async function ProjectSettingsPage({ params }: { params: Params }) {
   const { id } = await params;
-  const project = projects.find((p) => p.id === id);
-  if (!project) notFound();
-
-  const targets = projectTargets(project.id);
-  const environments = environmentPolicies.filter((policy) =>
-    targets.some((t) => t.environment === policy.environment),
-  );
+  const project = await getProject(id);
+  if (!project.ok) {
+    if (project.kind === "not_found" || project.kind === "forbidden") {
+      return <ErrorState title="Project not found">There is no project you can open with this name.</ErrorState>;
+    }
+    return <ErrorState title="This project could not be loaded. Try again in a moment." />;
+  }
+  const slug = encodeURIComponent(project.data.slug);
 
   return (
     <>
-      <PageHeader
-        title="Project settings"
-        mock
-        subtitle={`Settings for ${project.name}. Changes here are not saved to the platform yet.`}
-      />
-
-      <h2>General</h2>
+      <p>
+        <Link href={`/projects/${slug}?project=${slug}`}>Back to the project</Link>
+      </p>
+      <PageHeader title="Project settings" subtitle={`Settings for ${project.data.name}.`} />
       <div className="panel">
-        <ProjectSettingsForm key={project.id} project={project} />
+        <ProjectSettingsForm
+          slug={project.data.slug}
+          initial={{
+            name: project.data.name,
+            description: project.data.description,
+            policyLabel: project.data.policy_label,
+          }}
+        />
       </div>
-
-      <h2>Environment mapping</h2>
-      {environments.length === 0 ? (
-        <EmptyState title="No environments mapped">Add a target first, then its environment appears here.</EmptyState>
-      ) : (
-        <TableWrap caption="Environment rules">
-          <table>
-            <thead>
-              <tr>
-                <th>Environment</th>
-                <th>Apply rule</th>
-                <th>Approval rule</th>
-                <th>State key pattern</th>
-              </tr>
-            </thead>
-            <tbody>
-              {environments.map((e) => (
-                <tr key={e.environment}>
-                  <td>{e.label}</td>
-                  <td>{e.applyRule}</td>
-                  <td>{e.approvalRule}</td>
-                  <td>
-                    <code>{e.stateKeyPattern}</code>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </TableWrap>
-      )}
-
-      <h2>Connections</h2>
-      <TableWrap caption="Connection status">
-        <table>
-          <thead>
-            <tr>
-              <th>Connection</th>
-              <th>Status</th>
-              <th>Note</th>
-            </tr>
-          </thead>
-          <tbody>
-            {integrationCatalog.map((c) => (
-              <tr key={c.id}>
-                <td>{c.name}</td>
-                <td>{c.status}</td>
-                <td>{c.note}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </TableWrap>
+      <p className="hint">
+        Repositories and AWS accounts are connected by reference on the <Link href={`/integrations?project=${slug}`}>integrations</Link>{" "}
+        and <Link href={`/accounts?project=${slug}`}>AWS accounts</Link> pages.
+      </p>
     </>
   );
 }

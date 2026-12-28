@@ -1,108 +1,117 @@
 import Link from "next/link";
-import { Suspense } from "react";
-import { ErrorState, LoadingState, PageHeader, UnknownProject } from "@/components/ui";
-import { fetchCatalog } from "@/lib/catalog-api";
-import { lookupProject, projectHref, projectTargets } from "@/lib/projects";
+import { Streamed } from "@/components/Streamed";
+import { UnknownOrForbidden } from "@/components/ApiStates";
+import { NewChangeForm } from "@/components/NewChangeForm";
+import { EmptyState, ErrorState, PageHeader } from "@/components/ui";
+import { listTargets } from "@/lib/api/projects";
+import { fetchCatalog, fetchResourceForm } from "@/lib/catalog-api";
+import { resolveProject } from "@/lib/project-session";
 
-type SearchParams = Promise<{ project?: string; target?: string }>;
+type SearchParams = Promise<{ project?: string; target?: string; type?: string }>;
 
-export default function NewChangePage({ searchParams }: { searchParams: SearchParams }) {
+// The main flow (C4-7): choose a target and an enabled resource type, fill in the form, and create a request.
+// The API keeps the request, and the Cursor Agent makes the Terraform change from it.
+export default function NewChangePage(props: Parameters<typeof NewChangeContent>[0]) {
   return (
-    <Suspense fallback={<LoadingState label="Loading the new change form" />}>
-      <NewChangeContent searchParams={searchParams} />
-    </Suspense>
+    <Streamed>
+      <NewChangeContent {...props} />
+    </Streamed>
   );
 }
 
-// Where each resource type is created today. Only the subnet form has a reviewed page of its own.
-const ROUTE_FOR_TYPE: Record<string, string> = {
-  aws_subnet: "/catalog/subnet",
-};
-
 async function NewChangeContent({ searchParams }: { searchParams: SearchParams }) {
-  const { project: raw, target: targetParam } = await searchParams;
-  const found = lookupProject(raw);
-  if (!("project" in found)) return <UnknownProject id={found.unknownId} />;
-  const projectId = found.project.id;
-  const targets = projectTargets(projectId);
-  const selected = targets.find((t) => t.id === targetParam);
-  const catalog = await fetchCatalog();
+  const { project: raw, target: targetParam, type: typeParam } = await searchParams;
+  const resolved = await resolveProject(raw);
+  if (resolved.kind === "unavailable") {
+    return <ErrorState title="The platform API is not reachable. Try again in a moment." />;
+  }
+  if (resolved.kind === "unknown") return <UnknownOrForbidden id={resolved.id} />;
+  if (resolved.kind === "none") {
+    return <EmptyState title="You are not in any project yet">Ask a project admin to add you.</EmptyState>;
+  }
+
+  const slug = resolved.project.slug;
+  const [targets, catalog] = await Promise.all([listTargets(slug), fetchCatalog()]);
+  if (!targets.ok) {
+    if (targets.kind === "not_found" || targets.kind === "forbidden") return <UnknownOrForbidden id={slug} />;
+    return <ErrorState title="Targets could not be loaded. Try again in a moment." />;
+  }
+  const enabledTypes = catalog.ok ? catalog.data.items.filter((i) => i.state === "enabled") : [];
+  const target = targets.data.find((t) => t.key === targetParam) ?? targets.data[0];
+  const resourceType = enabledTypes.find((i) => i.resource_type === typeParam) ?? enabledTypes[0];
+  const form = resourceType ? await fetchResourceForm(resourceType.resource_type) : null;
 
   return (
     <>
       <PageHeader
         title="New change"
-        mock
-        subtitle="Three steps: choose the target, choose create or modify, choose the resource type. Submitting needs the database step (D3), so nothing is sent yet."
+        subtitle={`Project ${resolved.project.name}. Describe the change here. The Cursor Agent makes the Terraform change, and its diff comes back to this portal.`}
       />
 
-      <section aria-labelledby="step1">
-        <h2 id="step1">1. Target</h2>
-        {targets.length === 0 ? (
-          <p>No targets in this project. Add one in AWS accounts first.</p>
-        ) : (
-          <ul className="plain-list">
-            {targets.map((t) => (
-              <li key={t.id}>
-                <Link
-                  href={projectHref(`/requests/new?target=${encodeURIComponent(t.id)}`, projectId)}
-                  aria-current={selected?.id === t.id ? "true" : undefined}
-                >
-                  {t.label}
-                </Link>{" "}
-                <span className="hint">({t.environment})</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      <form method="get" action="/requests/new" aria-label="Choose target and resource type" className="panel" style={{ marginBottom: 16 }}>
+        <input type="hidden" name="project" value={slug} />
+        <div className="grid-2">
+          <div className="field">
+            <label htmlFor="f-target">Target</label>
+            <select id="f-target" name="target" defaultValue={target?.key ?? ""}>
+              {targets.data.map((t) => (
+                <option key={t.key} value={t.key}>
+                  {t.label} ({t.environment})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="f-type">Resource type (enabled)</label>
+            <select id="f-type" name="type" defaultValue={resourceType?.resource_type ?? ""}>
+              {enabledTypes.map((i) => (
+                <option key={i.resource_type} value={i.resource_type}>
+                  {i.resource_type}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <p>
+          <button className="btn secondary" type="submit">
+            Show form
+          </button>
+        </p>
+      </form>
 
-      <section aria-labelledby="step2">
-        <h2 id="step2">2. Create or modify</h2>
+      <section aria-labelledby="operation">
+        <h2 id="operation">Operation</h2>
         <div className="grid-2">
           <div className="panel">
             <strong>Create a new resource</strong>
-            <p className="hint">Pick a resource type below.</p>
+            <p className="hint">Available now.</p>
           </div>
-          <div className="panel">
+          <div className="panel" aria-disabled="true">
             <strong>Modify an existing resource</strong>
             <p className="hint">
-              Start from the inventory row. <Link href={projectHref("/inventory", projectId)}>Open inventory</Link>. Modify
-              is not connected yet.
+              Needs the inventory of existing resources (Stage D). Until then, choose an existing resource from the{" "}
+              <Link href={`/inventory?project=${encodeURIComponent(slug)}`}>inventory</Link> page once it is connected.
             </p>
           </div>
         </div>
       </section>
 
-      <section aria-labelledby="step3">
-        <h2 id="step3">3. Resource type (enabled in the catalog)</h2>
-        {!catalog.ok ? (
-          <ErrorState title="The platform API is not reachable, so the enabled types cannot be listed.">
-            Start the stack with docker compose up -d, then reload.
-          </ErrorState>
-        ) : (
-          <ul className="plain-list">
-            {catalog.data.items
-              .filter((i) => i.state === "enabled")
-              .map((i) => (
-                <li key={i.resource_type}>
-                  <Link href={ROUTE_FOR_TYPE[i.resource_type] ?? `/catalog/${i.resource_type}`}>{i.resource_type}</Link>
-                  <span className="hint"> (temporary prompt builder for this type)</span>
-                </li>
-              ))}
-          </ul>
-        )}
-      </section>
-
-      <div className="notice warn" style={{ marginTop: 20 }}>
-        Create request is disabled. It waits for the database (D3) and the web-to-API step (D4). Until then the forms only
-        preview the change or build a prompt for Cursor.
-      </div>
-      <p>
-        <span className="button-disabled" aria-disabled="true">
-          Create request (not connected)
-        </span>
-      </p>
+      {!catalog.ok ? (
+        <ErrorState title="The platform API is not reachable, so the enabled types cannot be listed.">
+          Start the stack with docker compose up -d, then reload.
+        </ErrorState>
+      ) : enabledTypes.length === 0 ? (
+        <EmptyState title="No resource type is enabled yet">
+          Enable a type in the catalog before a change can be requested.
+        </EmptyState>
+      ) : !form || !form.ok || !target ? (
+        <ErrorState title="The form for this resource type could not be loaded. Try again in a moment." />
+      ) : (
+        <section aria-labelledby="change-form">
+          <h2 id="change-form">Change details</h2>
+          <NewChangeForm slug={slug} targetKey={target.key} targetLabel={`${target.label} (${target.environment})`} form={form.data} />
+        </section>
+      )}
     </>
   );
 }

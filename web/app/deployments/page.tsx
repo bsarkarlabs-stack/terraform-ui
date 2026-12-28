@@ -1,71 +1,34 @@
-import Link from "next/link";
-import { Suspense } from "react";
-import { EmptyState, LoadingState, MockNotice, PageHeader, TableWrap, UnknownProject } from "@/components/ui";
-import { lookupProject, projectRuns } from "@/lib/projects";
+import { Streamed } from "@/components/Streamed";
+import { UnknownOrForbidden } from "@/components/ApiStates";
+import { Alert, EmptyState, ErrorState, PageHeader } from "@/components/ui";
+import { resolveProject } from "@/lib/project-session";
 
 type SearchParams = Promise<{ project?: string }>;
 
-export default function DeploymentsPage({ searchParams }: { searchParams: SearchParams }) {
+// Deployment history needs the GitHub plan and apply workflows (Stage G). Nothing is shown until then.
+export default function DeploymentsPage(props: Parameters<typeof DeploymentsContent>[0]) {
   return (
-    <Suspense fallback={<LoadingState label="Loading deployment history" />}>
-      <DeploymentsContent searchParams={searchParams} />
-    </Suspense>
+    <Streamed>
+      <DeploymentsContent {...props} />
+    </Streamed>
   );
 }
 
 async function DeploymentsContent({ searchParams }: { searchParams: SearchParams }) {
   const { project: raw } = await searchParams;
-  const found = lookupProject(raw);
-  if (!("project" in found)) return <UnknownProject id={found.unknownId} />;
-  const runs = [...projectRuns(found.project.id)].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  const resolved = await resolveProject(raw);
+  if (resolved.kind === "unavailable") return <ErrorState title="The platform API is not reachable. Try again in a moment." />;
+  if (resolved.kind === "unknown") return <UnknownOrForbidden id={resolved.id} />;
+  if (resolved.kind === "none") return <EmptyState title="You are not in any project yet">Ask a project admin to add you.</EmptyState>;
 
   return (
     <>
-      <PageHeader
-        title="Deployment history"
-        mock
-        subtitle={`Plan and apply runs for ${found.project.name}. Each run links to the request it belongs to.`}
-      />
-      <MockNotice>GitHub Actions is not connected (phase M4). These rows are examples, not real workflow runs.</MockNotice>
-
-      {runs.length === 0 ? (
-        <EmptyState title="No runs yet">Runs appear once a request reaches the plan step.</EmptyState>
-      ) : (
-        <TableWrap caption="Deployment runs">
-          <table>
-            <thead>
-              <tr>
-                <th>Run</th>
-                <th>Request</th>
-                <th>Step</th>
-                <th>Result</th>
-                <th>Started</th>
-                <th>Note</th>
-              </tr>
-            </thead>
-            <tbody>
-              {runs.map((run) => (
-                <tr key={run.id}>
-                  <td>{run.id}</td>
-                  <td>
-                    <Link href={`/requests/${run.requestId}`}>{run.requestId}</Link>
-                  </td>
-                  <td>{run.step}</td>
-                  <td>
-                    <span
-                      className={`badge ${run.state === "Succeeded" ? "good" : run.state === "Failed" ? "bad" : "attention"}`}
-                    >
-                      {run.state}
-                    </span>
-                  </td>
-                  <td>{run.startedAt}</td>
-                  <td>{run.note}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </TableWrap>
-      )}
+      <PageHeader title="Deployments" subtitle="Plans and applies for this project, with who approved them." />
+      <Alert tone="info">
+        Deployments are not connected yet. Plan, approval and apply arrive in Stage G, after validation and the request
+        branch (Stages E and F). No deployment has run.
+      </Alert>
+      <EmptyState title="No deployments yet">The history of plans and applies is listed here from Stage G.</EmptyState>
     </>
   );
 }
