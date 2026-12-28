@@ -6,6 +6,20 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
   // Minimal server bundle for the Docker image (no node_modules copy).
   output: "standalone",
+  async headers() {
+    // Baseline security headers. CSP is not set yet: inline style attributes in the pages would need a nonce plan first.
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+        ],
+      },
+    ];
+  },
 };
 
 export default nextConfig;

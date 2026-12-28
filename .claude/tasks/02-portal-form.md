@@ -50,4 +50,6 @@ All T1 tests pass; unit and integration tests run in Docker Compose; `/code-revi
 - 2026-12-28, S-05 and T1-02..T1-04 (API, api/tests): pass (30, then 32 with docs tests).
 - 2026-12-28, docs gating: `/docs` 200 with APP_ENV=local; off by default; LAN not reachable.
 - 2026-12-28, T-1.10 (auth): design options written in docs/design/auth.md; waiting for owner choice (D2). No code yet.
+- 2026-12-28, T1-01 (staging lists no UAT VPCs) and T1-05 (unknown target on validate is 404): pass, 34 pytest.
+- 2026-12-28, security headers on web (X-Frame-Options DENY, nosniff, Referrer-Policy, Permissions-Policy): verified on running container.
 - Not yet run: browser visual check of the form (T1-08 not yet written); T1-05, T1-06, T1-07 need the persisted request and auth steps.

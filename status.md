@@ -33,6 +33,9 @@ Plan: [PLAN_REVIEW.md](PLAN_REVIEW.md)
 | Migrations | Alembic set up; baseline revision `0001_baseline` (empty) | `upgrade head`, `downgrade base`, `upgrade head` run in the api container | all succeed |
 | Soft 404 fix | Unknown `/requests/<id>` returns HTTP 404 with a not-found page | `web/proxy.ts` checks the mock ID list before streaming (Next.js proxy docs: "Producing a response") | `/requests/nope` → 404; known IDs → 200 |
 | Provisional defaults | `web/.nvmrc` = 24; `CLAUDE.md` created | Easy, reversible defaults; marked provisional in docs/decisions.md | files present |
+| Tests T1-01, T1-05 (API) | Staging target lists no UAT VPCs; unknown target on validate → 404 | contract tests added | 34 pytest pass |
+| Security headers (partial D13) | `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy` on all web pages | `web/next.config.ts` `headers()`; CSP intentionally not set yet | headers verified on the running container |
+| Auth design (D2) written | Options and proposed roles in docs/design/auth.md | design only; waiting for owner | committed locally (`8e37605`) |
 
 ## Waiting for owner review (design written, no code)
 
@@ -68,6 +71,15 @@ Until D2 is answered: development uses the local-only identity (option D), and n
 | D12 | Cursor VS Code / Cursor extension panel | Browser portal first (owner decision) | Later |
 | D13 | Security headers (CSP, frame, referrer) in `next.config.ts` | Only needed before any non-local deployment | Before any deployment outside the laptop |
 | D14 | Pinned base image digests for Docker | Tags are pinned; digests need a registry check | Before deployment |
+
+## Remaining work that does not need a decision (in order)
+
+| # | Item | Status |
+|---|---|---|
+| R1 | Browser visual check of every web page (DoD item 5): empty, error and happy states | Not done. Needs a browser check tool; HTML and HTTP checks only so far |
+| R2 | Push local commits (`8e37605` and the next ones) to GitHub | Waiting for owner approval |
+
+Everything else left in phase 02 needs D2 (T1-07, T1-02 through T1-06 for persisted requests), D3 (T1-06), or the owner's inputs. See the deferred list.
 
 ## Known limitations (today)
 

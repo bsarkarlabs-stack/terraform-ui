@@ -52,6 +52,19 @@ def test_unknown_target_is_404() -> None:
     assert client.get("/api/v1/targets/nope/vpcs").status_code == 404
 
 
+def test_t1_01_target_without_vpcs_lists_none() -> None:
+    # Only the UAT target has a mock VPC; staging must not leak UAT VPCs into its list.
+    response = client.get("/api/v1/targets/client-staging/vpcs")
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_t1_05_unknown_target_on_validate_is_404() -> None:
+    # The browser cannot choose an account by sending a made-up target; the registry decides.
+    response = client.post("/api/v1/subnets/validate", json=GOOD | {"target_id": "made-up-target"})
+    assert response.status_code == 404
+
+
 def test_valid_subnet_returns_200() -> None:
     response = client.post("/api/v1/subnets/validate", json=GOOD)
     assert response.status_code == 200
