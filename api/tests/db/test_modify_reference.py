@@ -1,0 +1,81 @@
+"""C4-5: a modify request names an existing resource by a typed reference. Until Stage D inventory exists the
+reference is stored as unverified (reference_verified=false), and it is validated on the server, not only in the UI."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from sqlalchemy import Engine, text
+
+from tests.db.test_requests_api import GOOD_BODY, _client, _headers, _project
+
+URL_TEMPLATE = "/api/v1/projects/{slug}/requests"
+MODIFY_BODY = GOOD_BODY | {
+    "operation": "modify",
+    "configuration": {"resource_reference": "aws_subnet.app_a", "cidr_block": "10.10.4.0/24"},
+}
+
+
+def test_t_c4_05_modify_with_typed_reference_is_stored_unverified(tmp_path: Path, app_engine: Engine) -> None:
+    project = _project(app_engine, "requester")
+    with _client(tmp_path, app_engine, project["login"]) as client:
+        created = client.post(URL_TEMPLATE.format(slug=project["slug"]), json=MODIFY_BODY, headers=_headers("mod"))
+        assert created.status_code == 201, created.text
+        assert created.json()["operation"] == "modify"
+        code = created.json()["code"]
+        detail = client.get(f"/api/v1/projects/{project['slug']}/requests/{code}").json()
+    assert detail["configuration"]["resource_reference"] == "aws_subnet.app_a"
+    assert detail["configuration"]["reference_verified"] is False
+
+
+def test_t_c4_05_modify_replay_returns_same_request(tmp_path: Path, app_engine: Engine) -> None:
+    project = _project(app_engine, "requester")
+    key = _headers("modreplay")
+    url = URL_TEMPLATE.format(slug=project["slug"])
+    with _client(tmp_path, app_engine, project["login"]) as client:
+        first = client.post(url, json=MODIFY_BODY, headers=key)
+        again = client.post(url, json=MODIFY_BODY, headers=key)
+    assert first.status_code == 201
+    assert again.status_code == 200
+    assert again.json()["code"] == first.json()["code"]
+
+
+def test_t_c4_05_modify_without_reference_is_refused(tmp_path: Path, app_engine: Engine) -> None:
+    project = _project(app_engine, "requester")
+    body = MODIFY_BODY | {"configuration": {"cidr_block": "10.10.4.0/24"}}
+    with _client(tmp_path, app_engine, project["login"]) as client:
+        response = client.post(URL_TEMPLATE.format(slug=project["slug"]), json=body, headers=_headers("noref"))
+    assert response.status_code == 400
+    assert "resource_reference" in response.json()["detail"]
+
+
+def test_t_c4_05_reference_must_match_resource_type(tmp_path: Path, app_engine: Engine) -> None:
+    project = _project(app_engine, "requester")
+    bad_references = [
+        "aws_instance.web",  # another type
+        "aws_subnet",  # no name
+        "aws_subnet.app a",  # space
+        "aws_subnet.../../etc",  # path-like
+        "aws_subnet.a.b",  # dot in name
+        "aws_subnet.9starts_with_digit",
+        "AWS_SUBNET.app",  # wrong case for type
+    ]
+    url = URL_TEMPLATE.format(slug=project["slug"])
+    with _client(tmp_path, app_engine, project["login"]) as client:
+        for index, reference in enumerate(bad_references):
+            body = MODIFY_BODY | {"configuration": {"resource_reference": reference}}
+            response = client.post(url, json=body, headers=_headers(f"badref{index}"))
+            assert response.status_code == 400, reference
+
+
+def test_t_c4_05_reference_is_not_accepted_on_create(tmp_path: Path, app_engine: Engine) -> None:
+    project = _project(app_engine, "requester")
+    body = GOOD_BODY | {"configuration": GOOD_BODY["configuration"] | {"resource_reference": "aws_subnet.app_a"}}
+    with _client(tmp_path, app_engine, project["login"]) as client:
+        response = client.post(URL_TEMPLATE.format(slug=project["slug"]), json=body, headers=_headers("createref"))
+    assert response.status_code == 400
+    with app_engine.connect() as conn:
+        stored = conn.execute(
+            text("SELECT count(*) FROM requests WHERE project_id = :p"), {"p": project["project_id"]}
+        ).scalar_one()
+    assert stored == 0

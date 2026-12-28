@@ -114,7 +114,11 @@ export function ResourceRequestForm({ form }: { form: ResourceForm }) {
       </form>
 
       <section aria-labelledby="prompt-heading">
-        <h2 id="prompt-heading">Prompt for the Cursor agent</h2>
+        <h2 id="prompt-heading">Prompt for the Cursor agent (temporary)</h2>
+        <p className="hint">
+          Temporary. This prompt is copied and pasted by hand. The main way to ask for a change is{" "}
+          <a href="/requests/new">New change</a>, which saves the request and shows its status here.
+        </p>
         {blocked && (
           <p role="status" className="alert warn">
             {prompt.missingRequired.length > 0 && <>Required fields still empty: {prompt.missingRequired.join(", ")}. </>}

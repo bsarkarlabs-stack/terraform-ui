@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import "./globals.css";
 import { Nav } from "@/components/Nav";
 import { ApiBanner, ProjectSwitcherLoader } from "@/components/LayoutData";
+import { LiveUpdates } from "@/components/LiveUpdates";
 
 export const metadata: Metadata = {
   title: "SBE Terraform Platform",
@@ -26,6 +27,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <div className="brand">SBE Terraform</div>
             <Suspense fallback={<div className="project-switcher" />}>
               <ProjectSwitcherLoader />
+            </Suspense>
+            <Suspense fallback={null}>
+              <LiveUpdates />
             </Suspense>
             <Suspense fallback={<nav className="nav" aria-label="Main" />}>
               <Nav />

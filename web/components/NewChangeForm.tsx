@@ -5,6 +5,7 @@
 import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 import { submitChange } from "@/app/requests/new/actions";
+import { referenceExample } from "@/lib/change-reference";
 import type { FormField, ResourceForm } from "@/lib/catalog-api";
 
 type Values = Record<string, string | boolean>;
@@ -28,6 +29,8 @@ export function NewChangeForm({
 }) {
   const router = useRouter();
   const [summary, setSummary] = useState("");
+  const [operation, setOperation] = useState<"create" | "modify">("create");
+  const [reference, setReference] = useState("");
   const [values, setValues] = useState<Values>(() => initialValues(form.fields));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<string | null>(null);
@@ -43,7 +46,15 @@ export function NewChangeForm({
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
-    const payload = JSON.stringify({ slug, targetKey, resourceType: form.resource_type, summary, values });
+    const payload = JSON.stringify({
+      slug,
+      targetKey,
+      resourceType: form.resource_type,
+      operation,
+      reference: operation === "modify" ? reference : "",
+      summary,
+      values,
+    });
     if (!attempt.current || attempt.current.payload !== payload) {
       attempt.current = { payload, key: crypto.randomUUID() };
     }
@@ -53,6 +64,8 @@ export function NewChangeForm({
       slug,
       targetKey,
       resourceType: form.resource_type,
+      operation,
+      resourceReference: reference,
       summary,
       values,
       idempotencyKey: attempt.current.key,
@@ -89,6 +102,55 @@ export function NewChangeForm({
           </span>
         )}
       </div>
+
+      <fieldset className="field" style={{ border: 0, padding: 0 }}>
+        <legend>Operation</legend>
+        <label style={{ display: "block" }}>
+          <input
+            type="radio"
+            name="operation"
+            value="create"
+            checked={operation === "create"}
+            onChange={() => setOperation("create")}
+          />{" "}
+          Create a new resource
+        </label>
+        <label style={{ display: "block" }}>
+          <input
+            type="radio"
+            name="operation"
+            value="modify"
+            checked={operation === "modify"}
+            onChange={() => setOperation("modify")}
+          />{" "}
+          Modify an existing resource
+        </label>
+      </fieldset>
+
+      {operation === "modify" && (
+        <div className="field">
+          <label htmlFor="f-reference">Existing resource reference (required)</label>
+          <input
+            id="f-reference"
+            type="text"
+            value={reference}
+            aria-invalid={errors.resource_reference ? true : undefined}
+            aria-describedby={errors.resource_reference ? "f-reference-help f-reference-error" : "f-reference-help"}
+            onChange={(event) => setReference(event.target.value)}
+          />
+          <small id="f-reference-help" style={{ display: "block" }}>
+            Type it by hand for now, for example <code>{referenceExample(form.resource_type)}</code>.{" "}
+            <strong>Unverified:</strong> the platform cannot yet check that this resource exists. Until Stage D inventory
+            checks it, and Stage G approves the plan, the request is not deployed. The fields below are the desired values
+            after the change.
+          </small>
+          {errors.resource_reference && (
+            <span id="f-reference-error" className="error" style={{ display: "block" }}>
+              {errors.resource_reference}
+            </span>
+          )}
+        </div>
+      )}
 
       {form.fields.map((field) => {
         const id = `field-${field.name}`;
@@ -139,7 +201,7 @@ export function NewChangeForm({
 
       <p>
         <button type="submit" className="btn primary" disabled={pending} aria-busy={pending || undefined}>
-          {pending ? "Sending…" : "Create change request"}
+          {pending ? "Sending…" : operation === "modify" ? "Create modify request" : "Create change request"}
         </button>
       </p>
     </form>

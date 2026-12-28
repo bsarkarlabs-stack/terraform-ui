@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { Streamed } from "@/components/Streamed";
 import { UnknownOrForbidden } from "@/components/ApiStates";
 import { NewChangeForm } from "@/components/NewChangeForm";
@@ -78,23 +77,6 @@ async function NewChangeContent({ searchParams }: { searchParams: SearchParams }
           </button>
         </p>
       </form>
-
-      <section aria-labelledby="operation">
-        <h2 id="operation">Operation</h2>
-        <div className="grid-2">
-          <div className="panel">
-            <strong>Create a new resource</strong>
-            <p className="hint">Available now.</p>
-          </div>
-          <div className="panel" aria-disabled="true">
-            <strong>Modify an existing resource</strong>
-            <p className="hint">
-              Needs the inventory of existing resources (Stage D). Until then, choose an existing resource from the{" "}
-              <Link href={`/inventory?project=${encodeURIComponent(slug)}`}>inventory</Link> page once it is connected.
-            </p>
-          </div>
-        </div>
-      </section>
 
       {!catalog.ok ? (
         <ErrorState title="The platform API is not reachable, so the enabled types cannot be listed.">

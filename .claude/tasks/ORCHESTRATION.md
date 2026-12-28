@@ -1,0 +1,70 @@
+# Multi-agent development rules (persistent)
+
+Applies to every stage from now on. The main Claude session is the **leader** and works under the rules of the
+`tech-lead` agent (`.claude/agents/tech-lead.md`). Developers are `developer-01` and `developer-02`
+(`.claude/agents/`). Read this file, then the stage phase file, then `status.md`.
+
+## Roles
+
+- **Leader / tech-lead (main session):** owns architecture compliance and the Stage A to J roadmap
+  (`.claude/tasks/`, architecture document). Splits work into independent tasks with file ownership, contracts and
+  acceptance criteria. Reviews every developer diff. Resolves integration conflicts. Runs the full regression suite.
+  Updates `status.md`. Only the leader merges into `main`, and only the leader pushes, and only when the owner
+  authorises it.
+- **developer-01 / developer-02:** implement only the task they are given, in their own worktree and branch.
+  They add tests, commit locally, and report to the leader. They never merge, never push, never rewrite history.
+
+## Worktrees and branches
+
+- Each developer works in an isolated git worktree (`isolation: worktree`) on its own branch.
+- `.claude/settings.json` sets `worktree.baseRef` to `head`, so a new worktree starts from the leader's local HEAD
+  (the latest local checkpoint), not from `origin/main`. Do not change this to `fresh` while local checkpoints are
+  unpushed.
+- Branch names: `agent/dev-01/<topic>` and `agent/dev-02/<topic>`.
+- Worktrees live under `.claude/worktrees/` and are git-ignored. Remove a worktree only after its branch is
+  integrated or abandoned, and only with `git worktree remove`.
+
+## File ownership (no overlap)
+
+A task names the files it may change. A developer that needs a file outside its list stops and asks the leader.
+Shared files (`status.md`, `docs/decisions.md`, `CLAUDE.md`, `.claude/tasks/*`, migrations, `requirements*.txt`,
+`package.json`) are changed by the leader only, unless the task explicitly assigns one of them.
+
+## Isolated test environments
+
+- Each worktree runs its own Docker Compose project: `docker compose -p <unique-name> ...`. Never reuse another
+  worktree's project, volume or database.
+- Only one stack may publish ports 3000 and 8000 on the host at a time. The leader assigns that to one developer
+  when it is needed. Other developers run database tests in their own `tests` service and do not publish ports.
+- Host-only tests (no database) run from the worktree's own `api` virtual environment.
+- Browser test identities are test-only: a test compose override sets a non-admin `SBE_DEV_USER` and seeds that
+  user. The application code gets no authentication bypass. The override is never used by the normal stack.
+
+## Definition of done for a task
+
+1. Acceptance tests for the task exist and pass, on PostgreSQL where the task touches the database.
+2. `ruff check`, `ruff format --check`, `mypy` (API) and `npm run lint`, `npx tsc --noEmit`, `npm test` (web) pass
+   for the files the task touched.
+3. No secret-shaped text in the diff (`git grep --cached` scan), no `.env`, state, plan or real `tfvars` committed.
+4. A local commit on the developer's branch, with the trailer `Co-Authored-By: Claude Haiku 5.5 <noreply@anthropic.com>`.
+   The message is written to a scratchpad file and committed with `git commit -F`.
+5. A report to the leader: commit SHA, files changed, test commands and exact results, limitations. No claim of a
+   pass that was not seen.
+
+## Leader review and integration
+
+- Review each branch diff against this file, the phase file and the architecture. Reject work outside the assigned
+  files, and work that adds a dependency, a service, a model name or a secret.
+- Integrate in dependency order, one branch at a time, with a fresh full regression run after each merge.
+- Failed tests go back to the developer that owns the files. The leader does not patch a developer's branch
+  silently.
+- A stage is complete only when every acceptance test in its phase file passes. Partial results are reported as
+  partial.
+
+## Hard rules
+
+- No model names in agent files or code paths that the agents choose. Agents inherit the session model.
+- No new framework, service, queue or AI provider. Dependencies only when the phase file names them.
+- The product architecture is not changed by a developer. A conflict with the architecture goes to the leader.
+- Pushes to GitHub and the Terraform source repository need the owner's explicit authorisation.
+- Live AWS, `terraform apply` and GitHub Actions deployment stay disabled until their stages and approvals.

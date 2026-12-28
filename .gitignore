@@ -24,6 +24,12 @@ artifacts/
 
 # Tooling
 node_modules/
+# Agent worktrees (isolated developer checkouts; each is its own git worktree, never committed)
+.claude/worktrees/
+# Playwright run output (screenshots live in work/, which is already ignored)
+web/test-results/
+web/playwright-report/
+web/blob-report/
 __pycache__/
 .venv/
 .pytest_cache/

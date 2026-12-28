@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -105,6 +106,28 @@ def check_resource_type(resource_type: str) -> None:
         raise HTTPException(status_code=400, detail="resource type is not available in the catalog")
 
 
+REFERENCE_KEY = "resource_reference"
+REFERENCE_NAME = r"[A-Za-z_][A-Za-z0-9_-]{0,62}"
+
+
+def prepare_configuration(operation: str, resource_type: str, configuration: dict[str, Any]) -> dict[str, Any]:
+    """Stage C modify rule (C4-5). A modify request names the existing resource by a typed reference such as
+    aws_instance.web. The reference cannot be verified until Stage D inventory exists, so it is stored with
+    reference_verified=false. Stage G must refuse to plan or apply any request whose reference is unverified."""
+    if operation == "create":
+        if REFERENCE_KEY in configuration:
+            raise HTTPException(status_code=400, detail="resource_reference is only used for modify requests")
+        return configuration
+    reference = configuration.get(REFERENCE_KEY)
+    if not isinstance(reference, str):
+        raise HTTPException(status_code=400, detail=f"modify needs {REFERENCE_KEY}, for example {resource_type}.web")
+    if re.fullmatch(re.escape(resource_type) + r"\." + REFERENCE_NAME, reference) is None:
+        raise HTTPException(status_code=400, detail=f"{REFERENCE_KEY} must look like {resource_type}.<name>")
+    stored = dict(configuration)
+    stored["reference_verified"] = False
+    return stored
+
+
 def _sqlstate(exc: BaseException) -> str | None:
     return getattr(getattr(exc, "orig", None), "sqlstate", None)
 
@@ -135,6 +158,7 @@ def create_request(
     """Returns (request id, request code, created). created is False for an idempotent replay."""
     check_resource_type(resource_type)
     check_configuration(configuration)
+    configuration = prepare_configuration(operation, resource_type, configuration)
     target_uuid = target_id_for(conn, project_id, target_key)
 
     payload = {

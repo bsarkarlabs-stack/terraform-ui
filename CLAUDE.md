@@ -5,6 +5,7 @@ Read first, in this order:
 2. [docs/decisions.md](docs/decisions.md): owner decisions (do not change without a new entry)
 3. [.claude/tasks/RULES.md](.claude/tasks/RULES.md): do and do-not list
 4. The phase file for the current work in [.claude/tasks/](.claude/tasks/)
+5. [.claude/tasks/ORCHESTRATION.md](.claude/tasks/ORCHESTRATION.md): multi-agent rules (leader, developers, worktrees, file ownership, test isolation). Agents: `.claude/agents/`.
 
 ## Working order (owner rule)
 

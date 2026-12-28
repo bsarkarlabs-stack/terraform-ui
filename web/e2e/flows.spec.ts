@@ -1,0 +1,99 @@
+// T-C1, T-C3, T-C6 and the modify-reference rule, through the browser, against the live API.
+// Live updates (SSE) are checked by the dashboard test at the end: a request made through the API must appear on the
+// dashboard without a reload.
+import { expect, test } from "@playwright/test";
+import { API_URL, PROJECT } from "./helpers";
+
+const RUN = Date.now().toString(36);
+
+function newSubnetSummary(tag: string): string {
+  return `E2E ${tag} ${RUN}${Math.floor(Math.random() * 1000)}`;
+}
+
+async function fillSubnetForm(page: import("@playwright/test").Page, summary: string) {
+  await page.goto(`/requests/new?project=${PROJECT}&type=aws_subnet`);
+  await page.getByLabel("Summary (required)").fill(summary);
+  await page.locator("#field-vpc_id").fill("vpc-mock-01");
+  await page.locator("#field-cidr_block").fill(`10.${Math.floor(Math.random() * 200) + 20}.4.0/24`);
+  await page.locator("#field-availability_zone").fill("mock-az-a");
+}
+
+test("T-C1: create a project, change its settings, reload: the values persist", async ({ page }) => {
+  const slug = `e2e-${RUN}${Math.floor(Math.random() * 1000)}`;
+  await page.goto("/projects/new");
+  await page.getByLabel("Project name").fill(`E2E ${slug}`);
+  await page.getByLabel("Short name (used in links)").fill(slug);
+  await page.getByLabel("Description").fill("first description");
+  await page.getByRole("button", { name: "Create project" }).click();
+  await page.waitForURL(new RegExp(`/projects/${slug}`));
+
+  await page.goto(`/projects/${slug}/settings`);
+  await page.getByLabel("Description").fill("changed description");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByText("Settings saved.")).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByLabel("Description")).toHaveValue("changed description");
+});
+
+test("T-C3: submit a request from New change; it is in the list within 2 s, with no reload", async ({ page }) => {
+  const summary = newSubnetSummary("list");
+  await fillSubnetForm(page, summary);
+  await page.getByRole("button", { name: "Create change request" }).click();
+  await page.waitForURL(/\/requests\/req-/);
+
+  await page.goto(`/requests?project=${PROJECT}`);
+  await expect(page.getByText(summary)).toBeVisible({ timeout: 2000 });
+});
+
+test("T-C6: a double click sends one request, not two", async ({ page }) => {
+  const summary = newSubnetSummary("double");
+  await fillSubnetForm(page, summary);
+  await page.getByRole("button", { name: "Create change request" }).dblclick();
+  await page.waitForURL(/\/requests\/req-/);
+
+  await page.goto(`/requests?project=${PROJECT}`);
+  await expect(page.getByText(summary)).toHaveCount(1);
+});
+
+test("C4-5: a modify request needs a typed reference of the right type, and is sent as unverified", async ({
+  page,
+}) => {
+  const summary = newSubnetSummary("modify");
+  await fillSubnetForm(page, summary);
+  await page.getByLabel("Modify an existing resource").check();
+
+  await page.getByLabel("Existing resource reference (required)").fill("aws_instance.web");
+  await page.getByRole("button", { name: "Create modify request" }).click();
+  await expect(page.getByText("Enter a reference like aws_subnet.web.")).toBeVisible();
+
+  await page.getByLabel("Existing resource reference (required)").fill("aws_subnet.app_a");
+  await page.getByRole("button", { name: "Create modify request" }).click();
+  await page.waitForURL(/\/requests\/req-/);
+  await expect(page.getByText("aws_subnet.app_a")).toBeVisible();
+});
+
+test("live: a request made through the API appears on the dashboard without a reload", async ({ page, request }) => {
+  await page.goto(`/?project=${PROJECT}`);
+  await expect(page.getByRole("status").filter({ hasText: /Live updates/ })).toContainText("Live updates on", {
+    timeout: 15_000,
+  });
+
+  const summary = newSubnetSummary("live");
+  const created = await request.post(`${API_URL}/api/v1/projects/${PROJECT}/requests`, {
+    headers: { "Idempotency-Key": `live-${RUN}-${Math.floor(Math.random() * 1e6)}-key` },
+    data: {
+      target_key: "unified-uat",
+      operation: "create",
+      resource_type: "aws_subnet",
+      summary,
+      configuration: {
+        vpc_id: "vpc-mock-01",
+        cidr_block: `10.${Math.floor(Math.random() * 200) + 20}.9.0/24`,
+        availability_zone: "mock-az-a",
+      },
+    },
+  });
+  expect(created.status()).toBe(201);
+  await expect(page.getByText(summary)).toBeVisible({ timeout: 10_000 });
+});

@@ -4,6 +4,7 @@
 // and this action checks them against the catalog form before the API is called.
 import { createRequest } from "@/lib/api/requests";
 import type { CreateRequestIn } from "@/lib/api/types";
+import { referenceExample, referenceMatches } from "@/lib/change-reference";
 import { fetchResourceForm } from "@/lib/catalog-api";
 import { projectQuery } from "@/lib/project-session";
 
@@ -11,6 +12,9 @@ export type ChangeInput = {
   slug: string;
   targetKey: string;
   resourceType: string;
+  operation: "create" | "modify";
+  // Only for modify: the typed reference to the existing resource (unverified until Stage D).
+  resourceReference: string;
   summary: string;
   values: Record<string, string | boolean>;
   idempotencyKey: string;
@@ -66,11 +70,19 @@ export async function submitChange(input: ChangeInput): Promise<ChangeResult> {
       configuration[field.name] = text;
     }
   }
+  if (input.operation === "modify") {
+    const reference = input.resourceReference.trim();
+    if (!referenceMatches(input.resourceType, reference)) {
+      fields.resource_reference = `Enter a reference like ${referenceExample(input.resourceType)}.`;
+    } else {
+      configuration.resource_reference = reference;
+    }
+  }
   if (Object.keys(fields).length > 0) return fail("Fix the highlighted fields.", fields);
 
   const body: CreateRequestIn = {
     target_key: input.targetKey,
-    operation: "create",
+    operation: input.operation,
     resource_type: input.resourceType,
     summary,
     configuration,
