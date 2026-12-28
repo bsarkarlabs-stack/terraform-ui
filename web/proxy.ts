@@ -1,11 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { fetchResourceForm } from "@/lib/catalog-api";
-import { requests } from "@/lib/mock-data";
+import { projects, requests } from "@/lib/mock-data";
 
-// Unknown request IDs and unavailable resource types get a real 404 status before any page streams.
+// Unknown ids and unavailable resource types get a real 404 status before any page streams.
 // A notFound() inside a streamed page would still send HTTP 200 (soft 404), so the check happens here.
-// Requests: mock list (until D4/D5). Catalog: a fast lookup of the form in the API. If the API is not
-// reachable, the request goes on, and the catalog page shows the "not reachable" message instead.
+// Requests and projects: mock lists (until the backend step). Catalog: a fast lookup of the form in the API.
+// If the API is not reachable, the request goes on, and the catalog page shows the "not reachable" message.
 
 function notFoundPage(title: string, message: string, backHref: string, backLabel: string): NextResponse {
   return new NextResponse(
@@ -19,13 +19,25 @@ function notFoundPage(title: string, message: string, backHref: string, backLabe
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
 
-  const requestMatch = /^\/requests\/([^/]+)$/.exec(path);
-  if (requestMatch && !requests.some((r) => r.id === requestMatch[1])) {
+  // /requests/new is a real page. Any other id (with optional /diff or /plan) must be a known mock request.
+  const requestMatch = /^\/requests\/([^/]+)(\/(diff|plan))?$/.exec(path);
+  if (requestMatch && requestMatch[1] !== "new" && !requests.some((r) => r.id === requestMatch[1])) {
     return notFoundPage(
       "404: Request not found",
       "No mock request has this ID.",
       "/requests",
       "Back to change requests",
+    );
+  }
+
+  // /projects/<id> and /projects/<id>/settings must name a known project.
+  const projectMatch = /^\/projects\/([^/]+)(\/settings)?$/.exec(path);
+  if (projectMatch && !projects.some((p) => p.id === projectMatch[1])) {
+    return notFoundPage(
+      "404: Project not found",
+      "No project has this ID.",
+      "/projects",
+      "Back to projects",
     );
   }
 
@@ -47,5 +59,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/requests/:path*", "/catalog/:path*"],
+  matcher: ["/requests/:path*", "/projects/:path*", "/catalog/:path*"],
 };

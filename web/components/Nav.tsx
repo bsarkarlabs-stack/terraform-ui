@@ -1,27 +1,89 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
+import { projectHref, selectedProjectId } from "@/lib/projects";
 
-const items = [
-  { href: "/", label: "Dashboard" },
-  { href: "/catalog", label: "Resource catalog" },
-  { href: "/requests", label: "Change requests" },
-  { href: "/settings", label: "Project settings" },
+type Item = {
+  label: string;
+  // Paths that carry the selected project in ?project=. Project-id paths are built from the selection.
+  href: (projectId: string) => string;
+  scoped: boolean;
+  active: (pathname: string) => boolean;
+};
+
+const exact = (path: string) => (pathname: string) => pathname === path;
+const prefix = (path: string) => (pathname: string) => pathname === path || pathname.startsWith(`${path}/`);
+
+const sections: { title: string; items: Item[] }[] = [
+  {
+    title: "Overview",
+    items: [
+      { label: "Dashboard", href: () => "/", scoped: true, active: exact("/") },
+      { label: "Projects", href: () => "/projects", scoped: false, active: exact("/projects") },
+    ],
+  },
+  {
+    title: "Infrastructure",
+    items: [
+      { label: "AWS accounts", href: () => "/accounts", scoped: true, active: exact("/accounts") },
+      { label: "Environments", href: () => "/environments", scoped: true, active: exact("/environments") },
+      { label: "Inventory", href: () => "/inventory", scoped: true, active: exact("/inventory") },
+      { label: "Resource catalog", href: () => "/catalog", scoped: false, active: prefix("/catalog") },
+    ],
+  },
+  {
+    title: "Changes",
+    items: [
+      { label: "New change", href: () => "/requests/new", scoped: true, active: exact("/requests/new") },
+      {
+        label: "Change requests",
+        href: () => "/requests",
+        scoped: true,
+        active: (p) => p.startsWith("/requests") && p !== "/requests/new",
+      },
+      { label: "Deployments", href: () => "/deployments", scoped: true, active: exact("/deployments") },
+    ],
+  },
+  {
+    title: "Admin",
+    items: [
+      {
+        label: "Project settings",
+        href: (id) => `/projects/${id}/settings`,
+        scoped: false,
+        active: (p) => p.endsWith("/settings") && p.startsWith("/projects/"),
+      },
+      { label: "Integrations", href: () => "/integrations", scoped: true, active: exact("/integrations") },
+      { label: "Secrets", href: () => "/secrets", scoped: true, active: exact("/secrets") },
+      { label: "Users and roles", href: () => "/users", scoped: true, active: exact("/users") },
+      { label: "Audit log", href: () => "/audit", scoped: true, active: exact("/audit") },
+    ],
+  },
 ];
 
 export function Nav() {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const projectId = selectedProjectId(pathname, searchParams.get("project"));
+
   return (
-    <nav className="nav">
-      {items.map((item) => {
-        const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
-        return (
-          <Link key={item.href} href={item.href} aria-current={active ? "page" : undefined}>
-            {item.label}
-          </Link>
-        );
-      })}
+    <nav className="nav" aria-label="Main">
+      {sections.map((section) => (
+        <div key={section.title} className="nav-section">
+          <div className="nav-title">{section.title}</div>
+          {section.items.map((item) => {
+            const base = item.href(projectId);
+            const href = item.scoped ? projectHref(base, projectId) : base;
+            const active = item.active(pathname);
+            return (
+              <Link key={item.label} href={href} aria-current={active ? "page" : undefined}>
+                {item.label}
+              </Link>
+            );
+          })}
+        </div>
+      ))}
     </nav>
   );
 }

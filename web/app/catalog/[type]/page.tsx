@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
+import { ResourceRequestForm } from "@/components/ResourceRequestForm";
 import { fetchResourceForm } from "@/lib/catalog-api";
 
 // Data is read inside Suspense so Cache Components can prerender the shell (Next 16 rule).
@@ -34,35 +35,15 @@ async function ResourceForm({ params }: { params: Promise<{ type: string }> }) {
     <>
       <h1>{form.resource_type}</h1>
       <p className="subtitle">
-        Generated from AWS provider {form.provider_version}. Preview only: creating a request waits for the database
-        step (D3), so this form cannot be submitted yet.
+        Generated from AWS provider {form.provider_version}. Creating a request waits for the database step (D3).
       </p>
 
-      <form aria-label={`${form.resource_type} form (preview)`}>
-        <fieldset disabled>
-          {form.fields.map((field) => (
-            <p key={field.name}>
-              <label>
-                {field.name}
-                {field.required ? " (required)" : ""}
-                <br />
-                {field.kind === "bool" ? (
-                  <input type="checkbox" name={field.name} />
-                ) : (
-                  <input
-                    type={field.kind === "number" ? "number" : "text"}
-                    name={field.name}
-                    required={field.required}
-                  />
-                )}
-              </label>
-              <br />
-              <small>{field.description || "No description in the provider schema."}</small>
-            </p>
-          ))}
-          <button type="button">Create request (not yet available)</button>
-        </fieldset>
-      </form>
+      <div className="notice warn" role="note">
+        <strong>Temporary.</strong> The prompt builder below is a stopgap for testing with Cursor. It creates no request.
+        Once requests are stored (phase B), the form creates a request and Cursor claims it through the queue.
+      </div>
+
+      <ResourceRequestForm form={form} />
 
       {form.unsupported_required.length > 0 && (
         <p>

@@ -31,7 +31,7 @@ export type ResourceForm = {
 
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; status: number | null };
 
-const API_BASE = process.env.API_BASE_URL ?? "http://127.0.0.1:8000";
+export const API_BASE = process.env.API_BASE_URL ?? "http://127.0.0.1:8000";
 
 async function getJson<T>(path: string): Promise<ApiResult<T>> {
   try {

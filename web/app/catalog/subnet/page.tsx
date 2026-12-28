@@ -28,9 +28,24 @@ export default function SubnetFormPage() {
     setValues((prev) => ({ ...prev, [key]: value }));
   }
 
+  // A new target has its own VPCs, AZs and route tables. Keep the old choices only if they still exist there.
+  function chooseTarget(nextId: string) {
+    const nextVpcs = vpcs.filter((v) => v.targetId === nextId);
+    const first = nextVpcs[0];
+    setTargetId(nextId);
+    setValues((prev) => ({
+      ...prev,
+      vpcId: first?.id ?? "",
+      az: first?.azs[0] ?? "",
+      routeTableId: first?.routeTables[0] ?? "",
+    }));
+  }
+
   return (
     <>
-      <h1>Private subnet in existing VPC</h1>
+      <h1>
+        Private subnet in existing VPC <span className="tag mock">Mock data</span>
+      </h1>
       <p className="subtitle">Fill in the form. The page checks the values and previews the Terraform files. Nothing is created.</p>
 
       <div className="notice warn">
@@ -41,7 +56,7 @@ export default function SubnetFormPage() {
         <div className="form-grid">
           <div className="field">
             <label htmlFor="target">Target</label>
-            <select id="target" value={targetId} onChange={(e) => setTargetId(e.target.value)}>
+            <select id="target" value={targetId} onChange={(e) => chooseTarget(e.target.value)}>
               {targets.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.label}
