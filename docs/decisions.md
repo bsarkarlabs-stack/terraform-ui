@@ -15,10 +15,21 @@ Each decision is recorded once, with the date and who decided. Changing one need
 | 2026-12-28 | Apply workflow lives in a separate automation repository; the apply role trusts only its `main` branch | Owner |
 | 2026-12-28 | Migrations use Alembic (SQLAlchemy 2.x), not hand-written SQL files | Owner |
 
-## Open
+## Provisional (easy defaults, reversible, owner may change)
 
-- Lock file format for Python: `requirements.lock` (pip-tools) or `uv.lock`
-- Node version pin for `web/` (`.nvmrc`); Docker image currently uses `node:24-slim`
-- Automation repository name
-- Inputs for M0: Terraform source location, UAT account and VPC details, Cursor plan
-- Whether `CLAUDE.md` should be created (`/init`)
+| Date | Default | Why provisional |
+|---|---|---|
+| 2026-12-28 | Node 24 pinned in `web/.nvmrc` and Docker image | Owner has not chosen the Node line |
+| 2026-12-28 | `CLAUDE.md` created as a short index to status.md and the rules | Owner did not ask for it explicitly; easy to remove |
+| 2026-12-28 | Proxy-based 404 for unknown mock request IDs (`web/proxy.ts`) | Temporary; replaced by an API lookup later |
+
+## Deferred (not decided on purpose; see status.md section "Deferred")
+
+- Python lock file format (pip-tools or uv). Current exact pins are used.
+- Login method and project membership for the API (D2).
+- Database models (D3).
+
+## Open (owner input needed)
+
+- Automation repository name (S2)
+- M0 inputs: Terraform source location, UAT account and VPC details (read-only), Cursor plan and data-sharing permission (S3)

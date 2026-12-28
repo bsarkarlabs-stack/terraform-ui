@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.requests import Request
@@ -8,8 +10,20 @@ from fastapi.responses import JSONResponse
 from app.routers import inventory, subnets
 
 
+def docs_enabled() -> bool:
+    """API docs (Swagger, OpenAPI JSON) are on only for APP_ENV=local. Anything else fails closed."""
+    return os.environ.get("APP_ENV", "production") == "local"
+
+
 def create_app() -> FastAPI:
-    app = FastAPI(title="SBE Terraform Platform API", version="0.1.0")
+    show_docs = docs_enabled()
+    app = FastAPI(
+        title="SBE Terraform Platform API",
+        version="0.1.0",
+        docs_url="/docs" if show_docs else None,
+        redoc_url=None,
+        openapi_url="/openapi.json" if show_docs else None,
+    )
     app.include_router(inventory.router)
     app.include_router(subnets.router)
 

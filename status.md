@@ -1,0 +1,76 @@
+# Status: SBE AI Terraform Platform
+
+Last updated: 2026-12-28 (session date)
+Repo: https://github.com/bsarkarlabs-stack/terraform-ui (private, `main`)
+Latest pushed commit: see the git log (the `/docs` and pending-fix commit is listed below once pushed)
+
+## How this file is used
+
+1. A change to scope, decisions or test results is written in the matching `.md` first (PLAN_REVIEW.md, `docs/decisions.md`, or the phase file in `.claude/tasks/`).
+2. This file is then updated to reflect it.
+3. The owner reviews this file.
+4. Only after review does new code or infrastructure work continue.
+
+Read order for a new session: [CLAUDE.md](CLAUDE.md).
+Phase details and test IDs: [.claude/tasks/README.md](.claude/tasks/README.md)
+Decisions (owner, and provisional ones marked as such): [docs/decisions.md](docs/decisions.md)
+Plan: [PLAN_REVIEW.md](PLAN_REVIEW.md)
+
+## Done
+
+| Area | What | How it was done | Evidence |
+|---|---|---|---|
+| Planning | Architecture reviewed; gaps listed; final plan with owner decisions | Reviewed the architecture file; research via web search; decisions in PLAN_REVIEW.md | PLAN_REVIEW.md, docs/decisions.md |
+| Repo | Private GitHub repo `terraform-ui` created and pushed | `gh` and git from WSL Ubuntu-24.04 | commits `6fb1fe8`, `1baafab`, `1c8510b`, `0551835`, `442b179` |
+| Task system | Phase files M0–M6, later items, rules, test plan, phase logs | Markdown in `.claude/tasks/` | .claude/tasks/ |
+| Skills | terraform-validation, github-oidc-aws, portal-approval-and-conflict, mcp-cursor-tools, fullstack-developer, testing-base, python-backend | SKILL.md files in `.claude/skills/` | .claude/skills/ |
+| Fixture | Reference subnet stack and tfvars example | HCL written; checked in WSL with Terraform 1.9.8 | `tests/fixtures/hcl/valid-subnet/`; `scripts/check-hcl.sh` passes |
+| Web (step 1) | Dashboard, catalog, subnet form (live validation, tfvars preview), request list and detail, settings, mock banner | Next.js 16, TypeScript, plain CSS; mock data in `web/lib/mock-data.ts` | 22 Vitest tests pass; lint, tsc, production build pass |
+| API (step 2, part 1) | `/health`, targets, VPCs, subnet validation (400 with field errors; 404 for unknown target or VPC) | FastAPI, Pydantic v2; rules in `api/app/domain/` | pytest pass; ruff clean; mypy strict clean |
+| API docs security | `/docs` and `/openapi.json` are off unless `APP_ENV=local`; ReDoc off | `api/app/main.py` reads `APP_ENV`; contract tests | `/docs` 200 locally; `/redoc` 404; LAN IP not reachable on 8000 |
+| Port exposure | Web (3000) and API (8000) listen only on 127.0.0.1 | `Get-NetTCPConnection` | LocalAddress 127.0.0.1; LAN connect fails |
+| Docker | `db` (Postgres 16), `api`, `web` in Compose; only api and web publish ports, on 127.0.0.1 | Compose v5; api image python 3.12-slim; web image node 24-slim, standalone | all three services healthy |
+| Migrations | Alembic set up; baseline revision `0001_baseline` (empty) | `upgrade head`, `downgrade base`, `upgrade head` run in the api container | all succeed |
+| Soft 404 fix | Unknown `/requests/<id>` returns HTTP 404 with a not-found page | `web/proxy.ts` checks the mock ID list before streaming (Next.js proxy docs: "Producing a response") | `/requests/nope` → 404; known IDs → 200 |
+| Provisional defaults | `web/.nvmrc` = 24; `CLAUDE.md` created | Easy, reversible defaults; marked provisional in docs/decisions.md | files present |
+
+## Pending: small, to decide with owner (easy to change later)
+
+| # | Item | Current default | Why not locked |
+|---|---|---|---|
+| S1 | Node version pin | `.nvmrc` = 24 (matches Docker) | Owner may prefer another LTS |
+| S2 | Automation repository name | none | Owner to name it; creating a repo is outward-facing |
+| S3 | M0 inputs: Terraform source location, UAT account and VPC details (read-only), Cursor plan and data-sharing permission | none | Owner has to provide these |
+
+## Deferred: complicated, do later (not started on purpose)
+
+| # | Item | Why deferred | Start when |
+|---|---|---|---|
+| D1 | Python lock file (`requirements.lock` via pip-tools, or `uv.lock`) | Current exact pins in `api/requirements*.txt` are enough for now; the tool choice affects every build | Before the first deployment outside this laptop |
+| D2 | API authentication and project membership on every endpoint (T1-07) | Needs the login method (SSO or other), which the owner has not chosen | Before any endpoint is reachable outside localhost |
+| D3 | Database models and first real migration (projects, targets, requests, approvals, audit_events) | Depends on D2 (who owns a request) and on the registry design | After D2 design is agreed in the phase file |
+| D4 | Web reads from the API instead of mock data | Depends on D2 and D3 | After D3 |
+| D5 | Proxy check for requests becomes a fast API lookup | Only meaningful once D4 exists | After D4 |
+| D6 | Cursor MCP server and request queue (M2) | Needs D2, D3 and M0 inputs | After D3 and M0 |
+| D7 | Terraform validation pipeline and deny-list (M3) | Needs M2 | After M2 |
+| D8 | Conflict check, PR, GitHub plan workflow (M4) | Needs M3 and the automation repo (S2) | After M3 |
+| D9 | Approval and apply on UAT (M5) | Needs M4 and owner sign-off for AWS writes | After M4 |
+| D10 | Pilots: EC2 stack, security-group change (M6) | Needs M5 | After M5 |
+| D11 | Cursor background worker (phase 2) | Cursor billing and plan limits unverified | Later |
+| D12 | Cursor VS Code / Cursor extension panel | Browser portal first (owner decision) | Later |
+| D13 | Security headers (CSP, frame, referrer) in `next.config.ts` | Only needed before any non-local deployment | Before any deployment outside the laptop |
+| D14 | Pinned base image digests for Docker | Tags are pinned; digests need a registry check | Before deployment |
+
+## Known limitations (today)
+
+- Everything is mock data. No AWS, Git, GitHub or Cursor connection exists.
+- The API has no authentication (D2). It is safe only because it is bound to 127.0.0.1 and holds mock data.
+- The database is empty (no tables yet, D3).
+- The FastAPI TestClient prints a deprecation warning about httpx. Not blocking.
+- Python dependencies are pinned, but not locked (D1).
+
+## Next step
+
+1. Owner reviews this file.
+2. Owner answers S1, S2, S3 when ready.
+3. D2 (login method) is the next design question before any API work that needs a user.

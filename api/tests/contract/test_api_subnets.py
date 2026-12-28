@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
@@ -12,6 +13,19 @@ GOOD = {
     "az": "mock-az-a",
     "route_table_id": "rtb-mock-private",
 }
+
+
+def test_docs_are_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("APP_ENV", raising=False)
+    client_without_docs = TestClient(create_app())
+    assert client_without_docs.get("/docs").status_code == 404
+    assert client_without_docs.get("/openapi.json").status_code == 404
+
+
+def test_docs_are_on_only_for_local(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENV", "local")
+    client_local = TestClient(create_app())
+    assert client_local.get("/docs").status_code == 200
 
 
 def test_health() -> None:

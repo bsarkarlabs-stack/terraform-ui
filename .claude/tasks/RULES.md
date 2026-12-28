@@ -4,6 +4,9 @@ Applies to every phase. Owner decisions are in PLAN_REVIEW.md section 2.
 
 ## Always do
 
+- Change order: update the planning `.md` first (PLAN_REVIEW.md, `docs/decisions.md`, or the phase file), then update `status.md`, then wait for owner review before the next code step.
+- Keep `status.md` current after every completed change: what was done, how, evidence, and what is pending.
+- Keep API docs and admin surfaces off unless `APP_ENV=local`. Bind dev ports to 127.0.0.1 only.
 - Keep all work read-only against AWS until M5 is approved by the owner.
 - Use a read-only discovery role for inventory. Record the role name, not credentials.
 - Keep one disposable clone per request, created and deleted by the backend.
