@@ -78,8 +78,8 @@ def test_correct_token_initializes_the_sbe_server(monkeypatch: pytest.MonkeyPatc
     assert result["serverInfo"]["name"] == "sbe-infrastructure"
 
 
-def test_only_the_step_4_tools_are_exposed(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Exactly these tools. Inventory, schema and deployment tools are added only with their own tests.
+def test_exposed_tools_are_exactly_the_reviewed_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Exactly these tools. Adding one means updating this list on purpose, with its own tests (B.5).
     monkeypatch.setenv("SBE_MCP_TOKEN", TOKEN)
     list_tools = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
     with TestClient(create_app(), base_url=LOCAL_BASE) as client:
@@ -92,8 +92,14 @@ def test_only_the_step_4_tools_are_exposed(monkeypatch: pytest.MonkeyPatch) -> N
             "list_pending_requests",
             "claim_request",
             "get_request_configuration",
+            "heartbeat",
+            "report_progress",
             "submit_code_diff",
             "update_request_status",
             "get_terraform_schema",
+            "get_project_context",
+            "create_request_from_cursor",
+            "get_aws_inventory",
+            "get_deployment_result",
         ]
     )

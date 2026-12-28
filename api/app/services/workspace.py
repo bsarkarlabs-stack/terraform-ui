@@ -82,6 +82,14 @@ class Workspaces:
             raise
         return path.name
 
+    def list_request_folders(self) -> list[str]:
+        """Request-shaped folder names under the root. Used by the recovery pass to find orphans (B.6)."""
+        if not self._root.is_dir():
+            return []
+        return sorted(
+            entry.name for entry in self._root.iterdir() if entry.is_dir() and REQUEST_ID_PATTERN.fullmatch(entry.name)
+        )
+
     def remove(self, request_id: str) -> None:
         path = self.path_for(request_id)
         if path.exists():

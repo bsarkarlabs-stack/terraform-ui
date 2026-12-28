@@ -12,7 +12,7 @@ from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import Engine
 
-from app.config import AppSettings
+from app.config import AppSettings, ConfigError
 from app.db.engine import make_engine
 from app.mcp_server import build_mcp, mcp_lifespan, mount_mcp
 from app.routers import catalog, events_api, inventory, platform_api, projects_api, requests_api, subnets
@@ -23,24 +23,41 @@ from app.settings import McpSettings
 from app.store.postgres_requests import PostgresRequestStore
 from app.store.requests import InMemoryRequestStore, RequestStore, demo_records
 
+logger = logging.getLogger(__name__)
+
 
 def docs_enabled() -> bool:
     """API docs (Swagger, OpenAPI JSON) are on only for APP_ENV=local. Anything else fails closed."""
     return os.environ.get("APP_ENV", "production") == "local"
 
 
-logger = logging.getLogger(__name__)
-
-
 async def _sweep_loop(queue: RequestQueue, interval_seconds: float) -> None:
-    """Recover expired leases at startup (first pass) and then on every interval (B.6). Errors are logged and
-    the loop keeps running, so one bad pass cannot stop recovery."""
+    """Recovery pass at startup (the first pass) and then on every interval (B.6). Errors are logged and the
+    loop keeps running, so one bad pass cannot stop recovery."""
     while True:
         try:
             await asyncio.to_thread(queue.sweep_all)
         except Exception:
-            logger.exception("lease sweep failed; retrying on the next interval")
+            logger.exception("recovery pass failed; retrying on the next interval")
         await asyncio.sleep(interval_seconds)
+
+
+def _select_store(
+    store: RequestStore | None,
+    engine: Engine | None,
+    base: AppSettings,
+    cfg: McpSettings,
+) -> RequestStore:
+    """Persistent by default. Memory is used only when it is configured for a non-production environment.
+
+    There is no silent fallback: with SBE_STORE=postgres and no database, startup fails."""
+    if store is not None:
+        return store  # injected explicitly (tests)
+    if base.store == "memory":
+        return InMemoryRequestStore(demo_records() if cfg.seed_demo and base.is_non_production else [])
+    if engine is None:
+        raise ConfigError("DATABASE_URL is required in persistent mode. Set SBE_STORE=memory only for local or test.")
+    return PostgresRequestStore(engine)
 
 
 def create_app(
@@ -56,20 +73,17 @@ def create_app(
     base.validate()
     if engine is None and base.database_url:
         engine = make_engine(base.database_url)
-    if store is None:
-        # With a database, requests are persistent (B.4). Without one (unit tests), the in-memory store is used.
-        store = (
-            PostgresRequestStore(engine)
-            if engine is not None
-            else InMemoryRequestStore(demo_records() if cfg.seed_demo else [])
-        )
+    chosen = _select_store(store, engine, base, cfg)
     queue = RequestQueue(
-        store=store,
+        store=chosen,
         workspaces=Workspaces(cfg.work_dir, cfg.source_repo),
         allowed_projects=cfg.projects,
         lease_ttl=cfg.lease_ttl,
+        max_attempts=base.max_attempts,
+        heartbeat_timeout=base.heartbeat_timeout,
     )
-    mcp = build_mcp(queue, ActivityLog(cfg.work_dir))
+    # Cursor-origin requests and project context need the database. Without it they are refused, not faked.
+    mcp = build_mcp(queue, ActivityLog(cfg.work_dir), engine)
     mcp_ctx = mcp_lifespan(mcp)
 
     @asynccontextmanager
@@ -118,4 +132,15 @@ def create_app(
     return app
 
 
-app = create_app()
+_default_app: FastAPI | None = None
+
+
+def __getattr__(name: str) -> FastAPI:
+    """`uvicorn app.main:app` reads `app` once at startup. It is created then, not at import, so importing
+    create_app (tests) does not need a database or the environment of a running server."""
+    global _default_app
+    if name != "app":
+        raise AttributeError(name)
+    if _default_app is None:
+        _default_app = create_app()
+    return _default_app

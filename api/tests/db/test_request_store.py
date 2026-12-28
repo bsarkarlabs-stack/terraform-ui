@@ -30,7 +30,7 @@ from app.db.schema import (
 from app.domain.leases import LeaseError
 from app.domain.request_state import RequestState
 from app.services.request_queue import RequestQueue, ScopeError
-from app.services.requests_db import create_request
+from app.services.requests_db import create_request, dashboard_actor
 from app.services.workspace import Workspaces
 from app.store.postgres_requests import PostgresRequestStore
 from tests.db.helpers import uid
@@ -87,7 +87,7 @@ def _project_with_request(engine: Engine) -> dict[str, Any]:
         request_id, code, _ = create_request(
             conn,
             project_id=project_id,
-            identity=Identity(user_id=user_id, login=login),
+            actor=dashboard_actor(Identity(user_id=user_id, login=login)),
             idempotency_key=f"store-{uid()}-key",
             target_key="unified-uat",
             operation="create",
@@ -260,12 +260,12 @@ def test_t_b6_04_background_sweep_recovers_expired_claims_after_restart(
     # The API restarts while the agent is gone. Nobody calls the agent; the lease simply runs out.
     clock.now = clock.now + TTL + timedelta(minutes=1)
     restarted = _queue(app_engine, tmp_path / "work", source_repo, frozenset({project["slug"]}), clock)
-    recovered = restarted.sweep_all()
+    result = restarted.sweep_all()
 
     # The sweep covers every project in the database, so other tests' claims may count too. The check is on our
     # request and on the next pass finding nothing left.
-    assert recovered >= 1
-    assert restarted.sweep_all() == 0
+    assert result["recovered"] >= 1
+    assert restarted.sweep_all()["recovered"] == 0
     assert not workspace.exists()
     assert PostgresRequestStore(app_engine).get(project["code"]).state == RequestState.PENDING
 

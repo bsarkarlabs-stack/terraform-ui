@@ -49,3 +49,23 @@ class NotConfiguredApprovalGate:
 class NotConfiguredWorkflowDispatcher:
     def dispatch(self, request_code: str, action: str) -> str:
         raise NotConfiguredError("GitHub workflow dispatch is not configured (Stage G, owner-approved)")
+
+
+class BackgroundExecutor(Protocol):
+    """Starts agent work without a person in the IDE (B.5). Manual IDE execution is the only mode today."""
+
+    def start(self, request_code: str, project_slug: str) -> str: ...
+
+
+class DeploymentResultReader(Protocol):
+    def read(self, request_code: str) -> dict[str, str]: ...
+
+
+class NotConfiguredBackgroundExecutor:
+    def start(self, request_code: str, project_slug: str) -> str:
+        raise NotConfiguredError("background agent execution is not configured (later stage, owner-approved)")
+
+
+class NotConfiguredDeploymentResult:
+    def read(self, request_code: str) -> dict[str, str]:
+        raise NotConfiguredError("deployment results are not configured (Stage G)")

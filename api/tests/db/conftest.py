@@ -49,3 +49,9 @@ def app_engine(owner_engine: Engine) -> Iterator[Engine]:
     engine = create_engine(APP_URL or "", pool_pre_ping=True)
     yield engine
     engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _persistent_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Database tests always use the persistent store. The memory store is never used here (B.4)."""
+    monkeypatch.setenv("SBE_STORE", "postgres")

@@ -84,7 +84,7 @@ Owner direction (28 Dec 2026): Stage E is the real Cursor connection. Connection
 - [ ] E11-4 Test results recorded in `status.md` with the owner's confirmation. Status stays **pending** until this is done.
 - Tests: T-E-real-01 dashboard to Cursor to diff; T-E-real-02 Cursor to dashboard; T-E-real-03 manual stop of the agent leads to lease expiry (not a crash of the platform).
 
-## Owner corrections (28 Dec 2026): tasks E.12 to E.20
+## Owner corrections (28 Dec 2026): tasks E.12 to E.21
 
 Shared MCP token stays for the pilot. Each agent session is project-scoped, enrolled by an admin, expiring and revocable. The corrections below are tasks, with tests.
 
@@ -137,13 +137,30 @@ Shared MCP token stays for the pilot. Each agent session is project-scoped, enro
 - [ ] E20-2 Derived from session, lease and attempt rows. Shown on the dashboard and updated through SSE (`agent.connected`, `agent.closed`, `agent.lost`, `agent.revoked`).
 - [ ] E20-3 Tests: T-E20-01 connected; T-E20-02 busy with a lease; T-E20-03 disconnected after timeout; T-E20-04 background mode shows `background_not_configured`.
 
+### E.21 Official HashiCorp Terraform MCP (second MCP server, owner addition)
+
+Cursor Agent uses two MCP servers, and they have separate jobs:
+
+1. `sbe-infrastructure` (our platform): project context, AWS inventory, requests, leases, progress, diff submission.
+2. `terraform` (official HashiCorp Terraform MCP): provider documentation, resource arguments, module discovery, version references.
+
+- [ ] E21-1 Self-hosted, run from the official Docker image. Pin an exact image tag, verified during setup. Do not use `latest`.
+- [ ] E21-2 Public registry only. Start the server with `--toolsets registry`. The `registry-private` and `terraform` toolsets (HCP Terraform and Terraform Enterprise) stay off. `ENABLE_TF_OPERATIONS` stays unset. No `TFE_TOKEN` is passed. HCP Terraform is not a deployment dependency, and nothing in the platform calls it.
+- [ ] E21-3 The exact tool names and flags come from the official reference for the pinned release (developer.hashicorp.com/terraform/mcp-server/reference). Third-party listings name tools differently (for example `search_providers` and `get_latest_provider_version`, or `search_modules` and `get_module_details`), so the tool list is checked at setup and never assumed from a listing.
+- [ ] E21-4 Version rule. Generated code must match the provider constraints in the source repo and its `.terraform.lock.hcl`. The Cursor Agent may read version information, but it must not change a provider or module version. A version change is a separate owner-approved request, never part of a normal diff. Stage F checks that `required_providers`, the lock file and module `version` lines are unchanged in a normal diff, and rejects the diff if they changed.
+- [ ] E21-5 Health check. A script (`scripts/check-terraform-mcp.sh`) starts the pinned image over stdio, sends an MCP `initialize` and `tools/list`, and checks two things: the registry tools are present, and no tool from the `terraform` toolset (plan, apply, workspace, run) is present. It prints only tool names and never tokens. The Cursor MCP panel must show the server as connected.
+- [ ] E21-6 Cursor rules. `.cursor/rules/sbe-platform.mdc` says: use the terraform MCP for provider docs and argument reference only; never call HCP Terraform operations; never change provider or module versions; follow the lock file; report unknown arguments back as errors instead of guessing.
+- [ ] E21-7 Configuration instructions. `docs/setup/cursor-mcp.md` (written in E.11) shows both servers in `.cursor/mcp.json`. The file contains only `${env:...}` references and no secret values. The Docker run line is written with the pinned tag and `--toolsets registry`.
+- [ ] E21-8 Tests: T-E21-01 health script finds the registry tools and no `terraform`-toolset tools; T-E21-02 `.cursor/mcp.json` lists both servers and contains no literal secret (secret scan); T-E21-03 the rule file contains the no-upgrade, no-HCP and lock-file rules (text check); T-E21-04 the version-constraint check rejects a diff that changes `required_providers` or the lock file (simulated, stub-free: uses a fixture diff). T-E-real-04 (owner setup): Cursor asks the terraform MCP for `aws_instance` arguments and the answer matches the pinned provider's schema.
+
 ## Acceptance
 
-- Simulated tests T-E1 to T-E20 pass on PostgreSQL 16 (Compose `tests` service).
+- Simulated tests T-E1 to T-E21 pass on PostgreSQL 16 (Compose `tests` service).
 - Existing tests (B and C) still pass. Ruff and mypy strict are clean.
-- Real tests T-E-real-01 to 03 pass when the owner confirms. Until then Stage E is **built, awaiting real Cursor test**, and Stage F's complete end-to-end acceptance cannot close.
+- Real tests T-E-real-01 to 04 pass when the owner confirms. Until then Stage E is **built, awaiting real Cursor test**, and Stage F's complete end-to-end acceptance cannot close.
 
 ## Pending (owner)
 
 - Cursor setup check (E11-1) and the real test run.
 - Decision: keep one shared MCP token plus per-agent session credentials (current plan), or move to one token per agent (more setup work).
+- Terraform MCP: confirm the pinned Docker image tag and the tool list for that release (E21-3) at setup, before the real test. Owner to approve the image source (official HashiCorp Docker Hub image).

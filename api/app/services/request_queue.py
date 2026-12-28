@@ -1,10 +1,16 @@
-"""The request queue: what the MCP tools may do (T-2.1 to T-2.4, T-2.7, T2-01 to T2-03, T2-05).
+"""The request queue: what the MCP tools may do (T-2.1 to T-2.4, T-2.7, T2-01 to T2-03, T2-05, B.5, B.6).
 
 Every rule the agent depends on lives here, not in the tool functions:
 - scope: an agent sees and acts only on requests of its allowed projects (T2-05). A request
   outside scope and an unknown id give the same message, so ids cannot be probed.
-- lease: a claim gives a token shown once; only the digest is stored (T2-01, T2-03).
+- lease: a claim gives a token shown once; only the digest is stored (T2-01, T2-03). Every action
+  after the claim needs the token of the current lease, so a stale agent cannot submit (fencing).
 - expiry: a claimed request whose lease has expired goes back to Pending and its clone is removed (T2-02, T-2.4).
+- retries: a request may be claimed at most max_attempts times. An expiry after the last attempt makes it Failed.
+- heartbeat: an explicit call from the agent marks it alive. It never extends the lease, and an idle IDE
+  sends nothing on its own (owner rule).
+- recovery: sweep_all runs at startup and on an interval. It recovers expired claims, marks sessions without
+  heartbeat as lost, and removes clones that no active claim owns.
 - transitions: only the allowed state changes; the agent may set only Pending or Failed by itself.
 """
 
@@ -17,12 +23,15 @@ from datetime import UTC, datetime, timedelta
 
 from app.domain.leases import LeaseError, acquire, is_expired_claim, require_active
 from app.domain.request_state import CLAIMABLE, RequestState, transition
+from app.domain.secret_check import contains_secret
 from app.services.workspace import Workspaces
 from app.store.requests import RequestRecord, RequestStore, StoreConflict
 
 NOT_IN_SCOPE = "Request not found or not in this agent's projects."
 HOLDER_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 AGENT_TARGET_STATES: frozenset[RequestState] = frozenset({RequestState.PENDING, RequestState.FAILED})
+MAX_PROGRESS_CHARS = 200
+RETRY_LIMIT_TEXT = "Retry limit reached for this request. An operator must review it before it can be claimed again."
 
 
 class ScopeError(PermissionError):
@@ -37,14 +46,25 @@ class RequestQueue:
         allowed_projects: frozenset[str],
         lease_ttl: timedelta,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        max_attempts: int = 3,
+        heartbeat_timeout: timedelta = timedelta(seconds=120),
     ) -> None:
         self._store = store
         self._workspaces = workspaces
         self._projects = allowed_projects
         self._ttl = lease_ttl
         self._clock = clock
+        self._max_attempts = max_attempts
+        self._heartbeat_timeout = heartbeat_timeout
 
     # --- reads -------------------------------------------------------------
+
+    def allows_project(self, project_slug: str) -> bool:
+        return project_slug in self._projects
+
+    def ensure_in_scope(self, request_id: str) -> None:
+        """Raises ScopeError for a request outside this agent's projects or an unknown id (same message)."""
+        self._scoped(request_id)
 
     def list_pending(self) -> list[RequestRecord]:
         now = self._clock()
@@ -70,6 +90,8 @@ class RequestQueue:
             raise ValueError("holder must be 1 to 64 letters, digits, dots, dashes or underscores.")
         now = self._clock()
         record = self._sweep(self._scoped(request_id), now)
+        if record.attempts >= self._max_attempts:
+            raise LeaseError(RETRY_LIMIT_TEXT)
         lease, token = acquire(record.id, record.state, record.lease, holder, now, self._ttl)
         # The store commits the lease first (compare and set on the version). Only the claim that won
         # the commit creates a clone, so a losing claim never touches the winner's folder.
@@ -86,6 +108,29 @@ class RequestQueue:
             raise
         final = self._store.put(saved.with_changes(workspace=folder))
         return final, token
+
+    def heartbeat(self, request_id: str, token: str) -> RequestRecord:
+        """Proof that the agent is still working. It keeps the session alive and never extends the lease."""
+        now = self._clock()
+        record = self._sweep(self._scoped(request_id), now)
+        lease = require_active(record.lease, token, now)
+        self._store.touch_session(record.id, lease.holder)
+        return record
+
+    def report_progress(self, request_id: str, token: str, message: str, percent: int | None) -> RequestRecord:
+        """A short progress line for the dashboard (B.5). Stored as a platform event, never as code or secrets."""
+        text = message.strip()
+        if not 1 <= len(text) <= MAX_PROGRESS_CHARS:
+            raise ValueError(f"message must be 1 to {MAX_PROGRESS_CHARS} characters.")
+        if contains_secret(text):
+            raise ValueError("message looks like it contains a secret. Remove it and report again.")
+        if percent is not None and not 0 <= percent <= 100:
+            raise ValueError("percent must be between 0 and 100.")
+        now = self._clock()
+        record = self._sweep(self._scoped(request_id), now)
+        lease = require_active(record.lease, token, now)
+        self._store.append_event(record.id, "request.progress", lease.holder, {"message": text, "percent": percent})
+        return record
 
     def submit_code_diff(self, request_id: str, token: str) -> RequestRecord:
         now = self._clock()
@@ -109,6 +154,33 @@ class RequestQueue:
         updated = record.with_changes(state=next_state, lease=None, workspace=None)
         return self._store.put(updated)
 
+    def sweep_all(self) -> dict[str, int]:
+        """Recovery pass (B.6). Runs at startup, then on an interval. Safe to run any number of times.
+
+        1. Expired claims go back to Pending (or Failed after the last attempt); their clones are removed.
+        2. Sessions with an active claim and no heartbeat within the timeout are marked lost. The claim is kept
+           until its lease expires, so a slow agent is never robbed of work it is still doing.
+        3. Clone folders that no active claim owns (left after a crash) are removed. Diffs are never removed.
+        """
+        now = self._clock()
+        recovered = 0
+        for record in self._store.list_all():
+            if is_expired_claim(record.state, record.lease, now):
+                self._sweep(record, now)
+                recovered += 1
+        lost = self._store.mark_lost_sessions(now - self._heartbeat_timeout)
+        owned = {
+            record.id
+            for record in self._store.list_all()
+            if record.state == RequestState.CLAIMED and record.lease is not None
+        }
+        orphans = 0
+        for name in self._workspaces.list_request_folders():
+            if name not in owned:
+                self._workspaces.remove(name)
+                orphans += 1
+        return {"recovered": recovered, "lost_sessions": lost, "orphans_removed": orphans}
+
     # --- internals ---------------------------------------------------------
 
     def _scoped(self, request_id: str) -> RequestRecord:
@@ -117,24 +189,12 @@ class RequestQueue:
             raise ScopeError(NOT_IN_SCOPE)
         return record
 
-    def sweep_all(self) -> int:
-        """Background and startup recovery (B.6): every claim whose lease has run out goes back to Pending.
-
-        Runs without any agent call, so an idle or disconnected agent cannot hold a request forever.
-        Returns the number of requests recovered.
-        """
-        now = self._clock()
-        recovered = 0
-        for record in self._store.list_all():
-            if is_expired_claim(record.state, record.lease, now):
-                self._sweep(record, now)
-                recovered += 1
-        return recovered
-
     def _sweep(self, record: RequestRecord, now: datetime) -> RequestRecord:
-        """A claim whose lease has run out goes back to Pending and its clone is removed (T2-02)."""
+        """A claim whose lease has run out goes back to Pending and its clone is removed (T2-02).
+        After the last allowed attempt it becomes Failed instead, so no retry loop can start (B.6)."""
         if not is_expired_claim(record.state, record.lease, now):
             return record
         self._workspaces.remove(record.id)
-        released = record.with_changes(state=RequestState.PENDING, lease=None, workspace=None)
+        next_state = RequestState.FAILED if record.attempts >= self._max_attempts else RequestState.PENDING
+        released = record.with_changes(state=next_state, lease=None, workspace=None)
         return self._store.put(released)

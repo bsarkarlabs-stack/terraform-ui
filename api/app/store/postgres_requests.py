@@ -1,13 +1,17 @@
-"""PostgreSQL implementation of RequestStore (B.4, B.6).
+"""PostgreSQL implementation of RequestStore (B.4, B.5, B.6, B.8).
 
 The queue rules stay in app/services/request_queue.py. This store only keeps the state durable and atomic:
 
 - put() runs in one transaction. It locks the request row (SELECT ... FOR UPDATE), checks the version the
   caller read (compare and set, StoreConflict on a mismatch), then writes the change.
+- Every state change writes its audit row in that same transaction (B.8): claim, release, expiry, failure and
+  diff submission. If any write fails, the change and its audit row are rolled back together.
 - A new lease writes the agent session, the job (reused while open), the attempt, the lease (digest only),
   the history event, the platform event and the fencing epoch. The lease token is never stored.
-- A released or expired lease closes the attempt and the lease. A Failed request closes the job.
+- A released or expired lease closes the attempt and the lease. An expired lease that goes back to Pending is
+  recorded as a retry. A Failed request closes the job.
 - A diff writes a code_revisions row (sequence, changed files, SHA-256; the patch stays on disk).
+- Progress events and heartbeats are written only for the active claim. A heartbeat never extends the lease.
 - get() and list_all() rebuild the RequestRecord from the rows, so a restart loses nothing.
 """
 
@@ -36,6 +40,7 @@ from app.db.schema import (
 )
 from app.domain.leases import Lease
 from app.domain.request_state import RequestState
+from app.services.audit import record as audit_record
 from app.store.requests import RequestRecord, StoreConflict
 
 ACTIVE_JOB = ("queued", "running")
@@ -66,6 +71,7 @@ class PostgresRequestStore:
             row = conn.execute(
                 select(
                     requests.c.id,
+                    requests.c.code,
                     requests.c.project_id,
                     requests.c.state,
                     requests.c.state_version,
@@ -88,11 +94,23 @@ class PostgresRequestStore:
             if record.lease is not None and active is None:
                 epoch = row.fencing_epoch + 1
                 self._open_claim(conn, row, record.lease, epoch, now)
+                self._audit(conn, row, "request.claim", "agent", record.lease.holder, {"state": "Claimed"})
             elif record.lease is None and active is not None:
+                expired = active.expires_at <= now
                 self._close_claim(conn, row, active, record.state, now)
+                if expired:
+                    action, actor_type, actor_id = "lease.expire", "system", "platform"
+                elif record.state == RequestState.FAILED:
+                    action, actor_type, actor_id = "request.fail", "agent", "agent"
+                else:
+                    action, actor_type, actor_id = "request.release", "agent", "agent"
+                reason = "expired" if expired else "released"
+                self._audit(conn, row, action, actor_type, actor_id, {"state": record.state.value, "reason": reason})
 
             if record.diff_sha256 is not None and record.diff_ref is not None:
-                self._record_revision(conn, row, record, active, now)
+                sequence = self._record_revision(conn, row, record, active, now)
+                if sequence is not None:
+                    self._audit(conn, row, "request.submit", "agent", holder, {"count": sequence})
 
             new_state = record.state.value
             if new_state != row.state:
@@ -121,7 +139,109 @@ class PostgresRequestStore:
             saved = self._load_by_id(conn, row.id)
         return saved
 
+    def append_event(self, request_id: str, event_type: str, actor_id: str, payload: dict[str, Any]) -> None:
+        """Progress and similar events. Not a state change, so no audit row; linked to the active attempt."""
+        now = self._clock()
+        with self._engine.begin() as conn:
+            row = self._request_row(conn, request_id)
+            active = self._active_lease(conn, row.id)
+            conn.execute(
+                insert(platform_events).values(
+                    project_id=row.project_id,
+                    event_type=event_type,
+                    request_id=row.id,
+                    agent_session_id=active.agent_session_id if active is not None else None,
+                    job_attempt_id=active.job_attempt_id if active is not None else None,
+                    actor_type="agent",
+                    actor_id=actor_id[:128],
+                    payload=payload,
+                )
+            )
+            self._beat(conn, active, now)
+
+    def touch_session(self, request_id: str, holder: str) -> None:
+        now = self._clock()
+        with self._engine.begin() as conn:
+            row = self._request_row(conn, request_id)
+            self._beat(conn, self._active_lease(conn, row.id), now)
+
+    def mark_lost_sessions(self, cutoff: datetime) -> int:
+        """Sessions that hold an active claim and have not sent a heartbeat since cutoff are marked lost.
+        The claim itself is not released here: only the lease expiry does that (B.6)."""
+        with self._engine.begin() as conn:
+            found = conn.execute(
+                select(
+                    agent_sessions.c.id,
+                    agent_sessions.c.project_id,
+                    leases.c.request_id,
+                    leases.c.job_attempt_id,
+                )
+                .join(leases, leases.c.agent_session_id == agent_sessions.c.id)
+                .where(
+                    agent_sessions.c.status == "active",
+                    agent_sessions.c.last_heartbeat_at < cutoff,
+                    leases.c.released_at.is_(None),
+                )
+                .with_for_update(of=agent_sessions)
+            ).all()
+            for item in found:
+                conn.execute(update(agent_sessions).where(agent_sessions.c.id == item.id).values(status="lost"))
+                conn.execute(
+                    insert(platform_events).values(
+                        project_id=item.project_id,
+                        event_type="agent.lost",
+                        request_id=item.request_id,
+                        agent_session_id=item.id,
+                        job_attempt_id=item.job_attempt_id,
+                        actor_type="system",
+                        actor_id="platform",
+                        payload={},
+                    )
+                )
+            return len(found)
+
     # --- internals ---------------------------------------------------------
+
+    def _request_row(self, conn: Connection, request_id: str) -> Any:
+        row = conn.execute(
+            select(requests.c.id, requests.c.code, requests.c.project_id).where(requests.c.code == request_id)
+        ).first()
+        if row is None:
+            raise LookupError(f"unknown request {request_id}")
+        return row
+
+    def _active_lease(self, conn: Connection, request_uuid: uuid.UUID) -> Any:
+        return conn.execute(
+            select(leases.c.agent_session_id, leases.c.job_attempt_id).where(
+                leases.c.request_id == request_uuid, leases.c.released_at.is_(None)
+            )
+        ).first()
+
+    def _beat(self, conn: Connection, active: Any, now: datetime) -> None:
+        if active is None:
+            return
+        conn.execute(
+            update(agent_sessions)
+            .where(agent_sessions.c.id == active.agent_session_id)
+            .values(last_heartbeat_at=now, status="active")
+        )
+        conn.execute(update(job_attempts).where(job_attempts.c.id == active.job_attempt_id).values(heartbeat_at=now))
+
+    def _audit(
+        self, conn: Connection, row: Any, action: str, actor_type: str, actor_id: str, detail: dict[str, Any]
+    ) -> None:
+        audit_record(
+            conn,
+            project_id=row.project_id,
+            actor_type=actor_type,
+            actor_id=actor_id,
+            action=action,
+            outcome="allowed",
+            target_type="request",
+            target_id=row.code,
+            request_id=row.id,
+            detail=detail,
+        )
 
     def _open_claim(self, conn: Connection, row: Any, lease: Lease, epoch: int, now: datetime) -> None:
         project_id = row.project_id
@@ -233,15 +353,29 @@ class PostgresRequestStore:
                 payload={"reason": reason},
             )
         )
+        if expired and new_state == RequestState.PENDING:
+            conn.execute(
+                insert(platform_events).values(
+                    project_id=row.project_id,
+                    event_type="request.retry_queued",
+                    request_id=row.id,
+                    actor_type="system",
+                    actor_id="platform",
+                    payload={},
+                )
+            )
 
-    def _record_revision(self, conn: Connection, row: Any, record: RequestRecord, active: Any, now: datetime) -> None:
+    def _record_revision(
+        self, conn: Connection, row: Any, record: RequestRecord, active: Any, now: datetime
+    ) -> int | None:
+        """Write a code revision for a new patch. Returns its sequence, or None when the patch is unchanged."""
         existing = conn.execute(
             select(code_revisions.c.diff_sha256)
             .where(code_revisions.c.request_id == row.id)
             .order_by(code_revisions.c.sequence.desc())
         ).first()
         if existing is not None and existing.diff_sha256 == record.diff_sha256:
-            return  # the same patch again: no new revision
+            return None  # the same patch again: no new revision
         sequence = (
             conn.execute(
                 select(func.coalesce(func.max(code_revisions.c.sequence), 0)).where(
@@ -282,6 +416,7 @@ class PostgresRequestStore:
                 payload={"sequence": sequence, "files": len(record.changed_files)},
             )
         )
+        return int(sequence)
 
     def _load_by_code(self, conn: Connection, code: str) -> RequestRecord | None:
         row_id = conn.execute(select(requests.c.id).where(requests.c.code == code)).scalar_one_or_none()
@@ -328,6 +463,9 @@ class PostgresRequestStore:
             .order_by(code_revisions.c.sequence.desc())
             .limit(1)
         ).first()
+        attempts = conn.execute(
+            select(func.count()).select_from(job_attempts).where(job_attempts.c.request_id == request_id)
+        ).scalar_one()
         return RequestRecord(
             id=row.code,
             project_id=row.project_slug,
@@ -341,4 +479,5 @@ class PostgresRequestStore:
             changed_files=tuple(revision.changed_files) if revision is not None else (),
             diff_sha256=revision.diff_sha256 if revision is not None else None,
             version=row.state_version,
+            attempts=int(attempts),
         )

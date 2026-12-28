@@ -21,10 +21,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from fastapi import Depends, HTTPException, Request
-from sqlalchemy import select
+from sqlalchemy import Connection, select
 
 from app.auth.identity import Identity, current_identity, runtime_engine
-from app.db.schema import project_memberships, projects
+from app.db.schema import project_memberships, projects, target_memberships, targets
 from app.services.audit import record
 
 PERMISSIONS: dict[str, frozenset[str]] = {
@@ -41,6 +41,85 @@ class ProjectContext:
     slug: str
     identity: Identity
     role: str
+
+
+def target_role(
+    conn: Connection, project_id: uuid.UUID, target_id: uuid.UUID, user_id: uuid.UUID, project_role: str
+) -> str | None:
+    """The role that applies to one target for one user (B.2).
+
+    - A project admin always keeps access to every target of the project.
+    - A target with no target memberships is open: every project member gets the project role there.
+    - A restricted target (it has target memberships) is open only to its members, with their target role.
+    """
+    if project_role == "admin":
+        return project_role
+    restricted = conn.execute(
+        select(target_memberships.c.id).where(target_memberships.c.target_id == target_id).limit(1)
+    ).first()
+    if restricted is None:
+        return project_role
+    return conn.execute(
+        select(target_memberships.c.role).where(
+            target_memberships.c.target_id == target_id,
+            target_memberships.c.user_id == user_id,
+            target_memberships.c.project_id == project_id,
+        )
+    ).scalar_one_or_none()
+
+
+def target_allowed(
+    conn: Connection,
+    ctx: ProjectContext,
+    target_id: uuid.UUID,
+    permission: str,
+    target_key: str,
+) -> bool:
+    """True when the caller may use the target for this permission. A denial is audited and returns False.
+
+    It returns instead of raising, so the caller can commit the audit row first and answer 403 afterwards.
+    Raising inside the transaction would roll the denial back."""
+    role = target_role(conn, ctx.project_id, target_id, ctx.identity.user_id, ctx.role)
+    if role is not None and role in PERMISSIONS[permission]:
+        return True
+    record(
+        conn,
+        project_id=ctx.project_id,
+        actor_type="user",
+        actor_id=ctx.identity.login,
+        action="access.denied",
+        outcome="denied",
+        target_type="target",
+        target_id=target_key,
+        detail={"permission": permission, "role": role or "none"},
+    )
+    return False
+
+
+def visible_target_ids(conn: Connection, ctx: ProjectContext, permission: str) -> set[uuid.UUID] | None:
+    """Targets the caller may read. None means all of them (admins). Used to filter list and detail (B.2)."""
+    if ctx.role == "admin":
+        return None
+    project_targets = {
+        row.id for row in conn.execute(select(targets.c.id).where(targets.c.project_id == ctx.project_id)).all()
+    }
+    restricted = {
+        row.target_id
+        for row in conn.execute(
+            select(target_memberships.c.target_id).where(target_memberships.c.project_id == ctx.project_id)
+        ).all()
+    }
+    mine = {
+        row.target_id
+        for row in conn.execute(
+            select(target_memberships.c.target_id, target_memberships.c.role).where(
+                target_memberships.c.project_id == ctx.project_id,
+                target_memberships.c.user_id == ctx.identity.user_id,
+            )
+        ).all()
+        if row.role in PERMISSIONS[permission]
+    }
+    return (project_targets - restricted) | mine
 
 
 def require_project(permission: str) -> Callable[..., ProjectContext]:

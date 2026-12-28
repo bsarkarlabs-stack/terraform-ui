@@ -1,0 +1,284 @@
+"""B.6, B.8 and stale-agent rules on real PostgreSQL 16 (runtime role sbe_app).
+
+Covered: bounded retries, heartbeat timeout (a lost session keeps its claim until the lease ends), orphan clone
+cleanup, restart recovery, stale and superseded agent tokens, transactional audit for every state change, and
+rollback of a state change when its audit or revision write fails.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+from sqlalchemy import Engine, select
+
+from app.auth.identity import Identity
+from app.db.schema import agent_sessions, code_revisions, leases, platform_events, requests
+from app.domain.leases import LeaseError
+from app.domain.request_state import RequestState
+from app.services.request_queue import RequestQueue
+from app.services.requests_db import create_request, dashboard_actor
+from app.store.postgres_requests import PostgresRequestStore
+from tests.db.stage_b_support import (
+    GOOD_CONFIG,
+    TTL,
+    Clock,
+    audit_actions,
+    make_project,
+    make_source_repo,
+    make_target,
+    make_user,
+    queue_for,
+)
+
+PAST_EXPIRY = TTL + timedelta(minutes=1)
+
+
+@pytest.fixture
+def source(tmp_path: Path) -> Path:
+    return make_source_repo(tmp_path)
+
+
+def _new_request(engine: Engine, project: dict, target: dict) -> str:  # type: ignore[type-arg]
+    user = make_user(engine, project, "requester")
+    identity = Identity(user_id=user["id"], login=user["login"])
+    with engine.begin() as conn:
+        _, code, _ = create_request(
+            conn,
+            project_id=project["id"],
+            actor=dashboard_actor(identity),
+            idempotency_key=f"rec-{user['login']}-key",
+            target_key=target["key"],
+            operation="create",
+            resource_type="aws_subnet",
+            summary="Recovery test",
+            configuration=dict(GOOD_CONFIG),
+        )
+    return code
+
+
+def _request_uuid(engine: Engine, code: str):  # type: ignore[no-untyped-def]
+    with engine.connect() as conn:
+        return conn.execute(select(requests.c.id).where(requests.c.code == code)).scalar_one()
+
+
+def _events(engine: Engine, code: str, event_type: str) -> int:
+    request_id = _request_uuid(engine, code)
+    with engine.connect() as conn:
+        return len(
+            conn.execute(
+                select(platform_events.c.id).where(
+                    platform_events.c.request_id == request_id, platform_events.c.event_type == event_type
+                )
+            ).all()
+        )
+
+
+def test_t_b6_05_expired_claims_retry_a_bounded_number_of_times_then_the_request_fails(
+    app_engine: Engine, tmp_path: Path, source: Path
+) -> None:
+    project = make_project(app_engine)
+    target = make_target(app_engine, project)
+    code = _new_request(app_engine, project, target)
+    clock = Clock()
+    queue = queue_for(app_engine, tmp_path / "work", source, frozenset({project["slug"]}), clock, max_attempts=3)
+
+    for attempt in range(3):
+        queue.claim(code, f"agent-retry-{attempt}")
+        clock.advance(PAST_EXPIRY)
+        queue.sweep_all()
+
+    final = PostgresRequestStore(app_engine).get(code)
+    assert final is not None and final.state == RequestState.FAILED
+    assert final.attempts == 3
+    assert _events(app_engine, code, "request.retry_queued") == 2  # two retries, then Failed
+    with pytest.raises(LeaseError):
+        queue.claim(code, "agent-after-limit")
+
+
+def test_t_b6_06_agent_releases_count_toward_the_limit_so_no_retry_loop_can_start(
+    app_engine: Engine, tmp_path: Path, source: Path
+) -> None:
+    project = make_project(app_engine)
+    target = make_target(app_engine, project)
+    code = _new_request(app_engine, project, target)
+    clock = Clock()
+    queue = queue_for(app_engine, tmp_path / "work", source, frozenset({project["slug"]}), clock, max_attempts=2)
+
+    for attempt in range(2):
+        _, token = queue.claim(code, f"agent-release-{attempt}")
+        queue.update_status(code, token, RequestState.PENDING)
+    with pytest.raises(LeaseError, match="Retry limit"):
+        queue.claim(code, "agent-release-third")
+
+
+def test_t_b6_07_heartbeat_timeout_marks_the_session_lost_but_keeps_the_claim_until_the_lease_ends(
+    app_engine: Engine, tmp_path: Path, source: Path
+) -> None:
+    project = make_project(app_engine)
+    target = make_target(app_engine, project)
+    code = _new_request(app_engine, project, target)
+    clock = Clock()
+    queue = queue_for(
+        app_engine,
+        tmp_path / "work",
+        source,
+        frozenset({project["slug"]}),
+        clock,
+        heartbeat_timeout=timedelta(seconds=120),
+    )
+    _, token = queue.claim(code, "agent-quiet")
+
+    clock.advance(timedelta(seconds=200))  # no heartbeat for longer than the timeout, lease still valid
+    result = queue.sweep_all()
+    assert result["lost_sessions"] >= 1
+    record = PostgresRequestStore(app_engine).get(code)
+    assert record is not None and record.state == RequestState.CLAIMED and record.lease is not None
+    assert _session_status(app_engine, code) == "lost"
+    assert _events(app_engine, code, "agent.lost") == 1
+
+    # The agent comes back and says so: the session is active again, and the claim is still the same.
+    queue.heartbeat(code, token)
+    assert _session_status(app_engine, code) == "active"
+
+
+def _session_status(engine: Engine, code: str) -> str:
+    request_id = _request_uuid(engine, code)
+    with engine.connect() as conn:
+        return str(
+            conn.execute(
+                select(agent_sessions.c.status)
+                .join(leases, leases.c.agent_session_id == agent_sessions.c.id)
+                .where(leases.c.request_id == request_id, leases.c.released_at.is_(None))
+            ).scalar_one()
+        )
+
+
+def test_t_b6_08_orphan_clone_folders_are_removed_but_active_claims_and_diffs_are_kept(
+    app_engine: Engine, tmp_path: Path, source: Path
+) -> None:
+    project = make_project(app_engine)
+    target = make_target(app_engine, project)
+    code = _new_request(app_engine, project, target)
+    work = tmp_path / "work"
+    queue = queue_for(app_engine, work, source, frozenset({project["slug"]}), Clock())
+    queue.claim(code, "agent-live")
+
+    orphan = work / "req-orphan01"
+    orphan.mkdir(parents=True)
+    (orphan / "leftover.txt").write_text("from a crashed run", encoding="utf-8")
+    (work / "_diffs").mkdir(exist_ok=True)
+    (work / "_diffs" / "req-keep.patch").write_text("history", encoding="utf-8")
+
+    result = queue.sweep_all()
+    assert result["orphans_removed"] >= 1
+    assert not orphan.exists()
+    assert (work / code).is_dir()  # the live claim keeps its clone
+    assert (work / "_diffs" / "req-keep.patch").exists()  # diffs are history, never removed
+
+
+def test_t_b6_09_restart_keeps_the_claim_and_the_agent_can_still_submit(
+    app_engine: Engine, tmp_path: Path, source: Path
+) -> None:
+    project = make_project(app_engine)
+    target = make_target(app_engine, project)
+    code = _new_request(app_engine, project, target)
+    work = tmp_path / "work"
+    clock = Clock()
+    first = queue_for(app_engine, work, source, frozenset({project["slug"]}), clock)
+    _, token = first.claim(code, "agent-restart")
+
+    # The API restarts: a new queue and store read everything from PostgreSQL.
+    restarted: RequestQueue = queue_for(app_engine, work, source, frozenset({project["slug"]}), clock)
+    (work / code / "subnet.tf").write_text('resource "aws_subnet" "new" {}\n', encoding="utf-8")
+    submitted = restarted.submit_code_diff(code, token)
+    assert submitted.state == RequestState.CODE_READY
+    assert submitted.changed_files == ("subnet.tf",)
+
+
+def test_t_b4_07_stale_and_superseded_tokens_cannot_submit_or_release(
+    app_engine: Engine, tmp_path: Path, source: Path
+) -> None:
+    project = make_project(app_engine)
+    target = make_target(app_engine, project)
+    code = _new_request(app_engine, project, target)
+    clock = Clock()
+    work = tmp_path / "work"
+    queue = queue_for(app_engine, work, source, frozenset({project["slug"]}), clock)
+
+    _, old_token = queue.claim(code, "agent-old")
+    clock.advance(PAST_EXPIRY)
+    queue.sweep_all()  # the first agent's lease ran out
+    _, new_token = queue.claim(code, "agent-new")
+
+    (work / code / "subnet.tf").write_text('resource "aws_subnet" "x" {}\n', encoding="utf-8")
+    with pytest.raises(LeaseError, match="does not match"):
+        queue.submit_code_diff(code, old_token)
+    with pytest.raises(LeaseError, match="does not match"):
+        queue.update_status(code, old_token, RequestState.PENDING)
+
+    # The current agent is unaffected by the stale attempts.
+    assert queue.submit_code_diff(code, new_token).state == RequestState.CODE_READY
+
+
+def test_t_b8_01_every_state_change_writes_its_audit_row(app_engine: Engine, tmp_path: Path, source: Path) -> None:
+    project = make_project(app_engine)
+    target = make_target(app_engine, project)
+    code = _new_request(app_engine, project, target)
+    clock = Clock()
+    work = tmp_path / "work"
+    queue = queue_for(app_engine, work, source, frozenset({project["slug"]}), clock)
+
+    _, token = queue.claim(code, "agent-audit")
+    queue.update_status(code, token, RequestState.PENDING)
+    _, token = queue.claim(code, "agent-audit")
+    (work / code / "subnet.tf").write_text('resource "aws_subnet" "a" {}\n', encoding="utf-8")
+    queue.submit_code_diff(code, token)
+    assert audit_actions(app_engine, code) == [
+        "request.create",
+        "request.claim",
+        "request.release",
+        "request.claim",
+        "request.submit",
+    ]
+
+
+def test_t_b8_02_expiry_is_audited_too(app_engine: Engine, tmp_path: Path, source: Path) -> None:
+    project = make_project(app_engine)
+    target = make_target(app_engine, project)
+    code = _new_request(app_engine, project, target)
+    clock = Clock()
+    queue = queue_for(app_engine, tmp_path / "work", source, frozenset({project["slug"]}), clock)
+    queue.claim(code, "agent-expire")
+    clock.advance(PAST_EXPIRY)
+    queue.sweep_all()
+    assert audit_actions(app_engine, code) == ["request.create", "request.claim", "lease.expire"]
+
+
+def test_t_b8_03_a_failed_audit_or_revision_write_rolls_the_state_change_back(
+    app_engine: Engine, tmp_path: Path, source: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = make_project(app_engine)
+    target = make_target(app_engine, project)
+    code = _new_request(app_engine, project, target)
+    work = tmp_path / "work"
+    queue = queue_for(app_engine, work, source, frozenset({project["slug"]}), Clock())
+    _, token = queue.claim(code, "agent-rollback")
+    (work / code / "subnet.tf").write_text('resource "aws_subnet" "r" {}\n', encoding="utf-8")
+
+    # The audit write of the submission fails after the revision row was written in the same transaction.
+    def broken_audit(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("simulated database failure")
+
+    monkeypatch.setattr("app.store.postgres_requests.audit_record", broken_audit)
+    with pytest.raises(RuntimeError, match="simulated"):
+        queue.submit_code_diff(code, token)
+
+    record = PostgresRequestStore(app_engine).get(code)
+    assert record is not None and record.state == RequestState.CLAIMED  # the state did not move
+    assert "request.submit" not in audit_actions(app_engine, code)
+    request_id = _request_uuid(app_engine, code)
+    with app_engine.connect() as conn:
+        revisions = conn.execute(select(code_revisions.c.id).where(code_revisions.c.request_id == request_id)).all()
+    assert revisions == []

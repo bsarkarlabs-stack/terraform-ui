@@ -12,7 +12,8 @@ from __future__ import annotations
 import threading
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
-from typing import Protocol
+from datetime import datetime
+from typing import Any, Protocol
 
 from app.domain.leases import Lease
 from app.domain.request_state import RequestState
@@ -32,6 +33,7 @@ class RequestRecord:
     changed_files: tuple[str, ...] = ()
     diff_sha256: str | None = None  # SHA-256 of the stored patch (B.4 code revision record)
     version: int = 0  # state version read with the record; put() checks it (compare and set)
+    attempts: int = 0  # claims made so far (job attempts); bounded by SBE_MAX_ATTEMPTS (B.6)
 
     def with_changes(self, **changes: object) -> RequestRecord:
         return replace(self, **changes)  # type: ignore[arg-type]
@@ -47,14 +49,31 @@ class RequestStore(Protocol):
     def get(self, request_id: str) -> RequestRecord | None: ...
 
     def put(self, record: RequestRecord) -> RequestRecord:
-        """Save the record if its version still matches the stored one. Returns the saved record."""
+        """Save the record if its version still matches the stored one. Returns the saved record.
+
+        The store writes the audit row for every state change in the same transaction (B.8)."""
+        ...
+
+    def append_event(self, request_id: str, event_type: str, actor_id: str, payload: dict[str, Any]) -> None:
+        """Record a non-state event such as progress (B.5). The caller checks the lease first."""
+        ...
+
+    def touch_session(self, request_id: str, holder: str) -> None:
+        """Record a heartbeat for the agent session of the active claim (B.5, B.6)."""
+        ...
+
+    def mark_lost_sessions(self, cutoff: datetime) -> int:
+        """Mark sessions with an active claim and no heartbeat since cutoff as lost. Returns how many."""
         ...
 
 
 class InMemoryRequestStore:
+    """Development and test store only. Allowed only with SBE_STORE=memory in local or test (see config)."""
+
     def __init__(self, records: Iterable[RequestRecord] = ()) -> None:
         self._lock = threading.Lock()
         self._items: dict[str, RequestRecord] = {}
+        self.events: list[tuple[str, str, str, dict[str, Any]]] = []
         for record in records:
             self._items[record.id] = record
 
@@ -71,9 +90,21 @@ class InMemoryRequestStore:
             current = self._items.get(record.id)
             if current is not None and current.version != record.version:
                 raise StoreConflict(f"{record.id} changed while it was being updated")
-            saved = record.with_changes(version=record.version + 1)
+            opened = record.lease is not None and (current is None or current.lease is None)
+            attempts = record.attempts + 1 if opened else record.attempts
+            saved = record.with_changes(version=record.version + 1, attempts=attempts)
             self._items[record.id] = saved
             return saved
+
+    def append_event(self, request_id: str, event_type: str, actor_id: str, payload: dict[str, Any]) -> None:
+        with self._lock:
+            self.events.append((request_id, event_type, actor_id, payload))
+
+    def touch_session(self, request_id: str, holder: str) -> None:
+        return None  # sessions exist only in PostgreSQL
+
+    def mark_lost_sessions(self, cutoff: datetime) -> int:
+        return 0
 
 
 def demo_records() -> list[RequestRecord]:

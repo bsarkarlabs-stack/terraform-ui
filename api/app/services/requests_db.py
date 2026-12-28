@@ -1,7 +1,5 @@
-"""Persistent dashboard requests (B.3).
-
-One request is one transaction: the request, its job, the history event, the platform event, the idempotency
-record and the audit row commit together or not at all (database.md section 4).
+"""Persistent requests (B.3, B.5). One request is one transaction: the request, its job, the history event, the
+platform event, the idempotency record and the audit row commit together or not at all (database.md section 4).
 
 Rules enforced here:
 - Only resource types in the catalog policy (ENABLED, not blocked) can be requested.
@@ -10,30 +8,68 @@ Rules enforced here:
 - An identical open request for the same target is 409 (partial unique index).
 - Configuration may not contain secret-looking names or values, and is capped in size. Secrets are referenced
   by name only, never stored.
+- Two origins: the dashboard (a signed-in user) and Cursor (an agent registered in the project).
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-import re
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import Connection, insert, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 
 from app.auth.identity import Identity
-from app.db.schema import idempotency_records, jobs, platform_events, request_events, requests, targets
+from app.db.schema import agents, idempotency_records, jobs, platform_events, request_events, requests, targets
+from app.domain.secret_check import contains_secret
 from app.registry.catalog_policy import BLOCKED_PREFIXES, ENABLED
 from app.services.audit import record
 
 SCOPE = "request.create"
 MAX_CONFIG_BYTES = 16384
-SECRET_NAME = re.compile(r"secret|token|passw|credential|access[_-]?key|private[_-]?key", re.IGNORECASE)
-SECRET_VALUE = re.compile(r"AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----")
+__all__ = ["Actor", "contains_secret", "create_request", "cursor_actor", "dashboard_actor", "input_hash"]
+
+
+@dataclass(frozen=True)
+class Actor:
+    """Who creates a request. origin is the channel; actor_type and actor_id say who acted in it."""
+
+    origin: str  # "dashboard" or "cursor"
+    actor_type: str  # "user" or "agent"
+    actor_id: str  # login for a user, agent name for an agent
+    user_id: uuid.UUID | None = None
+    agent_id: uuid.UUID | None = None
+
+
+def dashboard_actor(identity: Identity) -> Actor:
+    return Actor(origin="dashboard", actor_type="user", actor_id=identity.login, user_id=identity.user_id)
+
+
+def ensure_agent(conn: Connection, project_id: uuid.UUID, name: str) -> uuid.UUID:
+    """Register an agent name in the project (idempotent). Enrollment and tokens are Stage E."""
+    conn.execute(
+        pg_insert(agents)
+        .values(project_id=project_id, name=name, principal_ref="mcp-cursor")
+        .on_conflict_do_nothing(index_elements=["project_id", "name"])
+    )
+    return uuid.UUID(
+        str(
+            conn.execute(
+                select(agents.c.id).where(agents.c.project_id == project_id, agents.c.name == name)
+            ).scalar_one()
+        )
+    )
+
+
+def cursor_actor(conn: Connection, project_id: uuid.UUID, name: str) -> Actor:
+    agent_id = ensure_agent(conn, project_id, name)
+    return Actor(origin="cursor", actor_type="agent", actor_id=name, agent_id=agent_id)
 
 
 def canonical(payload: Any) -> str:
@@ -42,19 +78,6 @@ def canonical(payload: Any) -> str:
 
 def input_hash(payload: Any) -> str:
     return hashlib.sha256(canonical(payload).encode()).hexdigest()
-
-
-def contains_secret(value: Any) -> bool:
-    if isinstance(value, dict):
-        return any(
-            (isinstance(key, str) and SECRET_NAME.search(key) is not None) or contains_secret(item)
-            for key, item in value.items()
-        )
-    if isinstance(value, list):
-        return any(contains_secret(item) for item in value)
-    if isinstance(value, str):
-        return SECRET_VALUE.search(value) is not None
-    return False
 
 
 def check_configuration(configuration: dict[str, Any]) -> None:
@@ -76,11 +99,22 @@ def _sqlstate(exc: BaseException) -> str | None:
     return getattr(getattr(exc, "orig", None), "sqlstate", None)
 
 
+def target_id_for(conn: Connection, project_id: uuid.UUID, target_key: str) -> uuid.UUID:
+    row = conn.execute(
+        select(targets.c.id).where(
+            targets.c.project_id == project_id, targets.c.key == target_key, targets.c.status == "active"
+        )
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=400, detail="unknown target")
+    return uuid.UUID(str(row.id))
+
+
 def create_request(
     conn: Connection,
     *,
     project_id: uuid.UUID,
-    identity: Identity,
+    actor: Actor,
     idempotency_key: str,
     target_key: str,
     operation: str,
@@ -91,13 +125,7 @@ def create_request(
     """Returns (request id, request code, created). created is False for an idempotent replay."""
     check_resource_type(resource_type)
     check_configuration(configuration)
-    target = conn.execute(
-        select(targets.c.id).where(
-            targets.c.project_id == project_id, targets.c.key == target_key, targets.c.status == "active"
-        )
-    ).first()
-    if target is None:
-        raise HTTPException(status_code=400, detail="unknown target")
+    target_uuid = target_id_for(conn, project_id, target_key)
 
     payload = {
         "target": target_key,
@@ -128,8 +156,8 @@ def create_request(
                 .values(
                     code=code,
                     project_id=project_id,
-                    target_id=target.id,
-                    origin="dashboard",
+                    target_id=target_uuid,
+                    origin=actor.origin,
                     execution_mode="manual_ide",
                     operation=operation,
                     resource_type=resource_type,
@@ -138,7 +166,8 @@ def create_request(
                     state="Pending",
                     idempotency_key=idempotency_key,
                     input_hash=digest,
-                    created_by_user_id=identity.user_id,
+                    created_by_user_id=actor.user_id,
+                    created_by_agent_id=actor.agent_id,
                 )
                 .returning(requests.c.id)
             ).scalar_one()
@@ -156,10 +185,10 @@ def create_request(
             request_id=request_id,
             from_state=None,
             to_state="Pending",
-            actor_type="user",
-            actor_id=identity.login,
+            actor_type=actor.actor_type,
+            actor_id=actor.actor_id[:128],
             execution_mode="manual_ide",
-            reason="created from dashboard",
+            reason=f"created from {actor.origin}",
         )
     )
     for event_type in ("request.created", "job.created"):
@@ -168,9 +197,9 @@ def create_request(
                 project_id=project_id,
                 event_type=event_type,
                 request_id=request_id,
-                actor_type="user",
-                actor_id=identity.login,
-                payload={"origin": "dashboard", "state": "Pending"},
+                actor_type=actor.actor_type,
+                actor_id=actor.actor_id[:128],
+                payload={"origin": actor.origin, "state": "Pending"},
             )
         )
     conn.execute(
@@ -181,20 +210,23 @@ def create_request(
     record(
         conn,
         project_id=project_id,
-        actor_type="user",
-        actor_id=identity.login,
+        actor_type=actor.actor_type,
+        actor_id=actor.actor_id,
         action="request.create",
         outcome="allowed",
         target_type="request",
         target_id=code,
         request_id=request_id,
-        detail={"origin": "dashboard", "state": "Pending"},
+        detail={"origin": actor.origin, "state": "Pending"},
     )
     return request_id, code, True
 
 
-def list_requests(conn: Connection, project_id: uuid.UUID) -> list[dict[str, Any]]:
-    rows = conn.execute(
+def list_requests(
+    conn: Connection, project_id: uuid.UUID, visible_targets: set[uuid.UUID] | None = None
+) -> list[dict[str, Any]]:
+    """visible_targets None means every target of the project. Otherwise only requests on those targets."""
+    query = (
         select(
             requests.c.code,
             requests.c.state,
@@ -204,17 +236,25 @@ def list_requests(conn: Connection, project_id: uuid.UUID) -> list[dict[str, Any
             requests.c.summary,
             requests.c.created_at,
             targets.c.key.label("target_key"),
+            requests.c.target_id,
         )
         .join(targets, targets.c.id == requests.c.target_id)
         .where(requests.c.project_id == project_id)
         .order_by(requests.c.created_at.desc())
         .limit(200)
-    ).all()
-    return [_row_dict(row) for row in rows]
+    )
+    if visible_targets is not None:
+        query = query.where(requests.c.target_id.in_(list(visible_targets) or [uuid.UUID(int=0)]))
+    return [_row_dict(row) for row in conn.execute(query).all()]
 
 
-def get_request(conn: Connection, project_id: uuid.UUID, code: str) -> dict[str, Any]:
-    row = conn.execute(
+def get_request(
+    conn: Connection,
+    project_id: uuid.UUID,
+    code: str,
+    visible_targets: set[uuid.UUID] | None = None,
+) -> dict[str, Any]:
+    query = (
         select(
             requests.c.id,
             requests.c.code,
@@ -225,11 +265,14 @@ def get_request(conn: Connection, project_id: uuid.UUID, code: str) -> dict[str,
             requests.c.summary,
             requests.c.created_at,
             targets.c.key.label("target_key"),
+            requests.c.target_id,
         )
         .join(targets, targets.c.id == requests.c.target_id)
         .where(requests.c.project_id == project_id, requests.c.code == code)
-    ).first()
-    if row is None:
+    )
+    row = conn.execute(query).first()
+    # A request on a target the caller may not see is reported as not found (no existence leak).
+    if row is None or (visible_targets is not None and row.target_id not in visible_targets):
         raise HTTPException(status_code=404, detail="not found")
     history = conn.execute(
         select(
@@ -245,6 +288,7 @@ def get_request(conn: Connection, project_id: uuid.UUID, code: str) -> dict[str,
     ).all()
     detail = _row_dict(row)
     detail.pop("id", None)
+    detail.pop("target_id", None)
     detail["history"] = [
         {
             "from_state": event.from_state,
@@ -267,4 +311,5 @@ def _row_dict(row: Any) -> dict[str, Any]:
     data = dict(row._mapping)
     if "created_at" in data:
         data["created_at"] = _iso(data["created_at"])
+    data.pop("target_id", None)
     return data

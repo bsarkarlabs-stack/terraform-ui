@@ -2,13 +2,16 @@ import uuid
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
 
 from app.auth.identity import Identity, current_identity
 from app.main import create_app
+from app.store.requests import InMemoryRequestStore
 
 # These contract tests check the mock registry rules, not authentication. The identity is supplied by an
-# override; the 401 for an unidentified caller is checked separately below.
-_app = create_app()
+# override; the 401 for an unidentified caller is checked separately below. The store is injected explicitly,
+# because this module builds the app at import time, before the test environment fixture runs.
+_app = create_app(store=InMemoryRequestStore())
 _app.dependency_overrides[current_identity] = lambda: Identity(user_id=uuid.UUID(int=1), login="contract-test")
 client = TestClient(_app)
 
@@ -31,8 +34,12 @@ GOOD = {
 
 
 def test_docs_are_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Production settings: persistent store with a database URL. create_engine does not connect, so no server
+    # is needed to build the app; the docs routes never touch the database.
     monkeypatch.delenv("APP_ENV", raising=False)
-    client_without_docs = TestClient(create_app())
+    monkeypatch.setenv("SBE_STORE", "postgres")
+    engine = create_engine("postgresql+psycopg://unused:unused@127.0.0.1:1/unused")
+    client_without_docs = TestClient(create_app(engine=engine))
     assert client_without_docs.get("/docs").status_code == 404
     assert client_without_docs.get("/openapi.json").status_code == 404
 

@@ -1,28 +1,46 @@
 """The platform's one MCP server, `sbe-infrastructure` (architecture section 6).
 
-Step 4 of the test loop: the first tools (list, claim, configuration, submit diff, status).
-The tools only call the RequestQueue service, which holds every rule. Inventory, schema and
-deployment-result tools come later (they need the AWS inventory and the provider schema).
+The tools only call the RequestQueue service and the persistent services, which hold every rule.
+- Project scope: every tool that touches a project or request checks the agent's allowed projects first
+  (SBE_MCP_PROJECTS). A request outside scope and an unknown id give the same message.
+- Audit: a refused call is written to the activity file, and, when a database is configured, to audit_events.
+- Stateless and bearer-protected. The lease token is the only proof of a claim, and it is never logged.
 
 Fail closed: if SBE_MCP_TOKEN is not set, every request to the MCP endpoint gets 401.
+Actual Cursor connection and enrollment are configured in Stage E. The tools here are tested through the MCP
+tool interface itself, not through a live Cursor.
 """
 
 from __future__ import annotations
 
 import functools
 import hmac
+import re
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, MutableMapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any, Literal
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
+from sqlalchemy import Engine, select
 
+from app.db.schema import projects, target_memberships
+from app.domain.leases import LeaseError
 from app.domain.request_state import RequestState
+from app.integrations.interfaces import (
+    NotConfiguredAwsInventory,
+    NotConfiguredDeploymentResult,
+    NotConfiguredError,
+)
 from app.registry.catalog import CatalogError, pinned_catalog
 from app.services.activity import ActivityLog
-from app.services.request_queue import RequestQueue
+from app.services.audit import record as audit_record
+from app.services.project_context import ProjectNotFound, project_context
+from app.services.request_queue import HOLDER_PATTERN, NOT_IN_SCOPE, RequestQueue, ScopeError
+from app.services.requests_db import create_request, cursor_actor, get_request, target_id_for
+from app.services.workspace import WorkspaceError
 from app.store.requests import RequestRecord
 
 Scope = MutableMapping[str, Any]
@@ -33,6 +51,7 @@ ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
 
 SERVER_NAME = "sbe-infrastructure"
 MCP_MOUNT_PATH = "/mcp"
+IDEMPOTENCY_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
 
 
 def _summary(record: RequestRecord) -> dict[str, Any]:
@@ -60,18 +79,36 @@ def _brief(result: Any) -> str:
     return "done"
 
 
-def _audited(tool: str, activity: ActivityLog) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-    """Write one activity line per call: ok or refused. The original error text is safe by design."""
+def _reason(exc: BaseException) -> str:
+    """Fixed reason words for the audit row. The error text itself may name a request, so it is not stored."""
+    if isinstance(exc, ScopeError | ProjectNotFound):
+        return "scope"
+    if isinstance(exc, LeaseError):
+        return "lease"
+    if isinstance(exc, NotConfiguredError):
+        return "not_configured"
+    if isinstance(exc, WorkspaceError):
+        return "workspace"
+    if isinstance(exc, ValueError):
+        return "input"
+    return "error"
+
+
+def _audited(
+    tool: str, activity: ActivityLog, engine: Engine | None
+) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """One activity line per call (ok or refused). A refused call is also audited when a database is configured."""
 
     def wrap(fn: Callable[..., Any]) -> Callable[..., Any]:
         @functools.wraps(fn)
         def inner(*args: Any, **kwargs: Any) -> Any:
-            request_id = kwargs.get("request_id") or kwargs.get("resource_type")
+            request_id = kwargs.get("request_id") or kwargs.get("resource_type") or kwargs.get("project_slug")
             holder = kwargs.get("holder")
             try:
                 result = fn(*args, **kwargs)
             except Exception as exc:
                 activity.record(tool, request_id, holder, "refused", str(exc))
+                _audit_refusal(engine, tool, holder, exc)
                 raise
             activity.record(tool, request_id, holder, "ok", _brief(result))
             return result
@@ -81,7 +118,31 @@ def _audited(tool: str, activity: ActivityLog) -> Callable[[Callable[..., Any]],
     return wrap
 
 
-def build_mcp(queue: RequestQueue, activity: ActivityLog) -> FastMCP:
+def _audit_refusal(engine: Engine | None, tool: str, holder: str | None, exc: BaseException) -> None:
+    """Write the refusal in its own transaction, so it is kept even though the call failed."""
+    if engine is None:
+        return
+    actor = holder if holder and HOLDER_PATTERN.fullmatch(holder) else "mcp"
+    with engine.begin() as conn:
+        audit_record(
+            conn,
+            project_id=None,
+            actor_type="agent",
+            actor_id=actor,
+            action="mcp.refused",
+            outcome="denied",
+            target_type="mcp_tool",
+            target_id=tool,
+            detail={"reason": _reason(exc)},
+        )
+
+
+def _to_value_error(exc: HTTPException) -> ValueError:
+    """Validation raised by the shared request service becomes a plain refusal for the agent."""
+    return ValueError(str(exc.detail))
+
+
+def build_mcp(queue: RequestQueue, activity: ActivityLog, engine: Engine | None = None) -> FastMCP:
     # Stateless, plain JSON replies: the simplest mode for one local client (Cursor).
     # streamable_http_path="/" because the app is mounted at /mcp.
     # DNS-rebinding protection stays on. Only localhost hosts are allowed, because the
@@ -98,23 +159,31 @@ def build_mcp(queue: RequestQueue, activity: ActivityLog) -> FastMCP:
         ),
     )
 
+    def tool_audit(name: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        return _audited(name, activity, engine)
+
+    def require_project(project_slug: str) -> None:
+        if not queue.allows_project(project_slug):
+            raise ScopeError(NOT_IN_SCOPE)
+
     @mcp.tool()
     def server_status() -> dict[str, str]:
         """Read-only check that the platform MCP server is reachable. Returns no project or AWS data."""
         return {"server": SERVER_NAME, "status": "ok"}
 
     @mcp.tool()
-    @_audited("list_pending_requests", activity)
+    @tool_audit("list_pending_requests")
     def list_pending_requests() -> list[dict[str, Any]]:
         """List requests in this agent's projects that can be claimed now. Ids and summaries only."""
         return [_summary(record) for record in queue.list_pending()]
 
     @mcp.tool()
-    @_audited("claim_request", activity)
+    @tool_audit("claim_request")
     def claim_request(request_id: str, holder: str) -> dict[str, Any]:
         """Claim a request. Returns lease_token (shown once: keep it), the workspace folder name and the lease expiry.
 
         A claim that is not renewed before it expires goes back to Pending and its workspace is removed.
+        A request can be claimed only a limited number of times, then it is Failed.
         """
         record, token = queue.claim(request_id, holder)
         if record.lease is None:  # claim() always sets the lease; this keeps the type honest
@@ -127,25 +196,114 @@ def build_mcp(queue: RequestQueue, activity: ActivityLog) -> FastMCP:
         }
 
     @mcp.tool()
-    @_audited("get_request_configuration", activity)
+    @tool_audit("get_request_configuration")
     def get_request_configuration(request_id: str, lease_token: str) -> dict[str, Any]:
         """Return the request's configuration (form values only). Needs the active lease token."""
         record = queue.get_configuration(request_id, lease_token)
         return {"request_id": record.id, "target_id": record.target_id, "configuration": record.configuration}
 
     @mcp.tool()
-    @_audited("submit_code_diff", activity)
-    def submit_code_diff(request_id: str, lease_token: str) -> dict[str, Any]:
-        """Submit the changes made in the workspace. The platform reads the diff itself. Nothing is committed."""
-        record = queue.submit_code_diff(request_id, lease_token)
+    @tool_audit("heartbeat")
+    def heartbeat(request_id: str, lease_token: str) -> dict[str, Any]:
+        """Tell the platform this agent is still working on the claimed request. It does not extend the lease.
+
+        Call it while you work. An idle IDE does not send heartbeats by itself.
+        """
+        record = queue.heartbeat(request_id, lease_token)
+        expires = record.lease.expires_at.isoformat() if record.lease is not None else None
+        return {**_summary(record), "lease_expires_at": expires}
+
+    @mcp.tool()
+    @tool_audit("report_progress")
+    def report_progress(request_id: str, lease_token: str, message: str, percent: int | None = None) -> dict[str, Any]:
+        """Report a short progress line (1 to 200 characters) shown on the dashboard. Never paste code or secrets."""
+        record = queue.report_progress(request_id, lease_token, message, percent)
+        return {**_summary(record), "recorded": True}
+
+    @mcp.tool()
+    @tool_audit("get_project_context")
+    def get_project_context(project_slug: str) -> dict[str, Any]:
+        """Read-only: the project's active targets (restricted ones marked) and the enabled resource types."""
+        require_project(project_slug)
+        if engine is None:
+            raise ValueError("Project context needs the persistent store.")
+        try:
+            return project_context(engine, project_slug)
+        except ProjectNotFound as exc:
+            raise ScopeError(NOT_IN_SCOPE) from exc
+
+    @mcp.tool()
+    @tool_audit("create_request_from_cursor")
+    def create_request_from_cursor(
+        project_slug: str,
+        holder: str,
+        target_key: str,
+        operation: Literal["create", "modify"],
+        resource_type: str,
+        summary: str,
+        configuration: dict[str, Any],
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        """Create a request from Cursor (origin cursor). Same rules as the dashboard: catalog policy, secret refusal,
+        size limit and idempotency. Restricted targets are not open to agents. Returns the request code and state."""
+        require_project(project_slug)
+        if engine is None:
+            raise ValueError("Requests from Cursor need the persistent store.")
+        if not HOLDER_PATTERN.fullmatch(holder):
+            raise ValueError("holder must be 1 to 64 letters, digits, dots, dashes or underscores.")
+        if not IDEMPOTENCY_PATTERN.fullmatch(idempotency_key):
+            raise ValueError("idempotency_key must be 8 to 128 letters, digits, dots, colons, dashes or underscores.")
+        with engine.begin() as conn:
+            project_id = conn.execute(select(projects.c.id).where(projects.c.slug == project_slug)).scalar_one_or_none()
+            if project_id is None:
+                raise ScopeError(NOT_IN_SCOPE)
+            try:
+                target_uuid = target_id_for(conn, project_id, target_key)
+                restricted = _target_is_restricted(conn, project_id, target_uuid)
+                if restricted:
+                    _audit_agent_denial(conn, project_id, holder, target_key)
+                else:
+                    actor = cursor_actor(conn, project_id, holder)
+                    _, code, created = create_request(
+                        conn,
+                        project_id=project_id,
+                        actor=actor,
+                        idempotency_key=idempotency_key,
+                        target_key=target_key,
+                        operation=operation,
+                        resource_type=resource_type,
+                        summary=summary,
+                        configuration=configuration,
+                    )
+                    detail = get_request(conn, project_id, code)
+            except HTTPException as exc:
+                raise _to_value_error(exc) from exc
+        if restricted:  # the denial is committed above; the agent is refused now
+            raise ScopeError("Target is not open to agents in this project.")
         return {
-            **_summary(record),
-            "changed_files": list(record.changed_files),
-            "diff_ref": record.diff_ref,
+            "code": code,
+            "state": detail["state"],
+            "origin": "cursor",
+            "target_key": target_key,
+            "created": created,
         }
 
     @mcp.tool()
-    @_audited("get_terraform_schema", activity)
+    @tool_audit("get_aws_inventory")
+    def get_aws_inventory(project_slug: str, account_label: str) -> list[dict[str, str]]:
+        """AWS inventory for a project account. Not configured yet: returns a clear error until Stage D."""
+        require_project(project_slug)
+        return NotConfiguredAwsInventory().list_resources(project_slug, account_label)
+
+    @mcp.tool()
+    @tool_audit("get_deployment_result")
+    def get_deployment_result(request_id: str) -> dict[str, str]:
+        """Deployment result for a request. Not configured yet: returns a clear error until Stage G."""
+        queue.ensure_in_scope(request_id)
+        return NotConfiguredDeploymentResult().read(request_id)
+
+    @mcp.tool()
+    @tool_audit("get_terraform_schema")
     def get_terraform_schema(resource_type: str) -> dict[str, Any]:
         """Form definition for an enabled AWS resource type: fields and required arguments.
 
@@ -157,7 +315,7 @@ def build_mcp(queue: RequestQueue, activity: ActivityLog) -> FastMCP:
             raise ValueError(str(exc)) from exc
 
     @mcp.tool()
-    @_audited("update_request_status", activity)
+    @tool_audit("update_request_status")
     def update_request_status(
         request_id: str,
         lease_token: str,
@@ -167,7 +325,41 @@ def build_mcp(queue: RequestQueue, activity: ActivityLog) -> FastMCP:
         record = queue.update_status(request_id, lease_token, RequestState(target_state))
         return _summary(record)
 
+    @mcp.tool()
+    @tool_audit("submit_code_diff")
+    def submit_code_diff(request_id: str, lease_token: str) -> dict[str, Any]:
+        """Submit the changes made in the workspace. The platform reads the diff itself. Nothing is committed."""
+        record = queue.submit_code_diff(request_id, lease_token)
+        return {
+            **_summary(record),
+            "changed_files": list(record.changed_files),
+            "diff_ref": record.diff_ref,
+        }
+
     return mcp
+
+
+def _target_is_restricted(conn: Any, project_id: uuid.UUID, target_uuid: uuid.UUID) -> bool:
+    return (
+        conn.execute(
+            select(target_memberships.c.id).where(target_memberships.c.target_id == target_uuid).limit(1)
+        ).first()
+        is not None
+    )
+
+
+def _audit_agent_denial(conn: Any, project_id: uuid.UUID, holder: str, target_key: str) -> None:
+    audit_record(
+        conn,
+        project_id=project_id,
+        actor_type="agent",
+        actor_id=holder,
+        action="access.denied",
+        outcome="denied",
+        target_type="target",
+        target_id=target_key,
+        detail={"permission": "create_request", "role": "agent"},
+    )
 
 
 class BearerTokenGate:
