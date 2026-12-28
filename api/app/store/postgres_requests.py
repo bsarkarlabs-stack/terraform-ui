@@ -112,6 +112,9 @@ class PostgresRequestStore:
                 epoch = row.fencing_epoch + 1
                 self._open_claim(conn, row, record.lease, epoch, now)
                 self._audit(conn, row, "request.claim", "agent", record.lease.holder, {"state": "Claimed"})
+            elif record.lease is None and active is not None and record.state == RequestState.CODE_READY:
+                # A CodeReady request never returns to Pending and is never requeued (lifecycle item 5).
+                self._close_codeready_lease(conn, row, active, now)
             elif record.lease is None and active is not None:
                 expired = active.expires_at <= now
                 self._close_claim(conn, row, active, record.state, now)
@@ -381,6 +384,37 @@ class PostgresRequestStore:
                     payload={},
                 )
             )
+
+    def _close_codeready_lease(self, conn: Connection, row: Any, active: Any, now: datetime) -> None:
+        """Close an open lease that ran out on a CodeReady request (for example a lease left open before submit
+        closed leases). The diff is already persisted, so the attempt and job end as succeeded and nothing is
+        requeued. The request state and its revisions are not touched."""
+        expired = active.expires_at <= now
+        reason = "expired" if expired else "released"
+        conn.execute(update(leases).where(leases.c.id == active.id).values(released_at=now, release_reason=reason))
+        conn.execute(
+            update(job_attempts)
+            .where(job_attempts.c.id == active.job_attempt_id)
+            .values(status="succeeded", ended_at=now, end_reason=reason)
+        )
+        job_id = conn.execute(
+            select(job_attempts.c.job_id).where(job_attempts.c.id == active.job_attempt_id)
+        ).scalar_one()
+        conn.execute(update(jobs).where(jobs.c.id == job_id).values(status="succeeded", finished_at=now))
+        conn.execute(
+            insert(platform_events).values(
+                project_id=row.project_id,
+                event_type="lease.expired" if expired else "attempt.finished",
+                request_id=row.id,
+                agent_session_id=active.agent_session_id,
+                job_attempt_id=active.job_attempt_id,
+                actor_type="system",
+                actor_id="platform",
+                payload={"reason": reason, "state": RequestState.CODE_READY.value},
+            )
+        )
+        action = "lease.expire" if expired else "lease.release"
+        self._audit(conn, row, action, "system", "platform", {"state": RequestState.CODE_READY.value, "reason": reason})
 
     def _close_submitted(self, conn: Connection, row: Any, active: Any, record: RequestRecord, now: datetime) -> None:
         """Close the coding lease after a successful submit. Coding success is not deployment success:

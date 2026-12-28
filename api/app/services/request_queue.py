@@ -22,7 +22,7 @@ import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
-from app.domain.leases import LeaseError, acquire, is_expired_claim, require_active
+from app.domain.leases import LeaseError, acquire, is_active, is_expired_claim, require_active
 from app.domain.request_state import CLAIMABLE, RequestState, transition
 from app.domain.secret_check import contains_secret
 from app.services.workspace import Workspaces
@@ -37,6 +37,16 @@ RETRY_LIMIT_TEXT = "Retry limit reached for this request. An operator must revie
 
 class ScopeError(PermissionError):
     """Refusal for a request outside the agent's projects. Same text as an unknown id."""
+
+
+def _lease_must_close(record: RequestRecord, now: datetime) -> bool:
+    """True when a lease has run out and must be closed: a claim (back to Pending) or a CodeReady request.
+
+    A CodeReady request never returns to Pending and is never requeued: its diff is persisted, so only the
+    lease closes (database.md, request and lease lifecycle, item 5)."""
+    if is_expired_claim(record.state, record.lease, now):
+        return True
+    return record.state == RequestState.CODE_READY and record.lease is not None and not is_active(record.lease, now)
 
 
 class RequestQueue:
@@ -185,7 +195,7 @@ class RequestQueue:
         now = self._clock()
         recovered = 0
         for record in self._store.list_all():
-            if not is_expired_claim(record.state, record.lease, now):
+            if not _lease_must_close(record, now):
                 continue
             try:
                 self._sweep(record, now)
@@ -216,9 +226,14 @@ class RequestQueue:
 
     def _sweep(self, record: RequestRecord, now: datetime) -> RequestRecord:
         """A claim whose lease has run out goes back to Pending and its clone is removed (T2-02).
-        After the last allowed attempt it becomes Failed instead, so no retry loop can start (B.6)."""
-        if not is_expired_claim(record.state, record.lease, now):
+        After the last allowed attempt it becomes Failed instead, so no retry loop can start (B.6).
+        A CodeReady request whose lease has run out keeps its state and revisions; only the lease closes."""
+        if not _lease_must_close(record, now):
             return record
+        if record.state == RequestState.CODE_READY:
+            saved = self._store.put(record.with_changes(lease=None))
+            self._workspaces.remove(record.id)
+            return saved
         next_state = RequestState.FAILED if record.attempts >= self._max_attempts else RequestState.PENDING
         released = record.with_changes(state=next_state, lease=None, workspace=None)
         # Write the state first. The compare-and-set refuses a stale record (StoreConflict), so a sweeper that
