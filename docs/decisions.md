@@ -137,3 +137,9 @@ The owner states that the personal Cursor setup is approved for this use, and th
 | 2026-12-28 | Two database roles only: `sbe_owner` (migrations) and `sbe_app` (API) | Owner: separate roles from local development onward; worker role removed with the worker service |
 | 2026-12-28 | SSE uses polling of `event_history` (1 second) | LISTEN/NOTIFY can replace it without changing the event contract |
 | 2026-12-28 | Legacy mock-registry endpoints require authentication and stay until the registry moves into the database | Keeps Stage B small |
+
+## Single API process and the multi-process limitation (owner, 29 Dec 2026)
+
+- The API runs with one worker (`--workers 1` in `api/Dockerfile`). The in-process lock, the sweep loop and the clone folder logic assume one process.
+- Known limitation: with more than one API process, a clone can still be removed by one process while another process claims the same request. The store compare-and-set and lease fencing protect state, but not the clone folder across processes.
+- Mandatory Stage I task before any production or multi-instance use: move clone removal and claim into a store-owned fencing step, or serialize with a database advisory lock per request, and add a two-process test. Stage I may not close without it.

@@ -98,6 +98,7 @@ Owner statement: from the UI, Cursor generates the code and it is pushed to the 
 | D13 | Security headers (CSP, frame, referrer) in `next.config.ts` | Only needed before any non-local deployment | Before any deployment outside the laptop |
 | D14 | Pinned base image digests for Docker | Tags are pinned; digests need a registry check | Before deployment |
 | D15 | Hosting: where the stack runs | Decided for now: Docker Compose on the owner's laptop (db, api, web on 127.0.0.1). Decide later where it lives (managed Postgres, company cloud, or other). | Owner decides later |
+| D16 | **Stage I, mandatory:** multi-process concurrency. The API runs one worker (`--workers 1`, `api/Dockerfile`). Clone folder removal and claim are not safe across several API processes; the store's compare-and-set protects state only. Fix: store-owned fencing for the clone, or a per-request database advisory lock, plus a two-process test. See `docs/decisions.md` (29 Dec 2026) | Needs the single-process pilot to be proven first; touches the claim and sweep paths | Before any multi-instance or production use. Stage I may not close without it |
 
 ## Remaining work that does not need a decision (in order)
 
