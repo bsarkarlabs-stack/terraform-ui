@@ -24,8 +24,10 @@ from app.services.inventory import (
     get_run,
     list_items,
     list_runs,
+    selector_options,
     start_run,
     target_id_for_key,
+    visible_target_id_for_key,
 )
 
 router = APIRouter(prefix="/api/v1/projects/{slug}", tags=["inventory"])
@@ -190,3 +192,51 @@ def list_discovery_runs(request: Request, ctx: ProjectContext = Depends(require_
     with runtime_engine(request).connect() as conn:
         rows = list_runs(conn, ctx)
     return {"runs": [_run_out(row) for row in rows]}
+
+
+SelectorKind = Literal["ami", "vpc", "subnet", "security_group", "route_table", "instance_profile"]
+
+
+class SelectorOption(BaseModel):
+    id: str
+    value: str
+    label: str
+    ownership_status: str
+
+
+class SelectorPage(BaseModel):
+    kind: str
+    target: str
+    options: list[SelectorOption]
+
+
+def _selector_label(name: str | None, identifier: str) -> str:
+    return f"{name} ({identifier})" if name and name != identifier else identifier
+
+
+@router.get("/targets/{target}/selectors/{kind}", response_model=SelectorPage)
+def selector_values(
+    request: Request,
+    target: str,
+    kind: SelectorKind,
+    ctx: ProjectContext = Depends(require_project("read")),
+) -> dict[str, Any]:
+    """Form values for one selector kind (D.6). The value is the cloud identifier; the label is for display only."""
+    with runtime_engine(request).connect() as conn:
+        target_id = visible_target_id_for_key(conn, ctx, target)
+        if target_id is None:
+            raise HTTPException(status_code=404, detail="not found")
+        rows = selector_options(conn, ctx, target_id, kind)
+    return {
+        "kind": kind,
+        "target": target,
+        "options": [
+            {
+                "id": str(row.id),
+                "value": str(row.identifier),
+                "label": _selector_label(row.name, str(row.identifier)),
+                "ownership_status": str(row.ownership_status),
+            }
+            for row in rows
+        ],
+    }
