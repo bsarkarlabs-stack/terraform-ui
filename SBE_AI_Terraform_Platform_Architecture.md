@@ -703,6 +703,166 @@ Official references used for design decisions:
 
 **Start with phase 1 only:** create the separate portal application and implement its dashboard, resource catalog, EC2/subnet/security-group configuration forms, project settings, code diff and deployment request views using clearly labeled mock data and typed API contracts. Do not alter SBE Terraform code, create credentials or connect live deployment yet. The next phase connects the backend and Cursor IDE through the documented private MCP interface.
 
+## 17. Stage B: mandatory requirements and backend design (owner, 28 Dec 2026)
+
+Status: accepted by the owner as the Stage B baseline. Section 16 stays true for Stage A only. Implementation progress for each sub-stage (B.0 to B.9) is tracked in [status.md](status.md) and [.claude/tasks/02b-stage-b-backend.md](.claude/tasks/02b-stage-b-backend.md).
+
+### 17.1 Mandatory requirements
+
+1. Requests come from the web portal and from Cursor IDE (MCP `create_request`). Both paths use the same service, the same validation, and store the request origin.
+2. All Terraform generation and modification (subnet, EC2, security-group port changes) is done by the Cursor Agent. The platform never writes Terraform files. No deterministic Terraform writer and no separate OpenAI API integration.
+3. Manual Cursor IDE execution is supported now. Every job records its execution mode: `manual_ide` now, `background_agent` reserved. MCP does not start the Cursor IDE Agent, and no code assumes it can.
+4. Persistent tracking of request origin, state, agent sessions, leases, jobs (attempts), code changes (changed files, diff reference), state history and event history.
+5. Real-time sync: an authenticated, project-scoped SSE stream with replay after reconnect. The dashboard must not need a manual refresh or an application restart.
+6. Reliability: containers restart automatically (Compose restart policies), a recovery worker expires leases and marks lost agent sessions, API startup runs the same reconciliation, and retries cannot start duplicate work.
+7. The existing Terraform source repository is not changed. No live AWS calls, no `terraform apply`, no GitHub Actions deployment during Stage B.
+
+### 17.2 Architecture (owner's diagram, as Mermaid)
+
+```mermaid
+flowchart TB
+  Web["Web dashboard"] -->|REST| API
+  SSE -->|event stream| Web
+  Cursor["Cursor IDE agent"] <-->|MCP, bearer token| MCP
+  MCP["MCP server (sbe-infrastructure)"] --> API
+  API["FastAPI"] --> AUTH["Authentication and RBAC"]
+  API --> QUEUE["Persistent request queue"]
+  API --> AUDIT["Audit service"]
+  API --> SSE["SSE event stream"]
+  RECOVERY["Heartbeat and recovery loop (inside FastAPI)"] <--> QUEUE
+  AUTH --> DB[("PostgreSQL 16")]
+  QUEUE --> DB
+  AUDIT --> DB
+  SSE --> DB
+  RECOVERY --> DB
+  MIGRATE["Migration job (owner role, runs once)"] --> DB
+```
+
+### 17.3 Components and processes
+
+| Process (Compose service) | Role | Restart |
+|---|---|---|
+| `db` (PostgreSQL 16) | Local Docker only (pilot decision). Two roles: owner (migrations) and `sbe_app` (runtime) | `unless-stopped`, health check |
+| `migrate` | `alembic upgrade head` with the owner role, then the demo seed (local only), then exits | one-shot; `api` waits for success |
+| `api` | REST, SSE, MCP mount, recovery loop (background task inside the API process, every 15 seconds), startup reconciliation | `unless-stopped`, health check |
+| `web` | Dashboard (still mock data until D4) | `unless-stopped`, health check |
+
+### 17.4 Database
+
+Stage B schema (one revision, `0002_stage_b_schema`; detail, constraints and indexes in [docs/design/database.md](docs/design/database.md)):
+
+- Identity and scope: `users` (global), `projects`, `project_memberships` (project role), `target_memberships` (role on one target).
+- Infrastructure: `aws_accounts` (opaque account reference only, no account IDs), `targets`, `repository_connections` (credential reference names only), `stacks`.
+- Agents and work: `agents`, `agent_sessions` (execution mode, last heartbeat), `requests` (origin `dashboard` or `cursor`, execution mode, operation, stack reference, configuration JSONB, state and state version, fencing epoch, idempotency key, input hash), `request_events` (append-only state history), `jobs` (one open job per request), `job_attempts` (one active attempt per job), `leases` (token digest only; one active lease per request), `code_revisions` (changed file names and diff path, never the patch in the row).
+- Append-only: `platform_events` (SSE feed and replay source; the event id is the SSE id), `audit_events`.
+- Support: `idempotency_records` (retry-safe commands).
+
+Rules: every business table has `project_id`; child rows use composite foreign keys so they cannot point into another project; append-only tables reject UPDATE and DELETE (trigger plus grants); the runtime role `sbe_app` owns no tables, has no DDL and no DELETE. Row-Level Security is evaluated and deferred (database.md section 5).
+
+### 17.5 Request lifecycle with persistence
+
+- **Create (web or Cursor):** requires an idempotency key. Same key and same input returns the existing request. Same key and different input returns 409.
+- **Claim:** one transaction. Compare-and-set on the request's state version, insert the lease (partial unique index: one active lease per request), insert the job (partial unique index: one active job per request), write state history, audit event and event row. A losing claim gets 409. Concurrent claims must have exactly one winner (tested on PostgreSQL).
+- **Heartbeat:** renews the lease and the agent session.
+- **Progress:** appends an event. Message at most 200 characters, allowlisted fields only, no secrets or diffs.
+- **Submit diff:** stores changed file names and the diff reference (the patch stays in the work folder). State becomes CodeReady.
+- **Release or fail:** lease and job close; state becomes Pending or Failed.
+- **Expiry:** the API recovery loop (and API startup) closes the expired lease and attempt, keeps the job open, returns the request to Pending, and records `lease.expired`. A retry creates a new job attempt.
+- **Retry:** Failed back to Pending needs an authorized requester or admin, and creates a new attempt only if no active job exists.
+
+### 17.6 Authorization model
+
+- Project roles: `viewer`, `requester`, `approver`, `auditor`, `admin`. A target grant can add a role on one target.
+- Every project endpoint checks membership from the server-side identity. Unknown or unauthorized projects return 404 (no existence leak), and the denial is audited.
+- The MCP principal is limited by `SBE_MCP_PROJECTS` and checked against the `projects` table on every call.
+- The legacy mock-registry endpoints (`/api/v1/targets`, `/api/v1/subnets/validate`) require authentication. They move to the database registry later.
+
+### 17.7 Authentication
+
+- **Test phase (owner decision):** `SBE_AUTH_MODE=local_test` works only when `APP_ENV=local`. The identity is a configured local user, never taken from request headers. Startup fails if this mode is set in any other environment.
+- **Anything else fails closed:** no identity means 401.
+- **Production:** `SBE_AUTH_MODE=oidc` is reserved for the future identity provider. It is not implemented, and it returns 503 if set.
+
+### 17.8 Live synchronization
+
+- `GET /api/v1/projects/{id}/events/stream` (text/event-stream). Authenticated, and the project membership is checked on connect.
+- Event `id` is the `event_history.id`. A reconnect with `Last-Event-ID` replays the missed events. Keep-alive comment every 15 seconds.
+- Implementation starts with polling `event_history` once per second. The event contract does not change if LISTEN/NOTIFY replaces polling later.
+- Event types: `request.created`, `agent.connected`, `agent.lost`, `request.claimed`, `request.progress`, `request.diff_submitted`, `request.completed`, `request.failed`, `request.retry_queued`, `lease.expired`.
+
+### 17.9 Interfaces prepared for later (no execution in Stage B)
+
+- `AgentExecutor` protocol: `ManualIdeExecutor` (active; a person runs the Cursor agent) and `BackgroundExecutor` (reserved; raises `NotConfigured`).
+- `AwsInventoryReader` and `DeploymentResultReader` protocols with `NotConfigured` adapters. The MCP tools `get_aws_inventory` and `get_deployment_result` are not exposed until these are implemented.
+- `PlanReviewer`, `ApprovalGate` and `WorkflowDispatcher` protocols only.
+
+### 17.10 Security and audit rules
+
+- No raw secret, token, Terraform state, plan file or patch in `audit_events`, `event_history`, logs or API responses. Payloads use allowlisted keys.
+- Lease tokens are stored as digests only.
+- Denied access (unknown project, not a member, wrong agent scope, wrong lease) is audited.
+- Pilot: no automatic deletion of audit or history. Access: project admins and auditors.
+
+### 17.11 Testing requirement
+
+All Stage B persistence tests run on a real PostgreSQL 16 database (not SQLite). A test-only Compose override publishes the database on `127.0.0.1:5433`. Required scenarios: concurrent claims, expired lease recovery, restart recovery, SSE reconnect with replay, unauthorized and cross-project access, both request origins, idempotent retry, and append-only enforcement.
+
+### 17.12 Out of scope for Stage B
+
+Live AWS calls, `terraform plan` or `apply`, GitHub Actions, commits or pushes to the source repository, Cursor background execution, a production identity provider, and wiring the web dashboard to the database (D4 comes after Stage B). The web dashboard stays on mock data during Stage B.
+
+### 17.13 Revised roadmap after Stage A (owner, 28 Dec 2026)
+
+Security hardening (CSP, headers, dependency pins, image digests before deployment) continues through every stage, not only at the end.
+
+| Stage | Scope | Credentials needed | Phase file |
+|---|---|---|---|
+| A | Portal pages with mock data (done, pushed `cd00e4a`) | none | [02-portal-form.md](../../.claude/tasks/02-portal-form.md) |
+| B | Backend foundation: PostgreSQL schema (`0002`), local test identity, RBAC, persistent requests, MCP storage, recovery loop, SSE, audit | none (local PostgreSQL) | [02b](.claude/tasks/02b-stage-b-backend.md) |
+| C | Connect the Stage A pages to the API, persistent create and modify requests, simulated MCP client for dashboard and Cursor origins | none | [02c](.claude/tasks/02c-stage-c-frontend-integration.md) |
+| D | AWS discovery (read-only Boto3, controlled fixtures), Terraform source discovery (local sample), unified inventory, dynamic selectors, modify from existing resources, background sync, MCP `get_aws_inventory` and `get_project_context` | none for tests; real AWS role and GitHub source later, owner-approved | [02d](.claude/tasks/02d-stage-d-aws-discovery-inventory.md) |
+| E | Cursor IDE integration: agent registration and session credential, dashboard-to-Cursor and Cursor-to-dashboard workflows, stack context, disposable workspace, progress, heartbeat and lease recovery, diff submission, manual and background execution interface. Simulated tests first; real Cursor tests when the owner confirms the setup | Cursor set up by owner; `SBE_MCP_TOKEN` in the Windows user environment | [02e](.claude/tasks/02e-stage-e-cursor-integration.md) |
+| F | Static security and path checks before any `terraform init`; context detection (project, target, root stack, dependencies); trusted providers and modules with a locked version and an offline provider mirror; `tflint` and one IaC scanner compared with the base commit; environment config checks without secret values; structured MCP errors for Cursor to correct; retry limits and advisory-lock concurrency; base verification; idempotent local branch `req/<code>` with commit tracking; SSE progress; restart recovery; isolated validator (no network, time and resource limits). Complete end-to-end acceptance requires E. Plan, approval and apply are not in F | none for F.1 to F.13 (local bare repo); real Cursor run needs E; GitHub push needs owner-approved connection | [02f](.claude/tasks/02f-stage-f-validation-and-local-branch.md) |
+| G (later, owner) | GitHub source connection and push of request branches, PR, plan workflow in the automation repo, OIDC plan and apply roles, approval record bound to plan hash, UAT auto-apply per policy | GitHub and AWS write roles; owner sign-off on S2 and Q-D | [04](.claude/tasks/04-validation.md) to [06](.claude/tasks/06-approval-apply.md) |
+| H (later, owner) | Pilots: private subnet in UAT VPC, EC2 in an existing VPC with its own state key, security-group port change with impact view | As G | [07](.claude/tasks/07-pilots.md) |
+| I (gate before G and H) | Release hardening: CSP, image digests, Python lock file, `/security-review` of the whole platform, token rotation and secret reference store, RLS decision. Small security items are done inside every stage; this stage closes the rest | none | new phase file to be written before G starts |
+| J (later) | Cursor background agent execution, new client onboarding, production identity provider (SSO), managed PostgreSQL with TLS and encryption at rest | Owner decisions | [08](.claude/tasks/08-later.md) |
+
+Full sequence: **A → B → C → D → E → F → G → H → J**, with **I** as a gate before any real AWS or GitHub use (G and H).
+
+Dependencies:
+- B needs A. C needs B. D needs B and C (inventory UI and API).
+- E needs D: the agent's stack context comes from D's Terraform source discovery.
+- F's independent parts (F.1 to F.4) start after E's simulated tests pass, and are tested with the simulated agent. F's complete end-to-end acceptance (F5-3) requires E's real Cursor tests.
+- G needs D, E (real tests passed), F, and the owner inputs. H needs G. J needs H.
+- I runs alongside B to H. Its gate blocks G and H.
+
+Acceptance rule for every stage: a stage counts as accepted only when its real (not simulated) tests pass. Where a real test needs owner setup, the stage is reported as **built, awaiting real test**, and the next stage may do independent work only. The mock data in Stage A is replaced stage by stage: requests in C, inventory in D, agent status in E.
+
+### 17.14 Stage F validation flow (owner diagram, 28 Dec 2026)
+
+Reference image: [docs/design/stage-f-flow.png](docs/design/stage-f-flow.png). Detail and tasks: [02f](.claude/tasks/02f-stage-f-validation-and-local-branch.md).
+
+```mermaid
+flowchart TD
+    A["Cursor code diff via submit_code_diff"] --> B["Static checks before init: path, type, size, symlink, deny-list, tflint, trivy config"]
+    B --> C["Isolated workspace: no network, no credentials, time and size limits"]
+    C --> D["terraform fmt"]
+    D --> E["terraform init with offline provider mirror and locked versions"]
+    E --> F["terraform validate"]
+    F --> G{"All checks passed?"}
+    G -- No --> H["Return structured errors to Cursor via MCP"]
+    H --> A
+    G -- Yes --> I["Git conflict check and base verification"]
+    I --> J["Request branch req/CODE and commit"]
+    J --> K["Authorized GitHub push (inactive until owner approves)"]
+    K --> L["Stage G: plan, approval, apply"]
+```
+
+The platform never rewrites Terraform. A failed check returns to Cursor, which corrects the code and resubmits. Retry limits and the concurrency lock are in 02f F.10.
+
+Prepared now, connected later (owner-approved configuration only): the AWS read role (`read_role_ref`), the AWS write role (for G), the GitHub source connection and commit identity (Q-D), and the state backend read (for matching state metadata in D).
+
 ---
 
 The Mermaid architecture diagrams in this Markdown file are designed for a Markdown viewer that supports Mermaid, such as GitHub's Markdown renderer. An editor without Mermaid rendering will display the diagram source. All architecture and estimates above are proposals; no live integration has been created or tested.

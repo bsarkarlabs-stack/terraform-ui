@@ -86,3 +86,54 @@ The owner states that the personal Cursor setup is approved for this use, and th
 - During testing, one identity is used: the owner's GitHub account (bsarkarlabs-stack). Other people get their own accounts later.
 - Scope: local only (APP_ENV=local, 127.0.0.1). Nothing is exposed outside the laptop until a real login (D2 option B or A) is built and tested (T1-07).
 - Not yet built: the dev identity code (current_user) and the T1-07 tests. They come next when the owner says go.
+- Update 28 Dec 2026: superseded by the Stage B decisions below (local test identity is now built in Stage B.2).
+
+## Roadmap A to J and Stage F flow (owner, 28 Dec 2026)
+
+| Date | Decision | Decided by |
+|---|---|---|
+| 28 Dec 2026 | Full sequence A → B → C → D → E → F → G → H → J. Stage E (Cursor integration) added. Stage F's complete acceptance requires Stage E real Cursor tests. Gate I (release hardening) before any real AWS or GitHub use | Owner |
+| 28 Dec 2026 | Acceptance rule: a stage is accepted only when its real tests pass; connection-dependent work is "built, awaiting real test" | Owner |
+| 28 Dec 2026 | Stage F flow follows the owner's diagram (`docs/design/stage-f-flow.png`). Failures return to Cursor as structured MCP errors; the platform never rewrites Terraform | Owner |
+
+## Stage F technical choices (provisional, reversible)
+
+| Date | Choice | Why provisional |
+|---|---|---|
+| 28 Dec 2026 | One linter (`tflint`) and one IaC scanner (`trivy config`). Checkov is the alternative | Avoid duplicate tools; owner asked for one scanner |
+| 28 Dec 2026 | Validator runs with network disabled; providers come from an offline mirror verified by SHA-256 at image build | Owner asked for restricted network and trusted sources |
+| 28 Dec 2026 | Retry defaults: 5 attempts per request, 30 s minimum interval; per-step time limit 120 s | Tunable by owner |
+| 28 Dec 2026 | Stage schemas in one migration each: D `0003_discovery`, E `0004_stage_e_cursor`, F `0005_stage_f_validation` | Matches the one-revision-per-stage rule |
+| 28 Dec 2026 | Stage E pilot access: shared MCP token plus admin-issued, single-use, project-bound enrollment codes; agent sessions expire after 12 h and can be revoked | Owner correction; per-agent tokens are more setup work and can come later |
+| 28 Dec 2026 | Lease renewal only by `renew_lease` with the current token and fencing epoch; cap 2 h. Idle Cursor is not assumed to send heartbeats | Owner correction |
+| 28 Dec 2026 | Lint and scan are static (run before `terraform init`); the decision gate collects all results | Reading of the owner diagram; owner may correct |
+
+## Stage B decisions (owner, 28 Dec 2026)
+
+| Decision | Decided by |
+|---|---|
+| Stage A accepted. Stage B (backend foundation) starts, following the 7 mandatory requirements in architecture section 17.1 | Owner |
+| Requests come from both the web portal and Cursor IDE (MCP `create_request`); both use one service | Owner |
+| All Terraform generation and modification is done by the Cursor Agent, including subnet, EC2 and security-group port changes. No deterministic Terraform writer and no separate OpenAI API integration | Owner |
+| Manual Cursor IDE execution now; execution mode is recorded per job and a background mode is prepared but not built. MCP does not start the Cursor IDE Agent | Owner |
+| Live updates by authenticated, project-scoped SSE with replay after reconnect | Owner |
+| Services restart automatically; background lease recovery and startup reconciliation | Owner |
+| Database hosting: local Docker PostgreSQL | Owner (pilot) |
+| Authentication: local test identity only, fail closed outside local development | Owner (pilot) |
+| Audit retention: no automatic deletion during the pilot | Owner (pilot) |
+| Audit access: project admins and auditors | Owner (pilot) |
+| Existing EC2 sample and the Terraform source repository stay unchanged in Stage B | Owner |
+| No live AWS calls, no `terraform apply`, no GitHub Actions deployment in Stage B | Owner |
+| Do not push until the Stage B review is complete | Owner |
+
+## Stage B technical choices (provisional, reversible)
+
+| Date | Choice | Why provisional |
+|---|---|---|
+| 2026-12-28 | Two PostgreSQL roles: owner (migrations, via the `migrate` job) and `sbe_app` (runtime, no DDL) | Standard practice; exact grants may be tightened in review |
+| 2026-12-28 | Recovery loop runs inside the API process (background task every 15 s), plus reconciliation at API startup. No separate worker service (owner: keep it simple, no extra microservices) | Supersedes the earlier "separate worker" choice |
+| 2026-12-28 | Row-Level Security not used in Stage B (application checks and composite foreign keys only). Evaluated in docs/design/database.md section 5 | Owner asked for simplicity; can be added later if owner asks |
+| 2026-12-28 | One Stage B schema revision (`0002_stage_b_schema`). `project_settings` and `secret_references` are added when their API is built | Owner: add tables only when a sub-stage needs them |
+| 2026-12-28 | Two database roles only: `sbe_owner` (migrations) and `sbe_app` (API) | Owner: separate roles from local development onward; worker role removed with the worker service |
+| 2026-12-28 | SSE uses polling of `event_history` (1 second) | LISTEN/NOTIFY can replace it without changing the event contract |
+| 2026-12-28 | Legacy mock-registry endpoints require authentication and stay until the registry moves into the database | Keeps Stage B small |

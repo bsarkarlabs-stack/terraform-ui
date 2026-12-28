@@ -10,14 +10,15 @@ Every rule the agent depends on lives here, not in the tool functions:
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
-from app.domain.leases import acquire, is_expired_claim, require_active
+from app.domain.leases import LeaseError, acquire, is_expired_claim, require_active
 from app.domain.request_state import CLAIMABLE, RequestState, transition
 from app.services.workspace import Workspaces
-from app.store.requests import RequestRecord, RequestStore
+from app.store.requests import RequestRecord, RequestStore, StoreConflict
 
 NOT_IN_SCOPE = "Request not found or not in this agent's projects."
 HOLDER_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -70,14 +71,21 @@ class RequestQueue:
         now = self._clock()
         record = self._sweep(self._scoped(request_id), now)
         lease, token = acquire(record.id, record.state, record.lease, holder, now, self._ttl)
-        folder = self._workspaces.create(record.id)  # if this fails, nothing below is stored
-        updated = record.with_changes(
-            state=transition(record.state, RequestState.CLAIMED),
-            lease=lease,
-            workspace=folder,
-        )
-        self._store.put(updated)
-        return updated, token
+        # The store commits the lease first (compare and set on the version). Only the claim that won
+        # the commit creates a clone, so a losing claim never touches the winner's folder.
+        pending = record.with_changes(state=transition(record.state, RequestState.CLAIMED), lease=lease)
+        try:
+            saved = self._store.put(pending)
+        except StoreConflict as exc:
+            raise LeaseError("Request was changed by another claim. Claim it again.") from exc
+        try:
+            folder = self._workspaces.create(record.id)
+        except Exception:
+            # Compensate: the lease is released and the request goes back to Pending; the clone is absent.
+            self._store.put(saved.with_changes(state=RequestState.PENDING, lease=None, workspace=None))
+            raise
+        final = self._store.put(saved.with_changes(workspace=folder))
+        return final, token
 
     def submit_code_diff(self, request_id: str, token: str) -> RequestRecord:
         now = self._clock()
@@ -86,9 +94,9 @@ class RequestQueue:
         next_state = transition(record.state, RequestState.CODE_READY)
         files, patch = self._workspaces.collect_diff(record.id)
         diff_ref = self._workspaces.save_diff(record.id, patch)
-        updated = record.with_changes(state=next_state, diff_ref=diff_ref, changed_files=files)
-        self._store.put(updated)
-        return updated
+        diff_sha = hashlib.sha256(patch.encode("utf-8")).hexdigest()
+        updated = record.with_changes(state=next_state, diff_ref=diff_ref, changed_files=files, diff_sha256=diff_sha)
+        return self._store.put(updated)
 
     def update_status(self, request_id: str, token: str, target: RequestState) -> RequestRecord:
         if target not in AGENT_TARGET_STATES:
@@ -99,8 +107,7 @@ class RequestQueue:
         next_state = transition(record.state, target)
         self._workspaces.remove(record.id)  # released or failed: the clone is never kept (T-2.4)
         updated = record.with_changes(state=next_state, lease=None, workspace=None)
-        self._store.put(updated)
-        return updated
+        return self._store.put(updated)
 
     # --- internals ---------------------------------------------------------
 
@@ -110,11 +117,24 @@ class RequestQueue:
             raise ScopeError(NOT_IN_SCOPE)
         return record
 
+    def sweep_all(self) -> int:
+        """Background and startup recovery (B.6): every claim whose lease has run out goes back to Pending.
+
+        Runs without any agent call, so an idle or disconnected agent cannot hold a request forever.
+        Returns the number of requests recovered.
+        """
+        now = self._clock()
+        recovered = 0
+        for record in self._store.list_all():
+            if is_expired_claim(record.state, record.lease, now):
+                self._sweep(record, now)
+                recovered += 1
+        return recovered
+
     def _sweep(self, record: RequestRecord, now: datetime) -> RequestRecord:
         """A claim whose lease has run out goes back to Pending and its clone is removed (T2-02)."""
         if not is_expired_claim(record.state, record.lease, now):
             return record
         self._workspaces.remove(record.id)
         released = record.with_changes(state=RequestState.PENDING, lease=None, workspace=None)
-        self._store.put(released)
-        return released
+        return self._store.put(released)

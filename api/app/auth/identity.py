@@ -1,0 +1,49 @@
+"""Caller identity (B.2).
+
+Two sources only, chosen by SBE_AUTH_MODE:
+- none (default): every project call is 401.
+- local_test: the configured dev login (SBE_DEV_USER), only when APP_ENV=local (checked at startup).
+- oidc: reserved for the production identity provider; answers 503 until it is built.
+
+No header, cookie or request body can set the identity.
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from typing import Any
+
+from fastapi import HTTPException, Request
+from sqlalchemy import Engine, select
+
+from app.db.schema import users
+
+
+@dataclass(frozen=True)
+class Identity:
+    user_id: uuid.UUID
+    login: str
+
+
+def runtime_engine(request: Request) -> Engine:
+    engine: Engine | None = request.app.state.engine
+    if engine is None:
+        raise HTTPException(status_code=503, detail="database not configured")
+    return engine
+
+
+def current_identity(request: Request) -> Identity:
+    settings: Any = request.app.state.app_settings
+    if settings.auth_mode == "oidc":
+        raise HTTPException(status_code=503, detail="identity provider not configured")
+    if settings.auth_mode != "local_test":
+        raise HTTPException(status_code=401, detail="authentication required")
+    engine = runtime_engine(request)
+    with engine.connect() as conn:
+        row = conn.execute(
+            select(users.c.id, users.c.login, users.c.status).where(users.c.login == settings.dev_user_login)
+        ).first()
+    if row is None or row.status != "active":
+        raise HTTPException(status_code=401, detail="authentication required")
+    return Identity(user_id=uuid.UUID(str(row.id)), login=str(row.login))

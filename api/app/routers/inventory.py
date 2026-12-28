@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
+from app.auth.identity import current_identity
 from app.registry.mock_data import TARGETS, VPCS, find_target
 from app.schemas.inventory import SubnetOut, TargetOut, VpcOut
 
-router = APIRouter(prefix="/api/v1", tags=["inventory"])
+# Mock registry data is still behind authentication (B.2): every caller must be identified first.
+router = APIRouter(prefix="/api/v1", tags=["inventory"], dependencies=[Depends(current_identity)])
 
 
 @router.get("/targets", response_model=list[TargetOut])

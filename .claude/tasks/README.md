@@ -25,6 +25,11 @@ Test plan: [TEST_PLAN.md](TEST_PLAN.md)
 | [05-pr-plan.md](05-pr-plan.md) | M4: conflict check, PR, GitHub plan | Plan summary visible in portal | M3 |
 | [06-approval-apply.md](06-approval-apply.md) | M5: approval, apply on UAT | UAT subnet created; audit entry present | M4 |
 | [07-pilots.md](07-pilots.md) | M6: EC2 stack, SG change | Pilot scenarios in architecture 13.1 pass | M5 |
+| [02b-stage-b-backend.md](02b-stage-b-backend.md) | Stage B: backend foundation (DB, auth, persistent requests, MCP storage, reliability, SSE, audit) | All B sub-stage tests pass on PostgreSQL; owner review before push | Stage A accepted |
+| [02c-stage-c-frontend-integration.md](02c-stage-c-frontend-integration.md) | Stage C: connect the Stage A web pages to the API, live updates, browser tests (plan) | Browser tests T-C1 to T-C14 pass; screenshots reviewed | Stage B acceptance |
+| [02d-stage-d-aws-discovery-inventory.md](02d-stage-d-aws-discovery-inventory.md) | Stage D: read-only AWS discovery (Boto3), Terraform source discovery, unified inventory, dynamic selectors, modify from existing resources, MCP inventory tools | Discovery, reconciliation and API tests pass on PostgreSQL; browser tests pass | Stage C acceptance |
+| [02e-stage-e-cursor-integration.md](02e-stage-e-cursor-integration.md) | Stage E: real Cursor IDE and MCP integration, agent registration and scope, both request origins, stack context, workspace, heartbeat and lease recovery, diff submission, manual and background execution interface | Simulated tests T-E1 to T-E20 pass; real Cursor tests T-E-real-01 to 03 pass (owner setup) | Stage D acceptance |
+| [02f-stage-f-validation-and-local-branch.md](02f-stage-f-validation-and-local-branch.md) | Stage F: static security and path checks, isolated validation workspace, local request branch, conflict check | T-F tests pass; simulated end-to-end passes; real Cursor run passes after Stage E | Stage E simulated tests pass; complete acceptance needs Stage E real tests |
 | [08-later.md](08-later.md) | Not scheduled | Owner decides | M6 |
 
 ## Open inputs (owner must provide before M0)

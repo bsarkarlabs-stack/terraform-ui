@@ -1,0 +1,127 @@
+# Phase 02d: Stage D AWS discovery, Terraform source discovery and unified inventory (plan)
+
+Status: **planned, not started.** Starts automatically after Stage C acceptance tests pass (owner instruction, 28 Dec 2026).
+Depends on: Stage C (phase [02c](02c-stage-c-frontend-integration.md)).
+Replaces: the earlier Stage D draft (validation and local branch). Those tasks moved to Stage F ([02f](02f-stage-f-validation-and-local-branch.md)).
+Source: architecture section 17.13 (revised roadmap).
+
+## Goal
+
+The platform knows what exists: what Terraform defines, what is deployed in AWS, what is unmanaged, and what is not verified. Forms offer real AWS values (AMI, VPC, subnet, security groups, route tables, IAM instance profiles) instead of typed IDs. Modification requests select existing resources.
+
+## Rules
+
+- **Read-only everywhere.** The discovery client may call only Describe, List and Get operations. A botocore event hook refuses any other operation name, and a test proves it.
+- **No real credentials in this stage.** Tests use controlled AWS fixtures (moto, pinned dev dependency). The AWS account connection stays a reference (`read_role_ref`), resolved to a real role only after the owner approves configuration.
+- **Local sample Terraform repository** under `api/tests/fixtures/terraform-sample/` (a root stack, a module, variables, outputs, and a resource not yet deployed). No change to `sbe-terraform-source`.
+- **Explicit states, never guessed.** Every inventory item has one status: `terraform_defined`, `deployed`, `not_deployed`, `unmanaged`, `pending`, `unverified`.
+- **Sanitized output.** The API and MCP return allowlisted attributes only (IDs, names, CIDR, AZ, AMI name and ID, instance profile name). No tags with values beyond `Name`, no account IDs, no ARNs, no user data.
+- **Project and target scope on every read and write.** Discovery runs are per project and per target.
+
+## Schema (migration `0003_discovery`)
+
+| Table | Purpose | Key constraints |
+|---|---|---|
+| `discovery_runs` | One run per source per target: `kind` (`aws`, `terraform`), `status` (`running`, `succeeded`, `failed`, `partial`), `error_code` (short), `started_at`, `finished_at`, `idempotency_key` | composite FK to targets; CHECK finished_at matches status; unique (project_id, idempotency_key) |
+| `inventory_items` | One row per resource per target: `resource_type`, `identifier` (reference such as a resource ID), `name`, `status` (the six states), `attributes` (JSONB, allowlisted), `source` (`aws`, `terraform`, `none`), `terraform_address` (e.g. `module.net.aws_subnet.private`), `observed_run_id`, `observed_at` | UNIQUE (target_id, resource_type, identifier); CHECK status list; CHECK attributes size; composite FKs |
+| `terraform_sources` | Stacks, modules and outputs found in the source: `kind` (`stack`, `module`), `path`, `commit_ref`, `variables` (JSONB names and types only), `outputs` (JSONB names only) | UNIQUE (project_id, repository_connection_id, path, commit_ref) |
+
+Also: `platform_events` gains `inventory.updated`, `discovery.started`, `discovery.finished` (event-type list changed in this migration).
+
+## D.1 Configuration
+
+- [ ] D1-1 AWS account connection detail: `read_role_ref`, region label, environment (from B.3 connections API). Validation refuses a 12-digit account ID in any field (test).
+- [ ] D1-2 Repository connection detail: repo reference and default branch. For this stage the source is the local sample path set in `SBE_SOURCE_REPO`; the GitHub connection is pending (owner-approved later).
+- [ ] D1-3 Settings: `SBE_DISCOVERY_MINUTES` (default 60; 0 disables the schedule).
+
+## D.2 AWS read-only discovery (Boto3)
+
+- [ ] D2-1 `app/integrations/aws_discovery.py`: client factory (session with the region label; role resolution through an interface that returns a `NotConfigured` error until the owner approves configuration).
+- [ ] D2-2 Read-only guard: botocore `before-call` hook refuses operation names not starting with `Describe`, `List` or `Get`.
+- [ ] D2-3 Collectors: VPCs, subnets, security groups, route tables, AMIs (owned by self and filtered by name pattern), EC2 instances (IDs and tags Name only), IAM instance profiles (names and role names only).
+- [ ] D2-4 Pagination handled for every collector; a partial failure produces `partial` and marks affected items `unverified`, never `deployed`.
+- [ ] D2-5 Tests (moto fixtures): T-D2-01 collectors return the fixture resources; T-D2-02 non-read operation refused by the guard; T-D2-03 pagination with more items than one page; T-D2-04 access denied produces `failed` with `error_code` and no resource row; T-D2-05 no value outside the allowlist is stored.
+
+## D.3 Terraform source discovery
+
+- [ ] D3-1 Parser using `python-hcl2` (pinned dev and runtime dependency). Reads files only; never runs `terraform init` or any command.
+- [ ] D3-2 Finds root stacks (a directory with a backend or providers block and `main.tf`), modules, variables (names and types), outputs (names), and resource blocks (type, name, address).
+- [ ] D3-3 Tests (sample repository fixture): T-D3-01 root stack and module found; T-D3-02 resource addresses listed; T-D3-03 variable and output names only; T-D3-04 a file that does not parse is reported, the rest still parse; T-D3-05 nothing outside the source path is read (path traversal refused).
+
+## D.4 Reconciliation (the core rule)
+
+| Terraform resource | AWS resource matched by identifier | Status |
+|---|---|---|
+| Yes | Yes | `deployed` |
+| Yes | No, and the AWS scan succeeded | `not_deployed` |
+| Yes | No scan result (failed or partial) | `unverified` |
+| No | Yes | `unmanaged` |
+| No | No scan result | `unverified` |
+| Any | Discovery run still running | `pending` |
+
+- [ ] D4-1 Matching uses the identifier stored in the Terraform state metadata when available (not read in this stage: then the match falls back to a tag `Name` value and the item is `unverified` if the tag is ambiguous).
+- [ ] D4-2 Tests: T-D4-01 to T-D4-06, one per row of the table above.
+
+## D.5 Inventory and discovery API
+
+- [ ] D5-1 `GET /api/v1/projects/{id}/inventory` with filters target, resource_type, status (membership check; 404 for other projects).
+- [ ] D5-2 `GET /api/v1/projects/{id}/inventory/{item_id}` (the item must belong to the project).
+- [ ] D5-3 `POST /api/v1/projects/{id}/discovery/runs` (requires `Idempotency-Key`; admin or requester), returns 202 and the run id; the work runs in the background.
+- [ ] D5-4 `GET /api/v1/projects/{id}/discovery/runs` (status, counts, error codes).
+- [ ] D5-5 Tests: T-D5-01 cross-project 404; T-D5-02 idempotent run start; T-D5-03 viewer cannot start a run.
+
+## D.6 Dynamic form selectors
+
+- [ ] D6-1 `GET /api/v1/projects/{id}/targets/{target}/selectors/{kind}` with kind `ami`, `vpc`, `subnet`, `security_group`, `route_table`, `instance_profile`. Values come only from `inventory_items` (status `deployed`, `terraform_defined` or `unmanaged`, each labelled).
+- [ ] D6-2 The subnet form uses the existing validation endpoint (C9-1); the selectors feed the EC2 and security-group forms through the catalog form definition.
+- [ ] D6-3 Tests: T-D6-01 selector values come from inventory only; T-D6-02 an `unverified` item is not offered for create; T-D6-03 wrong target refused.
+
+## D.7 Existing resource selection for modify requests
+
+- [ ] D7-1 A request with `operation = modify` must reference an inventory item of the same project and target (`existing_item_id`). The API refuses references to `unverified` or `not_deployed` items.
+- [ ] D7-2 The request stores the item id and the observed run id, so a stale reference is visible.
+- [ ] D7-3 Tests: T-D7-01 modify with an item from another project refused; T-D7-02 modify with an `unverified` item refused; T-D7-03 modify with a valid item stored with the observed run id.
+
+## D.8 Background synchronization and live updates
+
+- [ ] D8-1 Recovery loop (B.6) also starts scheduled discovery runs when `SBE_DISCOVERY_MINUTES` has passed for a target. Runs are idempotent per schedule slot.
+- [ ] D8-2 On finish, a platform event `inventory.updated` (project-scoped) is written; the dashboard receives it over SSE (B.7 stream).
+- [ ] D8-3 Tests: T-D8-01 schedule creates one run per slot even with two processes (advisory lock or unique slot key); T-D8-02 `inventory.updated` appears on the SSE stream after a run.
+
+## D.9 MCP tools
+
+- [ ] D9-1 `get_aws_inventory(project_id, target_id, resource_type?)`: read-only, sanitized, project scope checked on every call. The MCP session stays the single MCP server (no second server).
+- [ ] D9-2 `get_project_context(project_id)`: project name, targets (labels, environments), enabled catalog types, open requests (codes and states). No secrets, no account IDs.
+- [ ] D9-3 Both calls write to `audit_events` (action `mcp.read`) and to the activity log.
+- [ ] D9-4 Tests: T-D9-01 out-of-scope project refused; T-D9-02 output allowlist test; T-D9-03 both tools listed in `tools/list`.
+
+## D.10 Web (connects to Stage C pages)
+
+- [ ] D10-1 Inventory page shows real items with the six states, filters and an explicit "unverified" label; the Stage C pending panel is removed only when a real run has succeeded for the target.
+- [ ] D10-2 Discovery status panel (last run, status, error code) and a "Run discovery" button for admins and requesters (uses the idempotent POST).
+- [ ] D10-3 New change: selectors replace typed IDs where a selector exists; a modify request starts from an inventory row.
+- [ ] D10-4 Tests (browser): T-D10-01 inventory shows fixture items with states; T-D10-02 a discovery run started in the UI produces `inventory.updated` and the table refreshes without reload; T-D10-03 selectors offer only inventory values.
+
+## D.11 Testing summary
+
+| Area | Tests | Where |
+|---|---|---|
+| Read-only guard | T-D2-02 | unit |
+| AWS collectors (moto) | T-D2-01, 03, 04, 05 | integration (PostgreSQL) |
+| Terraform parser | T-D3-01 to 05 | unit with the sample repository |
+| Reconciliation | T-D4-01 to 06 | unit and DB |
+| API and RBAC | T-D5-01 to 03, T-D6-03, T-D7-01 to 03 | contract on PostgreSQL |
+| Background and SSE | T-D8-01, 02 | integration |
+| MCP | T-D9-01 to 03 | MCP client test |
+| Browser | T-D10-01 to 03 | Playwright |
+
+Excluded (need real credentials or owner approval): a live AWS account, the GitHub source connection, real role assumption, production state reads.
+
+## Acceptance
+
+All tests above pass on PostgreSQL; the read-only guard test passes; `status.md` lists the connections that are still pending (real AWS role, GitHub source, state backend read), each with its owner input.
+
+## Dependencies for later stages
+
+- Stage F needs `terraform_sources` (the stack paths to validate).
+- Stage G (plan, approval, UAT apply) needs real AWS read and write roles and the GitHub connection (owner-approved).

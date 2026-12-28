@@ -10,14 +10,31 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+      # Read by db/init/10-app-role.sh to create the runtime role sbe_app (no DDL, no DELETE).
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}
     volumes:
       - db-data:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 3s
       retries: 10
-    # No host port: only other containers reach the database.
+    # No host port: only other containers reach the database (test override adds 127.0.0.1:5433).
+
+  # One-shot: owner role runs the migrations, then the local demo seed. Exits when done.
+  migrate:
+    build:
+      context: ./api
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      APP_ENV: local
+      DATABASE_URL_MIGRATE: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      SBE_SEED_DEMO: "1"
+    command: ["sh", "-c", "alembic upgrade head && python -m app.seed"]
 
   api:
     build:
@@ -26,15 +43,19 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     environment:
       APP_ENV: local
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      # Runtime role only. The owner role is not used by the running API.
+      DATABASE_URL: postgresql+psycopg://sbe_app:${APP_DB_PASSWORD}@db:5432/${POSTGRES_DB}
+      SBE_AUTH_MODE: local_test
+      SBE_DEV_USER: ${SBE_DEV_USER:-local-owner}
       # MCP test loop (local only). The token comes from .env; unset means every MCP call is 401.
       SBE_MCP_TOKEN: ${SBE_MCP_TOKEN:-}
       SBE_MCP_PROJECTS: proj-demo
       SBE_WORK_DIR: /var/lib/sbe/work
       SBE_SOURCE_REPO: /srv/source
-      SBE_SEED_DEMO: "1"
     volumes:
       # Disposable clones appear in ./work/<request-id> on the laptop, so Cursor can open them.
       - ./work:/var/lib/sbe/work
@@ -48,7 +69,7 @@ services:
       context: ./web
     restart: unless-stopped
     environment:
-      # Server-side only: the catalog pages read the API over the compose network.
+      # Server-side only: pages read the API over the compose network.
       API_BASE_URL: http://api:8000
     depends_on:
       - api

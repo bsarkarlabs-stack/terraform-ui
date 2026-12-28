@@ -1,0 +1,22 @@
+# Test-only override. Runs the API test suite (including the PostgreSQL 16 database tests) inside the
+# Compose network. No database port is published to the host.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm tests
+#
+# The tests use the database `sbe_test`. Migrations run as the owner role, the API checks run as sbe_app.
+# Never used by the normal stack (docker compose up).
+services:
+  tests:
+    build:
+      context: ./api
+    user: root  # pip install of the dev requirements needs write access; the image still runs the app as `app`
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      APP_ENV: local
+      TEST_OWNER_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/sbe_test
+      TEST_APP_DATABASE_URL: postgresql+psycopg://sbe_app:${APP_DB_PASSWORD}@db:5432/sbe_test
+    volumes:
+      - ./api:/srv/api
+    command: ["sh", "-c", "pip install -q -r requirements-dev.txt && pytest -q"]

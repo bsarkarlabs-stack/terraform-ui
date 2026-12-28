@@ -18,6 +18,11 @@ select = ["E", "F", "I", "B", "UP", "S"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101"]
+# Migration files hold DDL as SQL strings; wrapping them would hide the statements.
+"migrations/versions/**" = ["E501"]
+# FastAPI's dependency injection (Depends in defaults) is the framework's idiom, not a mistake.
+"app/routers/**" = ["B008"]
+"app/auth/**" = ["B008"]
 
 [tool.mypy]
 python_version = "3.12"

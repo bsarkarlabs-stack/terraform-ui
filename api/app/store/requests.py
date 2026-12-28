@@ -30,9 +30,15 @@ class RequestRecord:
     workspace: str | None = None  # folder name under the work dir, e.g. "req-0101"
     diff_ref: str | None = None  # file name under the diffs folder, set by submit_code_diff
     changed_files: tuple[str, ...] = ()
+    diff_sha256: str | None = None  # SHA-256 of the stored patch (B.4 code revision record)
+    version: int = 0  # state version read with the record; put() checks it (compare and set)
 
     def with_changes(self, **changes: object) -> RequestRecord:
         return replace(self, **changes)  # type: ignore[arg-type]
+
+
+class StoreConflict(RuntimeError):
+    """The stored record changed since it was read. The caller must read it again and retry."""
 
 
 class RequestStore(Protocol):
@@ -40,7 +46,9 @@ class RequestStore(Protocol):
 
     def get(self, request_id: str) -> RequestRecord | None: ...
 
-    def put(self, record: RequestRecord) -> None: ...
+    def put(self, record: RequestRecord) -> RequestRecord:
+        """Save the record if its version still matches the stored one. Returns the saved record."""
+        ...
 
 
 class InMemoryRequestStore:
@@ -58,9 +66,14 @@ class InMemoryRequestStore:
         with self._lock:
             return self._items.get(request_id)
 
-    def put(self, record: RequestRecord) -> None:
+    def put(self, record: RequestRecord) -> RequestRecord:
         with self._lock:
-            self._items[record.id] = record
+            current = self._items.get(record.id)
+            if current is not None and current.version != record.version:
+                raise StoreConflict(f"{record.id} changed while it was being updated")
+            saved = record.with_changes(version=record.version + 1)
+            self._items[record.id] = saved
+            return saved
 
 
 def demo_records() -> list[RequestRecord]:

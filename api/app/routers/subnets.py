@@ -2,14 +2,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 
+from app.auth.identity import current_identity
 from app.domain.subnet_validation import SubnetRequest, validate_subnet
 from app.registry.mock_data import find_target, find_vpc
 from app.schemas.subnet import SubnetValidateRequest, SubnetValidateResponse
 
-router = APIRouter(prefix="/api/v1/subnets", tags=["subnets"])
+router = APIRouter(prefix="/api/v1/subnets", tags=["subnets"], dependencies=[Depends(current_identity)])
 
 
 @router.post(

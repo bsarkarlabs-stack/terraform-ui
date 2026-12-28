@@ -1,9 +1,24 @@
+import uuid
+
 import pytest
 from fastapi.testclient import TestClient
 
+from app.auth.identity import Identity, current_identity
 from app.main import create_app
 
-client = TestClient(create_app())
+# These contract tests check the mock registry rules, not authentication. The identity is supplied by an
+# override; the 401 for an unidentified caller is checked separately below.
+_app = create_app()
+_app.dependency_overrides[current_identity] = lambda: Identity(user_id=uuid.UUID(int=1), login="contract-test")
+client = TestClient(_app)
+
+
+def test_t_b2_10_unauthenticated_caller_gets_401_on_mock_registry() -> None:
+    anonymous = TestClient(create_app())
+    assert anonymous.get("/api/v1/targets").status_code == 401
+    assert anonymous.get("/api/v1/targets/unified-uat/vpcs").status_code == 401
+    assert anonymous.post("/api/v1/subnets/validate", json=GOOD).status_code == 401
+
 
 GOOD = {
     "target_id": "unified-uat",

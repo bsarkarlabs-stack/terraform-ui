@@ -11,14 +11,14 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
-# Set this to the SQLAlchemy metadata once app/db/models.py exists, so autogenerate and `alembic check` work.
-target_metadata = None
+from app.db.schema import metadata as target_metadata  # noqa: E402
 
 
 def database_url() -> str:
-    url = os.environ.get("DATABASE_URL")
+    # Migrations use the owner role (DATABASE_URL_MIGRATE). DATABASE_URL (runtime role) is only a fallback.
+    url = os.environ.get("DATABASE_URL_MIGRATE") or os.environ.get("DATABASE_URL")
     if not url:
-        raise RuntimeError("DATABASE_URL is not set. Set it in the environment, never in alembic.ini.")
+        raise RuntimeError("DATABASE_URL_MIGRATE is not set. Set it in the environment, never in alembic.ini.")
     return url
 
 
