@@ -11,6 +11,7 @@ TTL = timedelta(minutes=5)
 
 # ---- T-2.1: request state machine -------------------------------------------------------------
 
+
 def test_pending_can_be_claimed() -> None:
     assert transition(RequestState.PENDING, RequestState.CLAIMED) == RequestState.CLAIMED
 
@@ -32,6 +33,7 @@ def test_needs_correction_returns_to_claimed_only_by_authorised_retry() -> None:
 
 
 # ---- T-2.2 and T2-01: claims ------------------------------------------------------------------
+
 
 def test_t2_01_first_claim_succeeds() -> None:
     lease, token = acquire("req-1", RequestState.PENDING, None, "agent-a", T0, TTL)
@@ -58,6 +60,7 @@ def test_claim_refused_for_non_claimable_state() -> None:
 
 # ---- T2-02: expiry returns a claimed request to Pending --------------------------------------
 
+
 def test_t2_02_expired_claim_is_detected() -> None:
     lease, _ = acquire("req-1", RequestState.PENDING, None, "agent-a", T0, TTL)
     assert not is_expired_claim(RequestState.CLAIMED, lease, T0 + timedelta(minutes=1))
@@ -69,6 +72,7 @@ def test_t2_02_expiry_path_is_allowed_by_state_machine() -> None:
 
 
 # ---- T2-03: submit with expired or wrong lease is refused -------------------------------------
+
 
 def test_t2_03_submit_with_expired_lease_refused() -> None:
     lease, token = acquire("req-1", RequestState.PENDING, None, "agent-a", T0, TTL)

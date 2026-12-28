@@ -58,3 +58,6 @@ All T2 tests pass; diff for a test request visible in the portal; `/security-rev
 ## Log
 
 (date, test ID, result, note)
+- 2026-12-28, step 1 (pure rules, T2-01..T2-03 parts, 14 tests): pass. Commit `70079b6`.
+- 2026-12-28, step 3 (T2-04 and fail-closed): pass, 6 contract tests in `api/tests/contract/test_mcp_endpoint.py`. Endpoint at `/mcp/`, bearer token from `SBE_MCP_TOKEN`, no token configured means 401 for everything. DNS-rebinding protection on, allowed hosts localhost only. The MCP session manager is started in the app lifespan (Starlette does not run mounted-app lifespans). Full API suite: 54 pass; ruff and mypy strict clean.
+- Not done in step 3: the first tools (step 4). Only `server_status` exists, as a reachability check.

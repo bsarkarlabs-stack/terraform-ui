@@ -41,13 +41,17 @@ Each decision is recorded once, with the date and who decided. Changing one need
 - Login method and project membership for the API (D2).
 - Database models (D3).
 
-## Open question: a separate AWS MCP server (owner idea, not adopted yet)
+## MCP servers: one server, no separate AWS MCP (owner decision, 28 Dec 2026)
 
-- Owner asks whether an AWS MCP server is needed so the AI can check real AWS data.
-- Plan today (architecture sections 3, 6.2, 11): the AI gets no AWS credentials. The backend does the read-only AWS discovery and gives the AI a sanitized inventory through `get_aws_inventory`. The portal shows what exists and what does not.
-- Option X (not recommended by the plan): a separate read-only AWS MCP server that the AI calls directly. Risks: AWS responses can hold secrets and ARNs that would go to the AI model provider; the AI would hold AWS access, which the trust boundary forbids; read-only still exposes account structure.
-- Option Y (plan default): the backend answers "what is built, what is not" from read-only discovery (M0 and M1 work), and the AI asks the platform, not AWS.
-- Decision needed from owner: confirm Option Y, or allow Option X with a read-only role and a sanitization layer.
+- One MCP server only: the platform's own `sbe-infrastructure`. Cursor talks to it and to nothing else for this flow.
+- No separate AWS MCP server. AWS reads ("what is built, what is not") go through the backend's read-only discovery, and the AI gets sanitized results through `get_aws_inventory`. The AI never holds AWS access.
+- Owner principle: if one MCP can do the job, use one. Keep it simple; apply enterprise practices in a simple form, without over-engineering.
+- Optional, not adopted: HashiCorp's Terraform MCP server for schema lookup. Decide later if our own `get_terraform_schema` is not enough.
+
+## Dynamic catalog (PROPOSED, owner review pending; see docs/design/dynamic-catalog.md)
+
+- The resource catalog comes from the pinned Terraform AWS provider schema, not from hardcoded pages. New AWS resources appear as `discovered`; the owner enables each one before it gets a form.
+- Blocked list (IAM, KMS, and more) is owner input (O-4). Provider version pin is owner input (O-2).
 
 ## Open (owner input needed)
 

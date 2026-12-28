@@ -36,12 +36,16 @@ Plan: [PLAN_REVIEW.md](PLAN_REVIEW.md)
 | Tests T1-01, T1-05 (API) | Staging target lists no UAT VPCs; unknown target on validate → 404 | contract tests added | 34 pytest pass |
 | Security headers (partial D13) | `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy` on all web pages | `web/next.config.ts` `headers()`; CSP intentionally not set yet | headers verified on the running container |
 | Auth design (D2) written | Options and proposed roles in docs/design/auth.md | design only; waiting for owner | committed locally (`8e37605`) |
+| MCP step 1 (rules) | Request state machine and lease rules, 14 tests | `api/app/domain/request_state.py`, `leases.py` | commit `70079b6`; pytest pass |
+| MCP step 3 (endpoint) | `/mcp/` behind bearer token from `SBE_MCP_TOKEN`; fail closed without token; DNS-rebinding allow-list localhost only; one read-only tool `server_status` | `api/app/mcp_server.py`; SDK session manager started in app lifespan | 6 contract tests (T2-04); 54 pytest pass; ruff and mypy strict clean |
+| Dynamic catalog (design only) | Catalog from pinned AWS provider schema; new resources appear as `discovered`; owner enables each one | `docs/design/dynamic-catalog.md`; phase 02 tasks T-1.12 to T-1.17 | no code yet; waiting for owner (O-1 to O-5) |
 
 ## Waiting for owner review (design written, no code)
 
 | Item | Where | What the owner must answer |
 |---|---|---|
 | D2 login and membership | [docs/design/auth.md](docs/design/auth.md) (includes a plain-language explanation) | (1) Company identity provider? (2) If not, GitHub usernames for each person? (3) Membership list per project and target? (4) Two or more SBE/production approvers? (5) Offboarding rule? |
+| Dynamic catalog | [docs/design/dynamic-catalog.md](docs/design/dynamic-catalog.md) | O-1: show every AWS resource as `discovered` (recommended) or only named ones? O-2: AWS provider version pin (fixture uses ~> 5.0). O-3: EKS as cluster only (recommended) or full stack? O-4: extra deny-list items beyond IAM and KMS. O-5: "exists in AWS" check now or later (needs UAT details, I-2)? |
 | Cursor data sharing and plan | [docs/design/cursor-data-sharing.md](docs/design/cursor-data-sharing.md) | Current setup is the owner's personal Cursor account, so the company-plan condition is not met. Owner keeps Privacy Mode on. SBE code stays off the AI until the client contract and company approval are confirmed. Model is chosen by the owner inside Cursor, not here. |
 | Database best practice | [docs/design/database.md](docs/design/database.md) | Hosting (local only for now, or managed?), audit retention period, who may read audit events |
 
@@ -113,10 +117,14 @@ Everything else left in phase 02 needs D2 (T1-07, T1-02 through T1-06 for persis
 
 Plan: [.claude/tasks/03-queue-mcp.md](.claude/tasks/03-queue-mcp.md), section "Build plan for the test loop". Order: pure rules, store interface (in-memory), bearer-token MCP endpoint, first tools, clone, Cursor connection (manual).
 
-Started: step 1 (state machine and leases) and step 3 (token gate) are next to build.
+Done: step 1 (state machine and leases), step 3 (bearer-token endpoint, 6 tests).
+Next: step 4, the first MCP tools (`list_pending_requests`, `claim_request`, `get_request_configuration`, `submit_code_diff`, `update_request_status`), with tests T2-05 and T2-03. Step 4 needs the in-memory store (step 2) first.
 
 ## Next step
 
-1. Owner reviews this file and [docs/design/auth.md](docs/design/auth.md).
-2. Owner answers the D2 questions, and S1, S2, S3 when ready.
-3. After D2 is answered: write the auth step in the phase file (02), then implement the local-only identity (option D) and the T1-07 tests before any database work.
+1. Owner reviews this file, [docs/design/dynamic-catalog.md](docs/design/dynamic-catalog.md) (O-1 to O-5), and [docs/design/auth.md](docs/design/auth.md).
+2. Owner answers the O-points, the D2 questions, and S1, S2, S3 when ready.
+3. After review: the dynamic catalog (T-1.12 to T-1.17) and the MCP step 2 and 4 code start, in that order of phase files.
+4. After D2 is answered: write the auth step in the phase file (02), then implement the local-only identity (option D) and the T1-07 tests before any database work.
+
+Local commits not yet pushed: MCP step 3 and the dynamic catalog design (commit below). Push waits for the owner's word.

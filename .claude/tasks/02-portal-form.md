@@ -25,6 +25,15 @@ Decision (owner, 28 Dec 2026): build the dashboard first with mock data. Live UA
 - [ ] T-1.10 Authentication placeholder: user identity from header in local dev only; real SSO decision recorded as open item
 - [ ] T-1.11 Mark the UI clearly: "UAT read-only, nothing is deployed"
 
+### Dynamic catalog (proposed; design in docs/design/dynamic-catalog.md; not started, owner review first)
+
+- [ ] T-1.12 Owner decides O-2 (AWS provider version pin) and records it in decisions.md
+- [ ] T-1.13 Generate and store the provider schema snapshot for the pinned version; check it loads and has `aws_instance` and `aws_eks_cluster`
+- [ ] T-1.14 Catalog API: `GET /api/v1/catalog/resources` (state, family, provider version) and `GET /api/v1/catalog/resources/{type}/form`; states from a small YAML file of enabled and blocked types
+- [ ] T-1.15 Web catalog page reads the API; families, states, "New from AWS provider X.Y.Z" section; no hardcoded rows
+- [ ] T-1.16 Generic form renderer from the schema (required arguments first; optional arguments only if on the resource's allow-list); reuses the subnet validation pattern
+- [ ] T-1.17 Enable two resources as proof: `aws_instance` (EC2) and `aws_eks_cluster` (EKS, cluster only per O-3)
+
 ## Tests
 
 - [ ] T1-01 Form lists only live UAT VPCs
@@ -35,6 +44,11 @@ Decision (owner, 28 Dec 2026): build the dashboard first with mock data. Live UA
 - [ ] T1-06 Request stored as Pending with audit event
 - [ ] T1-07 Unauthorised user gets 403 on every endpoint
 - [ ] S-05 Form API: bad types, long strings, unknown fields return 400, not 500
+- [ ] T1-09 Catalog lists a resource type from the snapshot as `discovered` by default (proposed)
+- [ ] T1-10 A `discovered` resource has no form and cannot be requested: 400 (proposed)
+- [ ] T1-11 A `blocked` resource (e.g. IAM role) cannot be enabled or requested (proposed)
+- [ ] T1-12 Form fields for an enabled resource match the schema's required arguments (proposed)
+- [ ] T1-13 Changing the snapshot version adds new `discovered` items and changes no `enabled` item (proposed)
 
 ## Done when
 
@@ -43,6 +57,7 @@ All T1 tests pass; unit and integration tests run in Docker Compose; `/code-revi
 ## Open items
 
 - SSO or other login method for the portal (owner decision)
+- Dynamic catalog: O-1 to O-5 in docs/design/dynamic-catalog.md (owner decision before T-1.12)
 
 ## Log
 

@@ -7,6 +7,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 
+from app.mcp_server import build_mcp, mcp_lifespan, mount_mcp
 from app.routers import inventory, subnets
 
 
@@ -17,15 +18,18 @@ def docs_enabled() -> bool:
 
 def create_app() -> FastAPI:
     show_docs = docs_enabled()
+    mcp = build_mcp()
     app = FastAPI(
         title="SBE Terraform Platform API",
         version="0.1.0",
         docs_url="/docs" if show_docs else None,
         redoc_url=None,
         openapi_url="/openapi.json" if show_docs else None,
+        lifespan=mcp_lifespan(mcp),
     )
     app.include_router(inventory.router)
     app.include_router(subnets.router)
+    mount_mcp(app, mcp)
 
     @app.get("/health", tags=["system"])
     def health() -> dict[str, str]:
