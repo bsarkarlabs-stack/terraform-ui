@@ -1,14 +1,16 @@
 "use client";
 
 // Live dashboard updates (C.6). Opens one event stream for the selected project and refreshes the page when a new
-// event arrives, so nobody has to reload by hand. The browser reconnects by itself and sends Last-Event-ID, so no
-// event is lost during a short drop. Changing project closes the old stream and opens a new one.
+// event arrives, so nobody has to reload by hand. While the browser is still retrying, it sends Last-Event-ID by
+// itself. When the browser gives up (for example, the API was down and the proxy answered 503), the page opens a new
+// stream with a backoff and passes the last handled id, so the events written during the outage are replayed.
+// Changing project closes the old stream and opens a new one.
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { LIVE_EVENT_TYPES, isNewEvent } from "@/lib/live-events";
+import { LIVE_EVENT_TYPES, decideAfterError, isNewEvent, streamUrl } from "@/lib/live-events";
 import { selectedProjectId } from "@/lib/projects";
 
-type Status = "connecting" | "live" | "reconnecting" | "stopped";
+type Status = "connecting" | "live" | "reconnecting";
 
 const REFRESH_DELAY_MS = 500;
 
@@ -16,7 +18,6 @@ const LABELS: Record<Status, string> = {
   connecting: "Connecting to live updates…",
   live: "Live updates on",
   reconnecting: "Reconnecting to live updates…",
-  stopped: "Live updates are off for this project",
 };
 
 export function LiveUpdates() {
@@ -31,17 +32,19 @@ export function LiveUpdates() {
   useEffect(() => {
     if (!slug) return;
     let lastHandled = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let attempt = 0;
+    let closedByPage = false;
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    let reopenTimer: ReturnType<typeof setTimeout> | undefined;
+    let source: EventSource | undefined;
     const report = (next: Status) => setState({ slug, status: next });
-
-    const source = new EventSource(`/api/events?project=${encodeURIComponent(slug)}`);
 
     // Many events in a short time give one refresh. The refresh reads the database when it runs, so it includes
     // every event that arrived before it.
     const refreshSoon = () => {
-      if (timer !== undefined) return;
-      timer = setTimeout(() => {
-        timer = undefined;
+      if (refreshTimer !== undefined) return;
+      refreshTimer = setTimeout(() => {
+        refreshTimer = undefined;
         router.refresh();
       }, REFRESH_DELAY_MS);
     };
@@ -49,16 +52,41 @@ export function LiveUpdates() {
     const onEvent = (message: MessageEvent<string>) => {
       if (!isNewEvent(lastHandled, message.lastEventId)) return; // a duplicate or an older id
       lastHandled = Number(message.lastEventId);
+      attempt = 0;
       refreshSoon();
     };
 
-    source.onopen = () => report("live");
-    source.onerror = () => report(source.readyState === EventSource.CLOSED ? "stopped" : "reconnecting");
-    for (const type of LIVE_EVENT_TYPES) source.addEventListener(type, onEvent as EventListener);
+    const open = () => {
+      const current = new EventSource(streamUrl(slug, lastHandled));
+      source = current;
+      current.onopen = () => {
+        attempt = 0;
+        report("live");
+      };
+      current.onerror = () => {
+        if (closedByPage) return;
+        const decision = decideAfterError(current.readyState, attempt);
+        if (decision.kind === "reopen") {
+          // The browser gave up. Close it and open a new stream after the backoff delay.
+          current.close();
+          source = undefined;
+          attempt += 1;
+          report("reconnecting");
+          reopenTimer = setTimeout(open, decision.delayMs);
+          return;
+        }
+        report("reconnecting");
+      };
+      for (const type of LIVE_EVENT_TYPES) current.addEventListener(type, onEvent as EventListener);
+    };
+
+    open();
 
     return () => {
-      if (timer !== undefined) clearTimeout(timer);
-      source.close();
+      closedByPage = true;
+      if (refreshTimer !== undefined) clearTimeout(refreshTimer);
+      if (reopenTimer !== undefined) clearTimeout(reopenTimer);
+      source?.close();
     };
   }, [slug, router]);
 

@@ -10,7 +10,8 @@ const UNAVAILABLE = new Response("The live update service is not reachable.", {
 });
 
 export async function GET(request: Request): Promise<Response> {
-  const slug = new URL(request.url).searchParams.get("project") ?? "";
+  const url = new URL(request.url);
+  const slug = url.searchParams.get("project") ?? "";
   if (!SLUG_PATTERN.test(slug)) {
     return new Response("Choose a project first.", {
       status: 400,
@@ -19,8 +20,9 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   const headers: Record<string, string> = { accept: "text/event-stream" };
-  const lastEventId = request.headers.get("last-event-id");
-  // Only digits are forwarded. The API refuses anything else anyway, so this avoids passing raw header text on.
+  // A reconnect by the browser sends the header. A page that opens a new stream after an outage passes the same id in
+  // the query (last_event_id, see streamUrl). Only digits are forwarded either way.
+  const lastEventId = request.headers.get("last-event-id") ?? url.searchParams.get("last_event_id");
   if (lastEventId && /^\d{1,18}$/.test(lastEventId)) headers["last-event-id"] = lastEventId;
 
   let upstream: Response;

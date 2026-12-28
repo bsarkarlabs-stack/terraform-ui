@@ -1,7 +1,17 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { LIVE_EVENT_TYPES, SLUG_PATTERN, isNewEvent } from "./live-events";
+import {
+  LIVE_EVENT_TYPES,
+  READY_STATE_CLOSED,
+  READY_STATE_CONNECTING,
+  RECONNECT_MAX_MS,
+  SLUG_PATTERN,
+  decideAfterError,
+  isNewEvent,
+  reconnectDelayMs,
+  streamUrl,
+} from "./live-events";
 
 // The API's list of event types, read from the source so the web copy cannot drift without a failing test.
 function apiEventTypes(): string[] {
@@ -33,6 +43,36 @@ describe("isNewEvent", () => {
     expect(isNewEvent(0, "1e3")).toBe(false);
     expect(isNewEvent(0, "-1")).toBe(false);
     expect(isNewEvent(0, "12345678901234567890")).toBe(false);
+  });
+});
+
+describe("reconnect decision (BUG-2: the page must not stay off after an outage)", () => {
+  it("leaves a stream alone while the browser is still retrying", () => {
+    expect(decideAfterError(READY_STATE_CONNECTING, 0)).toEqual({ kind: "wait" });
+    expect(decideAfterError(READY_STATE_CONNECTING, 5)).toEqual({ kind: "wait" });
+  });
+
+  it("reopens a stream the browser gave up on, after a delay", () => {
+    expect(decideAfterError(READY_STATE_CLOSED, 0)).toEqual({ kind: "reopen", delayMs: 1000 });
+  });
+
+  it("backs off: the delay doubles per attempt and never exceeds the cap", () => {
+    expect(reconnectDelayMs(0)).toBe(1000);
+    expect(reconnectDelayMs(1)).toBe(2000);
+    expect(reconnectDelayMs(3)).toBe(8000);
+    expect(reconnectDelayMs(4)).toBe(RECONNECT_MAX_MS);
+    expect(reconnectDelayMs(50)).toBe(RECONNECT_MAX_MS);
+    expect(reconnectDelayMs(-3)).toBe(1000);
+  });
+});
+
+describe("streamUrl (missed events are replayed by id)", () => {
+  it("has no last id on the first connection", () => {
+    expect(streamUrl("proj-demo", 0)).toBe("/api/events?project=proj-demo");
+  });
+
+  it("passes the last handled id so the API replays what the page missed", () => {
+    expect(streamUrl("proj-demo", 42)).toBe("/api/events?project=proj-demo&last_event_id=42");
   });
 });
 
