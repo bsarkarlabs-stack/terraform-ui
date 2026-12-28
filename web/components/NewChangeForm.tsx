@@ -7,8 +7,14 @@ import { useRef, useState, type FormEvent } from "react";
 import { submitChange } from "@/app/requests/new/actions";
 import { referenceExample } from "@/lib/change-reference";
 import type { FormField, ResourceForm } from "@/lib/catalog-api";
+import type { SelectorOption } from "@/lib/api/inventory";
+import { OWNERSHIP_LABELS, labelOf } from "@/lib/inventory-view";
+import { selectorKindFor, type SelectorKind } from "@/lib/selector-fields";
 
 type Values = Record<string, string | boolean>;
+
+// Selector values for the fields that have one. null means the values could not be loaded.
+export type SelectorValues = Partial<Record<SelectorKind, SelectorOption[] | null>>;
 
 function initialValues(fields: FormField[]): Values {
   const values: Values = {};
@@ -21,11 +27,13 @@ export function NewChangeForm({
   targetKey,
   targetLabel,
   form,
+  selectors,
 }: {
   slug: string;
   targetKey: string;
   targetLabel: string;
   form: ResourceForm;
+  selectors: SelectorValues;
 }) {
   const router = useRouter();
   const [summary, setSummary] = useState("");
@@ -156,6 +164,9 @@ export function NewChangeForm({
         const id = `field-${field.name}`;
         const errorId = `${id}-error`;
         const message = errors[field.name];
+        // A field with a selector takes its value from the inventory only (D.10-3). No typed input is shown for it.
+        const kind = field.kind === "bool" ? null : selectorKindFor(field.name);
+        const choices = kind ? (selectors[kind] ?? null) : null;
         return (
           <div className="field" key={field.name}>
             <label htmlFor={id}>
@@ -170,6 +181,28 @@ export function NewChangeForm({
                 aria-describedby={`${id}-help`}
                 onChange={(event) => setValue(field.name, event.target.checked)}
               />
+            ) : kind ? (
+              <select
+                id={id}
+                value={String(values[field.name] ?? "")}
+                disabled={choices === null || choices.length === 0}
+                aria-invalid={message ? true : undefined}
+                aria-describedby={message ? `${id}-help ${errorId}` : `${id}-help`}
+                onChange={(event) => setValue(field.name, event.target.value)}
+              >
+                <option value="">
+                  {choices === null
+                    ? "The inventory values could not be loaded"
+                    : choices.length > 0
+                      ? "Choose a value"
+                      : "No values in the inventory for this target yet"}
+                </option>
+                {(choices ?? []).map((option) => (
+                  <option key={option.id} value={option.value}>
+                    {option.label} ({labelOf(OWNERSHIP_LABELS, option.ownership_status)})
+                  </option>
+                ))}
+              </select>
             ) : (
               <input
                 id={id}
@@ -183,6 +216,7 @@ export function NewChangeForm({
             )}
             <small id={`${id}-help`} style={{ display: "block" }}>
               {field.description || "No description in the provider schema."}
+              {kind ? " Choose from this target's inventory. Only deployed resources are offered." : ""}
             </small>
             {message && (
               <span id={errorId} className="error" style={{ display: "block" }}>
