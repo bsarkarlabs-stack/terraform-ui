@@ -11,6 +11,10 @@
 - A resource that disappears from AWS is not deleted: sbe_app has no DELETE grant. Its row keeps the observed_run_id
   and observed_at of the last run that saw it, so a stale reference stays visible.
 
+- D.8: start_scheduled_runs starts at most one run per target per slot (unique slot key; see that function). When a
+  run finishes, _finish writes an `inventory.updated` platform event in the same transaction (project-scoped, payload
+  with target key, run id, status and count only). The scheduler thread is app/services/inventory_scheduler.py.
+
 Errors are stored as short codes (NotConfigured, InvalidConfig, InternalError, ...), never as messages.
 """
 
@@ -23,12 +27,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Final
 
-from sqlalchemy import Connection, Engine, Row, select, update
+from sqlalchemy import Connection, Engine, Row, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.auth.rbac import ProjectContext, target_allowed, visible_target_ids
 from app.db.inventory import discovery_runs, inventory_items
-from app.db.schema import aws_accounts, targets
+from app.db.schema import aws_accounts, platform_events, targets
 from app.discovery.reconcile import AwsObservation, AwsScan, ReconciledResource, ReconcileScope, reconcile
 from app.integrations.aws_discovery import (
     AwsDiscoveryResult,
@@ -270,6 +274,95 @@ def _finish(
             .where(discovery_runs.c.id == run_id)
             .values(status=status, error_code=error_code, finished_at=now, item_count=item_count)
         )
+        # D.8: tell the project's live dashboards (SSE) that its inventory changed. Same transaction as the run update,
+        # so the event exists only when the run row says it finished. The payload holds no AWS values.
+        owner = conn.execute(
+            select(discovery_runs.c.project_id, targets.c.key)
+            .join(targets, targets.c.id == discovery_runs.c.target_id)
+            .where(discovery_runs.c.id == run_id)
+        ).one()
+        payload: dict[str, Any] = {
+            "target": owner.key,
+            "run_id": str(run_id),
+            "status": status,
+            "item_count": item_count,
+        }
+        if error_code is not None:
+            payload["error_code"] = error_code
+        conn.execute(
+            insert(platform_events).values(
+                project_id=owner.project_id,
+                event_type="inventory.updated",
+                actor_type="system",
+                actor_id="discovery",
+                payload=payload,
+            )
+        )
+
+
+def slot_number(now: datetime, minutes: int) -> int:
+    """The scheduled slot that `now` falls in. Every process computes the same number for the same instant."""
+    return int(now.timestamp()) // (minutes * 60)
+
+
+def start_scheduled_runs(engine: Engine, now: datetime, minutes: int) -> list[uuid.UUID]:
+    """D.8: one scheduled run per active target with a read role, per slot. Returns the runs this call created.
+
+    The run's idempotency key is `slot:<target id>:<slot number>` and the table has a unique (project, key) constraint,
+    so when two processes race for the same slot exactly one insert succeeds and only that process runs it. minutes 0
+    disables the schedule. Targets without a read role are skipped: there is nothing to scan.
+    """
+    if minutes <= 0:
+        return []
+    slot = slot_number(now, minutes)
+    created: list[uuid.UUID] = []
+    with engine.begin() as conn:
+        rows = conn.execute(
+            select(
+                targets.c.id,
+                targets.c.project_id,
+                targets.c.key,
+                targets.c.region_label,
+                aws_accounts.c.account_ref,
+            )
+            .join(
+                aws_accounts,
+                (aws_accounts.c.id == targets.c.aws_account_id) & (aws_accounts.c.project_id == targets.c.project_id),
+            )
+            .where(targets.c.status == "active", aws_accounts.c.read_role_ref.is_not(None))
+            .order_by(targets.c.project_id, targets.c.key)
+        ).all()
+        for row in rows:
+            run_id = conn.execute(
+                pg_insert(discovery_runs)
+                .values(
+                    project_id=row.project_id,
+                    target_id=row.id,
+                    account_ref=row.account_ref,
+                    region=row.region_label,
+                    kind="aws",
+                    status="running",
+                    idempotency_key=f"slot:{row.id}:{slot}",
+                    requested_by="scheduler",
+                )
+                .on_conflict_do_nothing(constraint="uq_discovery_runs_project_key")
+                .returning(discovery_runs.c.id)
+            ).scalar_one_or_none()
+            if run_id is None:
+                continue  # another process already started this slot for this target
+            record(
+                conn,
+                project_id=row.project_id,
+                actor_type="system",
+                actor_id="scheduler",
+                action="discovery.run.scheduled",
+                outcome="allowed",
+                target_type="target",
+                target_id=row.key,
+                detail={"state": "running"},
+            )
+            created.append(uuid.UUID(str(run_id)))
+    return created
 
 
 _RUN_COLUMNS: Final = (
