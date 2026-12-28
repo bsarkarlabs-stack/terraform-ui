@@ -240,6 +240,7 @@ def test_t_b8_01_every_state_change_writes_its_audit_row(app_engine: Engine, tmp
         "request.claim",
         "request.release",
         "request.claim",
+        "lease.release",  # LEASE-1: the coding lease closes at submit, in the same transaction
         "request.submit",
     ]
 
