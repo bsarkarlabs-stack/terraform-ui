@@ -27,6 +27,7 @@ from app.routers import (
     subnets,
 )
 from app.services.activity import ActivityLog
+from app.services.inventory_scheduler import start_scheduler
 from app.services.request_queue import RequestQueue
 from app.services.workspace import Workspaces
 from app.settings import McpSettings
@@ -99,10 +100,14 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app_: FastAPI) -> AsyncIterator[None]:
         sweeper = asyncio.create_task(_sweep_loop(queue, base.sweep_interval.total_seconds()))
+        # Scheduled discovery (D.8). Needs the database; SBE_DISCOVERY_MINUTES=0 disables it.
+        scheduler = start_scheduler(engine, base.discovery_minutes) if engine is not None else None
         try:
             async with mcp_ctx(app_):
                 yield
         finally:
+            if scheduler is not None:
+                scheduler.stop()
             sweeper.cancel()
             with suppress(asyncio.CancelledError):
                 await sweeper
