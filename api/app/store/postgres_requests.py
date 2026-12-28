@@ -38,12 +38,22 @@ from app.db.schema import (
     requests,
     targets,
 )
-from app.domain.leases import Lease
+from app.domain.leases import Lease, LeaseError
 from app.domain.request_state import RequestState
 from app.services.audit import record as audit_record
 from app.store.requests import RequestRecord, StoreConflict
 
 ACTIVE_JOB = ("queued", "running")
+
+
+def _is_submission(record: RequestRecord) -> bool:
+    """A coding submit: the request moves to CodeReady with a persisted patch while its lease is still held."""
+    return (
+        record.state == RequestState.CODE_READY
+        and record.lease is not None
+        and record.diff_sha256 is not None
+        and record.diff_ref is not None
+    )
 
 
 class PostgresRequestStore:
@@ -91,7 +101,14 @@ class PostgresRequestStore:
             epoch = row.fencing_epoch
             holder = record.lease.holder if record.lease is not None else "platform"
 
-            if record.lease is not None and active is None:
+            if _is_submission(record):
+                # The submit close is its own path: the lease closes with release reason "submitted", the attempt
+                # and job end as succeeded (never queued), in the same transaction as the revision below.
+                # A submit without an open lease is a stale agent: refused, nothing is written.
+                if active is None:
+                    raise LeaseError("No active lease for this request.")
+                self._close_submitted(conn, row, active, record, now)
+            elif record.lease is not None and active is None:
                 epoch = row.fencing_epoch + 1
                 self._open_claim(conn, row, record.lease, epoch, now)
                 self._audit(conn, row, "request.claim", "agent", record.lease.holder, {"state": "Claimed"})
@@ -364,6 +381,35 @@ class PostgresRequestStore:
                     payload={},
                 )
             )
+
+    def _close_submitted(self, conn: Connection, row: Any, active: Any, record: RequestRecord, now: datetime) -> None:
+        """Close the coding lease after a successful submit. Coding success is not deployment success:
+        the job and attempt end as succeeded, nothing is requeued, and no deployment field is set."""
+        if record.lease is None or active.token_digest != record.lease.token_digest:
+            raise LeaseError("Lease token does not match this request.")
+        conn.execute(update(leases).where(leases.c.id == active.id).values(released_at=now, release_reason="submitted"))
+        conn.execute(
+            update(job_attempts)
+            .where(job_attempts.c.id == active.job_attempt_id)
+            .values(status="succeeded", ended_at=now, end_reason="submitted")
+        )
+        job_id = conn.execute(
+            select(job_attempts.c.job_id).where(job_attempts.c.id == active.job_attempt_id)
+        ).scalar_one()
+        conn.execute(update(jobs).where(jobs.c.id == job_id).values(status="succeeded", finished_at=now))
+        conn.execute(
+            insert(platform_events).values(
+                project_id=row.project_id,
+                event_type="attempt.finished",
+                request_id=row.id,
+                agent_session_id=active.agent_session_id,
+                job_attempt_id=active.job_attempt_id,
+                actor_type="agent",
+                actor_id=record.lease.holder[:128],
+                payload={"reason": "submitted"},
+            )
+        )
+        self._audit(conn, row, "lease.release", "agent", record.lease.holder, {"reason": "submitted"})
 
     def _record_revision(
         self, conn: Connection, row: Any, record: RequestRecord, active: Any, now: datetime

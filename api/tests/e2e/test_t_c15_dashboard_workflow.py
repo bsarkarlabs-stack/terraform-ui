@@ -38,8 +38,8 @@ def test_T_C15_dashboard_request_submits_a_diff_to_code_ready(api: ApiClient, ag
     detail = api.get_request(code).json()
     assert detail["state"] == "CodeReady"
     assert detail["origin"] == "dashboard"
-    # Submit keeps the lease until release or expiry. The API shows the holder name only, never the token.
-    assert detail["lease_holder"] == agent.holder
+    # Submit closes the coding lease in the same transaction (LEASE-1): no holder is shown after submit.
+    assert detail["lease_holder"] is None
     assert _history_states(detail) == ["Pending", "Claimed", "CodeReady"]
 
     with pytest.raises(McpToolError):

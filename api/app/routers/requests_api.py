@@ -109,8 +109,10 @@ def diff(request: Request, code: str, ctx: ProjectContext = Depends(require_proj
             redacted_lines=0,
             made_by="Cursor Agent",
         )
-    root = (Path(request.app.state.work_root) / DIFFS_FOLDER).resolve()
-    path = (root / str(revision.diff_path)).resolve()
+    # diff_path is stored as the workspace writes it: relative to the work folder, starting with _diffs/ (save_diff).
+    work_root = Path(request.app.state.work_root).resolve()
+    root = (work_root / DIFFS_FOLDER).resolve()
+    path = (work_root / str(revision.diff_path)).resolve()
     if path.parent != root or not path.is_file():
         raise HTTPException(status_code=404, detail="not found")
     with path.open("rb") as handle:

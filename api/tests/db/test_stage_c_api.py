@@ -407,7 +407,8 @@ def _request_with_revision(
                     request_id=request_id,
                     sequence=1,
                     changed_files=["stack/main.tf"],
-                    diff_path=name,
+                    # The same path the workspace writes (save_diff): relative to the work folder, under _diffs/.
+                    diff_path=f"_diffs/{name}",
                     diff_sha256="0" * 64,
                     validation_status="not_run",
                 )
