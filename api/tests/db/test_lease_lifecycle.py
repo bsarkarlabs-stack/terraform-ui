@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.auth.identity import Identity
@@ -282,3 +282,59 @@ def test_t_lc_05_at_most_one_open_job_per_request(app_engine: Engine, tmp_path: 
             new_job(conn, life.project["id"], rid, "queued")
     assert sqlstate(refused.value) == "23505"
     assert _open_jobs(life) == 1
+
+
+def _reopen_legacy_lease(life: Lifecycle) -> None:
+    """Recreate the state written before LEASE-1 closed leases at submit: CodeReady with the coding lease open."""
+    rid = _request_id(life)
+    with life.engine.begin() as conn:
+        conn.execute(update(leases).where(leases.c.request_id == rid).values(released_at=None, release_reason=None))
+        conn.execute(
+            update(job_attempts)
+            .where(job_attempts.c.request_id == rid)
+            .values(status="running", ended_at=None, end_reason=None)
+        )
+        conn.execute(update(jobs).where(jobs.c.request_id == rid).values(status="running", finished_at=None))
+
+
+def test_t_lc_06_an_expired_lease_on_a_codeready_request_closes_without_requeue(
+    app_engine: Engine, tmp_path: Path, source: Path
+) -> None:
+    life = _start(app_engine, tmp_path, source)
+    token = _submit(life, "agent-lc06")
+    _reopen_legacy_lease(life)
+    assert _open_jobs(life) == 1
+    before = life.store.get(life.code)
+    assert before is not None
+    assert before.lease is not None
+    revisions_before = _count(life, code_revisions)
+    events_before = _count(life, request_events)
+
+    life.clock.advance(PAST_EXPIRY)
+    life.queue.sweep_all()
+
+    after = life.store.get(life.code)
+    assert after is not None
+    assert after.state == RequestState.CODE_READY  # never Pending, never Failed
+    assert after.lease is None
+    assert after.diff_ref == before.diff_ref
+    assert after.diff_sha256 == before.diff_sha256
+    assert _count(life, code_revisions) == revisions_before == 1
+    assert _count(life, request_events) == events_before  # no state change event
+    assert _open_jobs(life) == 0
+    rid = _request_id(life)
+    with app_engine.connect() as conn:
+        lease_rows = conn.execute(
+            select(leases.c.released_at, leases.c.release_reason).where(leases.c.request_id == rid)
+        ).all()
+        attempts = conn.execute(
+            select(job_attempts.c.status, job_attempts.c.end_reason).where(job_attempts.c.request_id == rid)
+        ).all()
+        job_statuses = conn.execute(select(jobs.c.status).where(jobs.c.request_id == rid)).scalars().all()
+    assert [(row.released_at is not None, row.release_reason) for row in lease_rows] == [(True, "expired")]
+    assert [(a.status, a.end_reason) for a in attempts] == [("succeeded", "expired")]
+    assert list(job_statuses) == ["succeeded"]  # not queued
+    assert audit_actions(app_engine, life.code)[-1] == "lease.expire"
+    # The old token is refused after the lease has closed.
+    with pytest.raises(LeaseError, match="No active lease"):
+        life.queue.heartbeat(life.code, token)
