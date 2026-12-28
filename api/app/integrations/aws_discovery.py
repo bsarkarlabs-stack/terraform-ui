@@ -3,10 +3,12 @@
 Collects VPCs, subnets, security groups, route tables, AMIs owned by this account (filtered by a name pattern), EC2
 instances (identifier and Name tag only) and IAM instance profiles (name and role name only).
 
-Every client made here has a botocore before-call hook that refuses any operation whose name does not start with
-Describe, List or Get. Pagination is handled for every collector. A collector that fails after some pages keeps the
-items it read, but the run is `partial` and every item is `unverified`. A run where no collector read a page is
-`failed` and returns no items.
+Every client made here has a botocore before-call hook that refuses any (service, operation) pair that is not on the
+explicit allowlist `ALLOWED_OPERATIONS`. The allowlist is deny-by-default: an operation name prefix (Describe, List,
+Get) is never enough on its own, so sensitive reads such as secret values, decrypted parameters, object content and
+key decryption are refused unless they are listed here, and none of them is. Pagination is handled for every
+collector. A collector that fails after some pages keeps the items it read, but the run is `partial` and every item
+is `unverified`. A run where no collector read a page is `failed` and returns no items.
 
 Output is allowlisted: identifiers, names, CIDR blocks, availability zones, AMI names, VPC identifiers and role names.
 No account IDs, no ARNs, no user data, and no tag other than Name is ever returned. This module performs no database
@@ -32,7 +34,23 @@ from botocore.exceptions import (  # type: ignore[import-untyped]  # botocore sh
 
 from app.integrations.interfaces import NotConfiguredError
 
-READ_PREFIXES: Final[tuple[str, ...]] = ("Describe", "List", "Get")
+# The only AWS operations discovery may call: botocore service name -> exact operation names (CamelCase API names).
+# Derived from the collectors in `_build_specs`; a test (T-D2-08) fails if an entry is not used by a collector, or a
+# collector uses an operation that is not listed. Nothing is allowed by prefix. Every entry is a Describe or List
+# call that returns identifiers, names, CIDR blocks, availability zones and role names.
+ALLOWED_OPERATIONS: Final[Mapping[str, frozenset[str]]] = {
+    "ec2": frozenset(
+        {
+            "DescribeVpcs",
+            "DescribeSubnets",
+            "DescribeSecurityGroups",
+            "DescribeRouteTables",
+            "DescribeImages",
+            "DescribeInstances",
+        }
+    ),
+    "iam": frozenset({"ListInstanceProfiles"}),
+}
 
 # The six item states shared with the reconciliation rules (D.4). Discovery only ever assigns `unmanaged`
 # (complete scan) or `unverified` (partial scan). Matching against Terraform sources is a later step.
@@ -158,15 +176,17 @@ class NotConfiguredRoleResolver:
         raise NotConfiguredError("AWS read role is not configured (Stage D, owner-approved read role)")
 
 
-def is_read_only_operation(operation_name: str) -> bool:
-    return operation_name.startswith(READ_PREFIXES)
+def is_allowlisted_operation(service: str, operation: str) -> bool:
+    """True only for an exact (service, operation) pair on the allowlist. Unknown services are refused."""
+    return operation in ALLOWED_OPERATIONS.get(service, frozenset())
 
 
-def refuse_non_read_operation(model: Any, **_kwargs: Any) -> None:
+def refuse_non_allowlisted_operation(model: Any, **_kwargs: Any) -> None:
     """botocore before-call hook. Raises before any request is signed or sent."""
-    name = str(model.name)
-    if not is_read_only_operation(name):
-        raise ReadOnlyViolationError(f"{name} is not a read-only operation; discovery refuses it")
+    service = str(model.service_model.service_name)
+    operation = str(model.name)
+    if not is_allowlisted_operation(service, operation):
+        raise ReadOnlyViolationError(f"{service}.{operation} is not on the discovery allowlist; discovery refuses it")
 
 
 def validate_region(region: str) -> str:
@@ -196,7 +216,7 @@ def create_session(resolver: RoleResolver, read_role_ref: str, region: str) -> A
 
 def create_read_only_client(session: Any, service: str, region: str) -> Any:
     client = session.client(service, region_name=region, config=_CLIENT_CONFIG)
-    client.meta.events.register_first("before-call.*.*", refuse_non_read_operation)
+    client.meta.events.register_first("before-call.*.*", refuse_non_allowlisted_operation)
     return client
 
 
@@ -276,7 +296,8 @@ def _instance_profile(raw: Mapping[str, Any]) -> DiscoveredItem | None:
 class _Spec:
     resource_type: str
     service: str
-    operation: str
+    operation: str  # pythonic client method name, used for the paginator
+    api_operation: str  # CamelCase AWS operation name, checked against ALLOWED_OPERATIONS
     result_key: str
     convert: Callable[[Mapping[str, Any]], DiscoveredItem | None]
     kwargs: Mapping[str, Any] = field(default_factory=dict)
@@ -285,14 +306,22 @@ class _Spec:
 
 def _build_specs(ami_name_pattern: str) -> tuple[_Spec, ...]:
     return (
-        _Spec("vpc", "ec2", "describe_vpcs", "Vpcs", _vpc),
-        _Spec("subnet", "ec2", "describe_subnets", "Subnets", _subnet),
-        _Spec("security_group", "ec2", "describe_security_groups", "SecurityGroups", _security_group),
-        _Spec("route_table", "ec2", "describe_route_tables", "RouteTables", _route_table),
+        _Spec("vpc", "ec2", "describe_vpcs", "DescribeVpcs", "Vpcs", _vpc),
+        _Spec("subnet", "ec2", "describe_subnets", "DescribeSubnets", "Subnets", _subnet),
+        _Spec(
+            "security_group",
+            "ec2",
+            "describe_security_groups",
+            "DescribeSecurityGroups",
+            "SecurityGroups",
+            _security_group,
+        ),
+        _Spec("route_table", "ec2", "describe_route_tables", "DescribeRouteTables", "RouteTables", _route_table),
         _Spec(
             "ami",
             "ec2",
             "describe_images",
+            "DescribeImages",
             "Images",
             _ami,
             kwargs={"Owners": ["self"], "Filters": [{"Name": "name", "Values": [ami_name_pattern]}]},
@@ -301,6 +330,7 @@ def _build_specs(ami_name_pattern: str) -> tuple[_Spec, ...]:
             "instance",
             "ec2",
             "describe_instances",
+            "DescribeInstances",
             "Reservations",
             _instance,
             kwargs={
@@ -313,8 +343,20 @@ def _build_specs(ami_name_pattern: str) -> tuple[_Spec, ...]:
             },
             nested_instances=True,
         ),
-        _Spec("instance_profile", "iam", "list_instance_profiles", "InstanceProfiles", _instance_profile),
+        _Spec(
+            "instance_profile",
+            "iam",
+            "list_instance_profiles",
+            "ListInstanceProfiles",
+            "InstanceProfiles",
+            _instance_profile,
+        ),
     )
+
+
+def collector_operations(ami_name_pattern: str = "sbe-*") -> frozenset[tuple[str, str]]:
+    """The (service, AWS operation) pairs the collectors call. Used by T-D2-08 to keep the allowlist exact."""
+    return frozenset((spec.service, spec.api_operation) for spec in _build_specs(ami_name_pattern))
 
 
 def _records(page: Mapping[str, Any], spec: _Spec) -> Iterator[Mapping[str, Any]]:

@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from types import SimpleNamespace
 from typing import Any
 
@@ -19,16 +19,18 @@ import pytest
 from moto import mock_aws
 
 from app.integrations.aws_discovery import (
+    ALLOWED_OPERATIONS,
     ALLOWED_RESOURCE_TYPES,
     AwsCredentials,
     DiscoveredItem,
     DiscoveryConfigError,
     NotConfiguredRoleResolver,
     ReadOnlyViolationError,
+    collector_operations,
     create_read_only_client,
     create_session,
     discover_aws_inventory,
-    is_read_only_operation,
+    is_allowlisted_operation,
 )
 from app.integrations.interfaces import NotConfiguredError
 
@@ -170,43 +172,189 @@ def _subnet(identifier: str, cidr: str) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# D2-2: read-only guard
+# D2-2: read-only guard. Explicit per-service allowlist, deny by default. No operation is allowed by name prefix.
 
 
-@pytest.mark.parametrize("name", ["DescribeVpcs", "ListInstanceProfiles", "GetInstanceProfile"])
-def test_read_prefixes_are_allowed(name: str) -> None:
-    assert is_read_only_operation(name)
+class _SendCounter:
+    """Counts requests that reach the wire (botocore before-send). A refused call must never increment it."""
+
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+
+    def __call__(self, **kwargs: Any) -> None:
+        # botocore emits before-send with the event name (before-send.<service>.<Operation>) and the request.
+        self.sent.append(str(kwargs["event_name"]).removeprefix("before-send."))
+
+
+def _guarded_client(session: Any, service: str) -> tuple[Any, _SendCounter]:
+    client = create_read_only_client(session, service, REGION)
+    sent = _SendCounter()
+    client.meta.events.register("before-send.*.*", sent)
+    return client, sent
+
+
+def _call_api(client: Any, api_operation: str, params: Mapping[str, Any]) -> Any:
+    """Call a botocore operation by its CamelCase AWS name, through the client's public method."""
+    method_name = next(name for name, api in client.meta.method_to_api_mapping.items() if api == api_operation)
+    return getattr(client, method_name)(**params)
 
 
 @pytest.mark.parametrize(
-    "name",
-    ["CreateVpc", "RunInstances", "TerminateInstances", "AuthorizeSecurityGroupIngress", "DeleteRole", "describeVpcs"],
+    ("service", "operation"), [("ec2", "DescribeVpcs"), ("ec2", "DescribeInstances"), ("iam", "ListInstanceProfiles")]
 )
-def test_non_read_prefixes_are_refused_by_name(name: str) -> None:
-    assert not is_read_only_operation(name)
+def test_allowlisted_pairs_are_allowed(service: str, operation: str) -> None:
+    assert is_allowlisted_operation(service, operation)
 
 
-def test_T_D2_02_non_read_operation_is_refused_before_it_is_sent(
+@pytest.mark.parametrize(
+    ("service", "operation"),
+    [
+        ("ec2", "CreateVpc"),
+        ("ec2", "RunInstances"),
+        ("ec2", "TerminateInstances"),
+        ("ec2", "AuthorizeSecurityGroupIngress"),
+        ("ec2", "describeVpcs"),
+        ("ec2", "DescribeVpc"),
+        ("iam", "DescribeVpcs"),
+        ("iam", "DeleteRole"),
+        ("s3", "ListBuckets"),
+        ("sts", "GetCallerIdentity"),
+    ],
+)
+def test_everything_not_on_the_allowlist_is_refused_by_default(service: str, operation: str) -> None:
+    assert not is_allowlisted_operation(service, operation)
+
+
+def test_T_D2_02_non_allowlisted_operation_is_refused_before_it_is_sent(
     session: Any, fixture_resources: dict[str, str]
 ) -> None:
-    ec2 = create_read_only_client(session, "ec2", REGION)
+    ec2, sent = _guarded_client(session, "ec2")
     vpcs_before = len(ec2.describe_vpcs()["Vpcs"])
+    sent.sent.clear()
 
-    with pytest.raises(ReadOnlyViolationError, match="CreateVpc"):
+    with pytest.raises(ReadOnlyViolationError, match="ec2.CreateVpc"):
         ec2.create_vpc(CidrBlock="10.30.0.0/16")
-    with pytest.raises(ReadOnlyViolationError, match="TerminateInstances"):
+    with pytest.raises(ReadOnlyViolationError, match="ec2.TerminateInstances"):
         ec2.terminate_instances(InstanceIds=[fixture_resources["instance"]])
+    with pytest.raises(ReadOnlyViolationError, match="ec2.DescribeVolumes"):
+        ec2.describe_volumes()
+    with pytest.raises(ReadOnlyViolationError, match="ec2.DescribeInstanceAttribute"):
+        ec2.describe_instance_attribute(InstanceId=fixture_resources["instance"], Attribute="userData")
 
+    assert sent.sent == [], "a refused call must never reach the wire"
     assert len(ec2.describe_vpcs()["Vpcs"]) == vpcs_before
     states = ec2.describe_instances()["Reservations"][0]["Instances"][0]["State"]["Name"]
     assert states == "running"
 
 
-def test_T_D2_02_guard_refuses_an_iam_write_and_allows_a_read(session: Any) -> None:
-    iam = create_read_only_client(session, "iam", REGION)
-    with pytest.raises(ReadOnlyViolationError, match="CreateInstanceProfile"):
+def test_T_D2_02_guard_refuses_an_iam_write_and_allows_the_allowlisted_read(session: Any) -> None:
+    iam, sent = _guarded_client(session, "iam")
+    with pytest.raises(ReadOnlyViolationError, match="iam.CreateInstanceProfile"):
         iam.create_instance_profile(InstanceProfileName="sbe-never-created")
+    assert sent.sent == []
     assert iam.list_instance_profiles()["InstanceProfiles"] == []
+    assert len(sent.sent) == 1
+    assert sent.sent[0].endswith(".ListInstanceProfiles")
+
+
+def test_T_D2_02_unknown_service_is_refused_by_default(session: Any) -> None:
+    sts, sent = _guarded_client(session, "sts")
+    with pytest.raises(ReadOnlyViolationError, match="sts.GetCallerIdentity"):
+        sts.get_caller_identity()
+    assert sent.sent == []
+
+
+# Operations whose names start with Get or List (or Describe) and that are still not on the allowlist. Each one is
+# refused before it is sent. The prefix alone never allows a call (T-D2-06).
+PREFIX_MATCHED_NOT_ALLOWLISTED = [
+    pytest.param("ec2", "GetPasswordData", {"InstanceId": "i-0fake0001"}, id="ec2-GetPasswordData"),
+    pytest.param("ec2", "GetConsoleOutput", {"InstanceId": "i-0fake0001"}, id="ec2-GetConsoleOutput"),
+    pytest.param("iam", "ListAccessKeys", {}, id="iam-ListAccessKeys"),
+    pytest.param("iam", "ListRoles", {}, id="iam-ListRoles"),
+    pytest.param("iam", "GetLoginProfile", {"UserName": "fake-user"}, id="iam-GetLoginProfile"),
+    pytest.param("iam", "GetRole", {"RoleName": "sbe-app-role"}, id="iam-GetRole"),
+    pytest.param("s3", "ListObjectsV2", {"Bucket": "sbe-fake-bucket"}, id="s3-ListObjectsV2"),
+    pytest.param("sts", "GetCallerIdentity", {}, id="sts-GetCallerIdentity"),
+]
+
+
+@pytest.mark.parametrize(("service", "operation", "params"), PREFIX_MATCHED_NOT_ALLOWLISTED)
+def test_T_D2_06_get_or_list_operation_outside_the_allowlist_is_refused(
+    session: Any, service: str, operation: str, params: Mapping[str, Any]
+) -> None:
+    assert operation.startswith(("Get", "List"))
+    client, sent = _guarded_client(session, service)
+
+    with pytest.raises(ReadOnlyViolationError, match=f"{service}.{operation} is not on the discovery allowlist"):
+        _call_api(client, operation, params)
+
+    assert sent.sent == []
+
+
+# T-D2-07: sensitive reads. Each one is refused by the allowlist, and the call never reaches the wire.
+SENSITIVE_READS = [
+    pytest.param(
+        "secretsmanager", "GetSecretValue", {"SecretId": "sbe-fake-secret"}, id="secretsmanager-GetSecretValue"
+    ),
+    pytest.param("ssm", "GetParameter", {"Name": "/sbe/fake", "WithDecryption": True}, id="ssm-GetParameter"),
+    pytest.param("ssm", "GetParameters", {"Names": ["/sbe/fake"], "WithDecryption": True}, id="ssm-GetParameters"),
+    pytest.param("ssm", "GetParametersByPath", {"Path": "/sbe/", "WithDecryption": True}, id="ssm-GetParametersByPath"),
+    pytest.param("s3", "GetObject", {"Bucket": "sbe-fake-bucket", "Key": "fake.txt"}, id="s3-GetObject"),
+    pytest.param(
+        "s3",
+        "SelectObjectContent",
+        {
+            "Bucket": "sbe-fake-bucket",
+            "Key": "fake.txt",
+            "Expression": "SELECT * FROM S3Object",
+            "ExpressionType": "SQL",
+            "InputSerialization": {"JSON": {"Type": "LINES"}},
+            "OutputSerialization": {"JSON": {}},
+        },
+        id="s3-SelectObjectContent",
+    ),
+    pytest.param("kms", "Decrypt", {"CiphertextBlob": b"FAKE_CIPHERTEXT_FOR_TEST"}, id="kms-Decrypt"),
+]
+
+
+@pytest.mark.parametrize(("service", "operation", "params"), SENSITIVE_READS)
+def test_T_D2_07_sensitive_read_is_refused_and_never_sent(
+    session: Any, service: str, operation: str, params: Mapping[str, Any]
+) -> None:
+    client, sent = _guarded_client(session, service)
+
+    with pytest.raises(ReadOnlyViolationError, match=f"{service}.{operation} is not on the discovery allowlist"):
+        _call_api(client, operation, params)
+
+    assert sent.sent == [], f"{service}.{operation} must never be sent"
+    assert not is_allowlisted_operation(service, operation)
+
+
+def test_T_D2_07_sensitive_reads_are_not_on_any_allowlist() -> None:
+    sensitive = {(p.values[0], p.values[1]) for p in SENSITIVE_READS}
+    assert sensitive.isdisjoint({(svc, op) for svc, ops in ALLOWED_OPERATIONS.items() for op in ops})
+
+
+# T-D2-08: the allowlist has no dead entries and no unlisted collector call.
+def test_T_D2_08_every_allowlisted_operation_is_used_by_a_collector(session: Any) -> None:
+    allowlisted = {(service, op) for service, ops in ALLOWED_OPERATIONS.items() for op in ops}
+    assert collector_operations() == allowlisted
+
+    for service, operation in allowlisted:
+        client = session.client(service, region_name=REGION)
+        assert operation in client.meta.service_model.operation_names, f"{service}.{operation} is not a real operation"
+
+
+def test_T_D2_08_a_discovery_run_calls_exactly_the_allowlisted_operations(session: Any) -> None:
+    seen: list[tuple[str, str]] = []
+
+    def record(model: Any, **_kwargs: Any) -> None:
+        seen.append((str(model.service_model.service_name), str(model.name)))
+
+    session.events.register("before-call.*.*", record)
+    discover_aws_inventory(session, REGION, ami_name_pattern=AMI_PATTERN)
+
+    assert set(seen) == {(service, op) for service, ops in ALLOWED_OPERATIONS.items() for op in ops}
 
 
 # ---------------------------------------------------------------------------------------------------------------------
