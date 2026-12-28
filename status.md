@@ -53,6 +53,17 @@ Plan: [PLAN_REVIEW.md](PLAN_REVIEW.md)
 
 Until D2 is answered: development uses the local-only identity (option D), and nothing is exposed outside localhost.
 
+## Questions for the owner (push flow into `sbe-terraform-source`)
+
+Owner statement: from the UI, Cursor generates the code and it is pushed to the SBE GitHub repo.
+
+| # | Question | Default in the plan |
+|---|---|---|
+| Q-A | Push to a request branch and open a PR, or push straight to `main`? | Request branch + PR (safer; matches the plan) |
+| Q-B | Who merges the PR: a person, or automatic after a clean plan (UAT only)? | Automatic for UAT; human for SBE and production |
+| Q-C | The repo is empty. Should the existing SBE Terraform be the first commit (needs the source, I-1)? | Yes, after owner approval; otherwise the platform cannot diff against real code |
+| Q-D | Which identity makes the commits: a GitHub App bot, or a token for your user? | GitHub App or fine-grained token held only by the backend, scoped to this repo |
+
 ## Pending: small, to decide with owner (easy to change later)
 
 | # | Item | Current default | Why not locked |
