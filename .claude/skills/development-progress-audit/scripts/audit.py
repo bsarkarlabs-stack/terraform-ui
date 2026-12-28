@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -184,15 +185,27 @@ def to_wsl(path: str | Path) -> str:
     return text
 
 
+def run_wsl(cmd: str) -> subprocess.CompletedProcess[str]:
+    """Run one bash command in WSL. A transient WSL failure is retried once after a short pause."""
+    proc = subprocess.CompletedProcess(args=cmd, returncode=-1, stdout="", stderr="")
+    for attempt in range(2):
+        proc = subprocess.run(
+            ["wsl.exe", "-d", "Ubuntu-24.04", "--", "bash", "-lc", cmd],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        if proc.returncode == 0:
+            break
+        if attempt == 0:
+            time.sleep(5)
+    return proc
+
+
 def git(args: str) -> list[str]:
     cmd = f"cd {shlex.quote(to_wsl(REPO))} && git {args}"
-    proc = subprocess.run(
-        ["wsl.exe", "-d", "Ubuntu-24.04", "--", "bash", "-lc", cmd],
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
+    proc = run_wsl(cmd)
     if proc.returncode != 0:
         raise RuntimeError(f"git failed with exit {proc.returncode}: {args.split()[0]}")
     return proc.stdout.splitlines()
@@ -209,13 +222,7 @@ def worktree_git(path: str, args: str) -> list[str]:
     name = Path(path).name
     meta = f"{to_wsl(REPO)}/.git/worktrees/{name}"
     cmd = f"git --git-dir={shlex.quote(meta)} --work-tree={shlex.quote(to_wsl(path))} {args}"
-    proc = subprocess.run(
-        ["wsl.exe", "-d", "Ubuntu-24.04", "--", "bash", "-lc", cmd],
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
+    proc = run_wsl(cmd)
     if proc.returncode != 0:
         raise RuntimeError(f"git failed with exit {proc.returncode} in worktree {name}")
     return proc.stdout.splitlines()
@@ -318,12 +325,49 @@ def run_check(now: datetime | None = None) -> dict:
     return report
 
 
+def record_cycle(started: float, error: str | None) -> None:
+    """Append one line per cycle to work/_monitor/cycles.log, so missed or failed cycles are visible."""
+    MONITOR_DIR.mkdir(parents=True, exist_ok=True)
+    seconds = round(time.time() - started, 1)
+    line = f"{datetime.now():%Y-%m-%dT%H:%M:%S} ok={error is None} seconds={seconds} error={error or '-'}\n"
+    with (MONITOR_DIR / "cycles.log").open("a", encoding="utf-8") as handle:
+        handle.write(line)
+
+
+def render_dashboard(next_at: datetime, error: str | None) -> str:
+    """Plain-text view of the last completed cycle. Reads the monitor's own files; makes no calls."""
+    summary = json.loads((MONITOR_DIR / "summary.json").read_text(encoding="utf-8"))
+    alerts = json.loads((MONITOR_DIR / "alerts.json").read_text(encoding="utf-8"))
+    started = {t["id"]: t.get("started") for t in load_tasks()}
+    now = datetime.now()
+    lines = [f"SBE progress monitor | last check {summary['checked_at']} | next refresh {next_at:%H:%M:%S} | no AI calls"]
+    if error:
+        lines.append(f"LAST CYCLE FAILED: {error} (the previous results below are older)")
+    lines += ["", f"{'task':<14}{'owner':<14}{'status':<18}{'elapsed':<12}{'last commit':<14}{'uncommitted':<12}"]
+    for task in summary["tasks"]:
+        elapsed = "-"
+        if started.get(task["id"]):
+            elapsed = f"{round((now - datetime.fromisoformat(started[task['id']])).total_seconds() / 60)} min"
+        commit = "-" if task["minutes_since_commit"] is None else f"{round(task['minutes_since_commit'])} min ago"
+        lines.append(
+            f"{task['id']:<14}{task['owner']:<14}{task['observed']:<18}{elapsed:<12}{commit:<14}{task['dirty_files']:<12}"
+        )
+    lines += ["", f"tool processes running: {summary['tool_processes']} | open alerts: {summary['open_alerts']}"]
+    lines.append("new alerts this cycle:")
+    if not alerts["new_alerts"]:
+        lines.append("  none")
+    for alert in alerts["new_alerts"]:
+        lines.append(f"  [{alert['severity']}] {alert['type']} {alert['subject']}: {alert['evidence']}")
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Development progress audit (no AI calls, read-only).")
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check", help="one pass")
-    watch = sub.add_parser("watch", help="repeat check")
-    watch.add_argument("--every", type=int, default=120, help="seconds between checks (default 120)")
+    for name, text in (("watch", "repeat check, log each cycle"), ("dashboard", "repeat check, print a live view")):
+        cycle = sub.add_parser(name, help=text)
+        cycle.add_argument("--every", type=int, default=120, help="seconds between checks (default 120)")
     offline = sub.add_parser("classify", help="classify a saved state file, no writes")
     offline.add_argument("state_file")
     args = parser.parse_args(argv)
@@ -334,13 +378,25 @@ def main(argv: list[str] | None = None) -> int:
             f"{r['checked_at']} new={len(r['new_alerts'])} resolved={len(r['resolved'])} "
             f"invoke_auditor={r['invoke_auditor']}"
         )
-    elif args.cmd == "watch":
+    elif args.cmd in ("watch", "dashboard"):
         while True:
+            started = time.time()
+            error: str | None = None
             try:
-                r = run_check()
-                print(f"{r['checked_at']} new={len(r['new_alerts'])} invoke_auditor={r['invoke_auditor']}", flush=True)
-            except Exception as exc:  # keep watching; report the error type only
-                print(f"check failed: {type(exc).__name__}", flush=True)
+                run_check()
+            except Exception as exc:  # keep running; record the error type only
+                error = type(exc).__name__
+            record_cycle(started, error)
+            if args.cmd == "dashboard":
+                if sys.platform == "win32":
+                    os.system("cls")  # noqa: S605, S607 - fixed command, clears the console only
+                next_at = datetime.now() + timedelta(seconds=args.every)
+                try:
+                    print(render_dashboard(next_at, error), flush=True)
+                except (OSError, ValueError, KeyError) as exc:
+                    print(f"dashboard unavailable: {type(exc).__name__}", flush=True)
+            else:
+                print(f"cycle ok={error is None} error={error or '-'}", flush=True)
             time.sleep(args.every)
     else:
         state = json.loads(Path(args.state_file).read_text(encoding="utf-8"))
