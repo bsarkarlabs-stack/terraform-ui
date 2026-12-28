@@ -42,7 +42,7 @@ Plan: [PLAN_REVIEW.md](PLAN_REVIEW.md)
 | Item | Where | What the owner must answer |
 |---|---|---|
 | D2 login and membership | [docs/design/auth.md](docs/design/auth.md) (includes a plain-language explanation) | (1) Company identity provider? (2) If not, GitHub usernames for each person? (3) Membership list per project and target? (4) Two or more SBE/production approvers? (5) Offboarding rule? |
-| Cursor data sharing and plan | [docs/design/cursor-data-sharing.md](docs/design/cursor-data-sharing.md) | Plan type (Teams, Business, Enterprise or personal), Privacy Mode enforced?, SBE client contract allows sending code to AI providers? Model is chosen by the owner inside Cursor, not here. |
+| Cursor data sharing and plan | [docs/design/cursor-data-sharing.md](docs/design/cursor-data-sharing.md) | Current setup is the owner's personal Cursor account, so the company-plan condition is not met. Owner keeps Privacy Mode on. SBE code stays off the AI until the client contract and company approval are confirmed. Model is chosen by the owner inside Cursor, not here. |
 | Database best practice | [docs/design/database.md](docs/design/database.md) | Hosting (local only for now, or managed?), audit retention period, who may read audit events |
 
 ## Created this round

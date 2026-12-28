@@ -16,6 +16,13 @@ Yes, but only under these conditions:
 
 Until all five are confirmed in writing, the AI workspace uses sanitized sample code only (`tests/fixtures/`), not the real SBE repository.
 
+## Current setup (owner's statement, 28 Dec 2026)
+
+- The Cursor account in use is the owner's **personal** setup, not a company Teams or Business plan.
+- Condition 1 above is therefore **not met yet**. Condition 2 (Privacy Mode enforced by an admin) cannot be enforced on a personal account; the owner must turn Privacy Mode on in their own Cursor settings and keep it on.
+- Until a company plan and client approval exist, the AI works only on sanitized sample code (`tests/fixtures/`), not on the real SBE Terraform source.
+- Personal use on the platform's own sample code is acceptable with Privacy Mode on. Using the personal account on client code needs the client contract and the company's approval first.
+
 ## Model choice (owner decides in Cursor, not in this repo)
 
 - The AI model is chosen by the owner inside Cursor's own settings. This repo does not set, pin, or recommend a model name, and no config file here selects one.
