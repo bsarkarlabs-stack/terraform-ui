@@ -5,8 +5,11 @@ Blocked by: M0 exit check.
 
 ## Scope
 
-- In: Docker Compose, PostgreSQL schema, project registry (SBE targets), read-only VPC data, subnet form, server-side validation, audit events.
-- Out: Cursor, Git commits, GitHub Actions, approval, apply.
+Decision (owner, 28 Dec 2026): build the dashboard first with mock data. Live UAT data and account IDs are deferred until M0 inputs are provided.
+
+- Step 1 (done in working tree, not yet pushed): `web/` Next.js app with dashboard, catalog, subnet form with live validation and HCL preview, change request list and detail, settings. All mock data, banner on every page. Unit tests (Vitest, 22 passing), lint, type check and production build pass.
+- Step 2 (later): `api/` FastAPI, PostgreSQL, Docker Compose, live read-only VPC data, persisted requests and audit events.
+- Out for M1: Cursor, Git commits, GitHub Actions, approval, apply.
 
 ## Tasks
 
