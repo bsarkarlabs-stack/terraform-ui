@@ -15,7 +15,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Protocol
 
-from app.domain.leases import Lease
+from app.domain.leases import Lease, LeaseError
 from app.domain.request_state import RequestState
 
 
@@ -67,6 +67,16 @@ class RequestStore(Protocol):
         ...
 
 
+def _is_submission(record: RequestRecord) -> bool:
+    """A coding submit: CodeReady with a persisted patch while the lease is still held."""
+    return (
+        record.state == RequestState.CODE_READY
+        and record.lease is not None
+        and record.diff_sha256 is not None
+        and record.diff_ref is not None
+    )
+
+
 class InMemoryRequestStore:
     """Development and test store only. Allowed only with SBE_STORE=memory in local or test (see config)."""
 
@@ -90,6 +100,13 @@ class InMemoryRequestStore:
             current = self._items.get(record.id)
             if current is not None and current.version != record.version:
                 raise StoreConflict(f"{record.id} changed while it was being updated")
+            if _is_submission(record) and record.lease is not None:
+                # Same rule as the PostgreSQL store (LEASE-1): a coding submit closes its lease in the same write.
+                if current is None or current.lease is None:
+                    raise LeaseError("No active lease for this request.")
+                if current.lease.token_digest != record.lease.token_digest:
+                    raise LeaseError("Lease token does not match this request.")
+                record = record.with_changes(lease=None)
             opened = record.lease is not None and (current is None or current.lease is None)
             attempts = record.attempts + 1 if opened else record.attempts
             saved = record.with_changes(version=record.version + 1, attempts=attempts)
