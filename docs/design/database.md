@@ -104,6 +104,18 @@ Every table has `id` (uuid, unless noted), `created_at timestamptz NOT NULL DEFA
 
 **Retries.** A Failed request returns to Pending only through `POST .../retry` with an idempotency key. The failed job is closed, so the next claim opens a new job. A retry never creates a second open job or a second active lease.
 
+**Request and lease lifecycle (owner direction, 29 Dec 2026; provisional until the implementation task below is done).**
+
+1. Request state and lease are separate. The request state says where the change is (`Pending`, `Claimed`, `CodeReady`, `NeedsCorrection`, `Validated`, ...). The lease says which agent may work now. A lease never changes the request state by itself.
+2. Claim: `Pending` (or an authorized `NeedsCorrection`) to `Claimed`, with a new lease and a new fencing epoch.
+3. Submit: the diff is persisted (patch file, changed files, SHA-256) and recorded as a revision, then the request becomes `CodeReady`. Target rule: the coding lease closes in the same transaction. The attempt ends as `succeeded`, the job is not requeued, and the release reason is `submitted`. Current code keeps the lease open after submit. This is the open implementation task.
+4. A `CodeReady` request has no open job while the target rule is in place. Its lease, once closed, cannot be used by anyone. Until then, an active lease on `CodeReady` may only repeat an allowed agent read, and a second submit is refused by the state machine.
+5. Lease expiry on a `CodeReady` request: the request stays `CodeReady`. It is never rolled back to `Pending`. Revisions stay. Any open lease row for it is closed with reason `expired`, and no job is requeued.
+6. Correction: `NeedsCorrection` to `Claimed` only through an authorized action. It creates a fresh lease with a higher fencing epoch. An old token and an old epoch are refused on every write.
+7. Duplicate execution: at most one open job per request (the partial unique index). Stale agent actions fail with "no active lease" or a fencing error and write no state.
+
+Implementation risk recorded for the open task: the store closes a lease on a `lease=None` write by setting the attempt to `released` and the job to `queued`. A submit that uses that path would requeue a `CodeReady` request. The submit close must use its own end reason and job status.
+
 **Restart.** After an API or database restart, the startup sweep finds everything left open. Restart is tested (T-B6-02).
 
 ## 5. Row-Level Security: evaluated, deferred

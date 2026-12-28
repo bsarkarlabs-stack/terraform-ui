@@ -24,7 +24,7 @@ Owner direction (28 Dec 2026): Stage E is the real Cursor connection. Connection
 ### E.0 Documentation
 - [ ] E0-1 `docs/design/cursor-integration.md`: agent registration, session credential, project scope per tool, claim and lease flow, progress, diff submission, manual and background modes.
 - [ ] E0-2 Tool list (final) and input and output limits per tool, with the existing seven tools marked as reused.
-- [ ] E0-3 Migration `0004_stage_e_cursor` (Stage E comes before Stage F, so F uses `0005`): table `agent_enrollments`; `agent_sessions` gets `expires_at`, `revoked_at`, `revoked_reason`; `job_attempts` gets `base_ref` and `base_commit_sha`. Event types unchanged in this stage except `agent.revoked`, `lease.renewed`.
+- [ ] E0-3 Migration `0005_stage_e_cursor` (Stage D uses `0004_discovery`, so E uses `0005` and F uses `0006`; the head at the time is verified first): table `agent_enrollments`; `agent_sessions` gets `expires_at`, `revoked_at`, `revoked_reason`; `job_attempts` gets `base_ref` and `base_commit_sha`. Event types unchanged in this stage except `agent.revoked`, `lease.renewed`.
 
 ### E.1 Agent registration and authentication
 - [ ] E1-1 `register_agent` tool: creates or reuses an `agents` row for the project and an `agent_sessions` row (execution mode `manual_ide`). Returns a session credential once. Only its SHA-256 digest is stored.

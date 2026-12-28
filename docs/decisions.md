@@ -103,7 +103,8 @@ The owner states that the personal Cursor setup is approved for this use, and th
 | 28 Dec 2026 | One linter (`tflint`) and one IaC scanner (`trivy config`). Checkov is the alternative | Avoid duplicate tools; owner asked for one scanner |
 | 28 Dec 2026 | Validator runs with network disabled; providers come from an offline mirror verified by SHA-256 at image build | Owner asked for restricted network and trusted sources |
 | 28 Dec 2026 | Retry defaults: 5 attempts per request, 30 s minimum interval; per-step time limit 120 s | Tunable by owner |
-| 28 Dec 2026 | Stage schemas in one migration each: D `0003_discovery`, E `0004_stage_e_cursor`, F `0005_stage_f_validation` | Matches the one-revision-per-stage rule |
+| 28 Dec 2026 | Stage schemas in one migration each: D `0003_discovery`, E `0004_stage_e_cursor`, F `0005_stage_f_validation` | Matches the one-revision-per-stage rule. Superseded on 29 Dec, see next row |
+| 29 Dec 2026 | Renumbered because `0003_stage_c_settings` is already the Alembic head: D `0004_discovery`, E `0005_stage_e_cursor`, F `0006_stage_f_validation`. Each stays one migration per stage, with down_revision set to the previous head | Leader correction; no applied migration is edited |
 | 28 Dec 2026 | Stage E pilot access: shared MCP token plus admin-issued, single-use, project-bound enrollment codes; agent sessions expire after 12 h and can be revoked | Owner correction; per-agent tokens are more setup work and can come later |
 | 28 Dec 2026 | Lease renewal only by `renew_lease` with the current token and fencing epoch; cap 2 h. Idle Cursor is not assumed to send heartbeats | Owner correction |
 | 28 Dec 2026 | Lint and scan are static (run before `terraform init`); the decision gate collects all results | Reading of the owner diagram; owner may correct |
@@ -152,3 +153,17 @@ The owner states that the personal Cursor setup is approved for this use, and th
 - Validation errors return 400 (the global handler), not 422. Tests follow this.
 - Project creator becomes that project's admin. Decided by the assistant with no explicit sign-off; the owner will confirm at Stage C review.
 - Any project member can read the members list. Decided by the assistant with no explicit sign-off; the owner will confirm at Stage C review.
+
+## Lease lifecycle and inventory reconciliation rules (owner direction, 29 Dec 2026, provisional)
+
+Lease rules (detail in `docs/design/database.md`, section "Request and lease lifecycle"):
+- Request state and agent lease are separate. A lease is an agent's right to work on a request now. It is not a request state.
+- Submitted code revisions and their history are never deleted by expiry, release, retry or cleanup.
+- Target behaviour: the coding lease is closed when the diff is persisted and the request reaches `CodeReady`. Current code does not do this yet (the lease stays open after submit). Implementation is assigned to developer-01 after the Stage C bug fixes.
+- An expired lease on a `CodeReady` request never rolls it back to `Pending`. The request stays `CodeReady`, and the revision stays.
+- A correction (`NeedsCorrection` to `Claimed`) always gets a fresh authorized lease with a higher fencing epoch. An old token is refused.
+
+Inventory rules (detail in `.claude/tasks/02d-stage-d-aws-discovery-inventory.md`, section D.4):
+- Three status fields per item, kept separate: source status, deployment status, Terraform ownership status.
+- Identity is the verified cloud resource id plus the Terraform stack and address, within the project, target, account, region and stack scope. Names and tags are hints only.
+- Ambiguous or incomplete evidence gives `unknown` or `not_verified`. `not_deployed` needs a successful scan and no verified match. A failed scan is never proof of absence.

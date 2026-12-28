@@ -18,7 +18,9 @@ The platform knows what exists: what Terraform defines, what is deployed in AWS,
 - **Sanitized output.** The API and MCP return allowlisted attributes only (IDs, names, CIDR, AZ, AMI name and ID, instance profile name). No tags with values beyond `Name`, no account IDs, no ARNs, no user data.
 - **Project and target scope on every read and write.** Discovery runs are per project and per target.
 
-## Schema (migration `0003_discovery`)
+## Schema (migration `0004_discovery`, down_revision `0003_stage_c_settings`)
+
+The Alembic head is `0003_stage_c_settings`, so the earlier name `0003_discovery` is already taken. Do not edit an applied migration.
 
 | Table | Purpose | Key constraints |
 |---|---|---|
@@ -37,7 +39,7 @@ Also: `platform_events` gains `inventory.updated`, `discovery.started`, `discove
 ## D.2 AWS read-only discovery (Boto3)
 
 - [ ] D2-1 `app/integrations/aws_discovery.py`: client factory (session with the region label; role resolution through an interface that returns a `NotConfigured` error until the owner approves configuration).
-- [ ] D2-2 Read-only guard: botocore `before-call` hook refuses operation names not starting with `Describe`, `List` or `Get`.
+- [ ] D2-2 Read-only guard: botocore `before-call` hook refuses any operation not on an explicit per-service allowlist (`ALLOWED_OPERATIONS`, deny by default). A name prefix (`Describe`, `List`, `Get`) is never enough on its own, so secret values, decrypted parameters, object content and key decryption are refused.
 - [ ] D2-3 Collectors: VPCs, subnets, security groups, route tables, AMIs (owned by self and filtered by name pattern), EC2 instances (IDs and tags Name only), IAM instance profiles (names and role names only).
 - [ ] D2-4 Pagination handled for every collector; a partial failure produces `partial` and marks affected items `unverified`, never `deployed`.
 - [ ] D2-5 Tests (moto fixtures): T-D2-01 collectors return the fixture resources; T-D2-02 non-read operation refused by the guard; T-D2-03 pagination with more items than one page; T-D2-04 access denied produces `failed` with `error_code` and no resource row; T-D2-05 no value outside the allowlist is stored.
@@ -61,6 +63,11 @@ Also: `platform_events` gains `inventory.updated`, `discovery.started`, `discove
 
 - [ ] D4-1 Matching uses the identifier stored in the Terraform state metadata when available (not read in this stage: then the match falls back to a tag `Name` value and the item is `unverified` if the tag is ambiguous).
 - [ ] D4-2 Tests: T-D4-01 to T-D4-06, one per row of the table above.
+- [ ] D4-3 Three status fields per item, kept separate: `source_status` (ok, partial, failed, not_run), `deployment_status` (deployed, not_deployed, unknown, not_verified), `ownership_status` (managed, unmanaged, unknown, not_verified). The table above is a summary only.
+- [ ] D4-4 Identity: verified cloud resource id plus Terraform stack and address, within project, target, account, region and stack. Names and tags are hints only. A tag-name match gives at most `not_verified`.
+- [ ] D4-5 `not_deployed` needs all of: source ok, a succeeded AWS scan for that type, reliable identity for the declaration (stack and address plus a verified or state-stored identifier), and sufficient deployment evidence (the scan covers that project, target, account and region). A missing match alone, even after a successful scan, is never `not_deployed`. Without that evidence the result is `not_verified`.
+- [ ] D4-6 Terraform source unavailable or failed: `ownership_status` is `unknown` for AWS items, never `unmanaged`.
+- [ ] D4-7 Ambiguous candidates: `not_verified`, never `deployed`, and not also reported as unmanaged.
 
 ## D.5 Inventory and discovery API
 
