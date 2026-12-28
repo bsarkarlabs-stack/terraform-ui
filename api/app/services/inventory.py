@@ -357,6 +357,51 @@ def target_id_for_key(conn: Connection, ctx: ProjectContext, target_key: str) ->
     return uuid.UUID(str(value)) if value is not None else None
 
 
+def visible_target_id_for_key(conn: Connection, ctx: ProjectContext, target_key: str) -> uuid.UUID | None:
+    """The target of this project with this key, when the caller may read it. None otherwise (never a hint)."""
+    target_id = target_id_for_key(conn, ctx, target_key)
+    if target_id is None:
+        return None
+    visible = visible_target_ids(conn, ctx, "read")
+    if visible is not None and target_id not in visible:
+        return None
+    return target_id
+
+
+# D.6: the selector kinds offered to the forms, and the inventory resource type behind each one.
+SELECTOR_RESOURCE_TYPES: Final[dict[str, str]] = {
+    "ami": "ami",
+    "vpc": "vpc",
+    "subnet": "subnet",
+    "security_group": "security_group",
+    "route_table": "route_table",
+    "instance_profile": "instance_profile",
+}
+
+
+def selector_options(conn: Connection, ctx: ProjectContext, target_id: uuid.UUID, kind: str) -> list[Row[Any]]:
+    """Values for a create form. Only items that exist (deployment `deployed`) and have a known ownership (`managed`
+    or `unmanaged`) are offered. Unverified, not_deployed, pending and unknown items are never offered (D6-2)."""
+    return list(
+        conn.execute(
+            select(
+                inventory_items.c.id,
+                inventory_items.c.identifier,
+                inventory_items.c.name,
+                inventory_items.c.ownership_status,
+            )
+            .where(
+                inventory_items.c.project_id == ctx.project_id,
+                inventory_items.c.target_id == target_id,
+                inventory_items.c.resource_type == SELECTOR_RESOURCE_TYPES[kind],
+                inventory_items.c.deployment_status == "deployed",
+                inventory_items.c.ownership_status.in_(("managed", "unmanaged")),
+            )
+            .order_by(inventory_items.c.identifier)
+        ).all()
+    )
+
+
 _ITEM_COLUMNS: Final = (
     inventory_items.c.id,
     targets.c.key.label("target"),
