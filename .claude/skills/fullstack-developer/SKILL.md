@@ -33,9 +33,10 @@ No live AWS, Git, GitHub or Cursor calls until the owner says so.
 - `web/`: Next.js app (exists)
 - `tests/fixtures/`: HCL and other shared fixtures (exists)
 - `scripts/check-hcl.sh`: Terraform fmt and validate on fixtures (exists)
-- `api/`: FastAPI service (planned, step 2)
-- `db/migrations/`: SQL migrations (planned, step 2)
-- `docker-compose.yml`, `.env.example`: planned, step 2
+- `api/`: FastAPI service (exists; step 2 in progress)
+- `api/migrations/`: Alembic revisions (planned, step 2)
+- `docker-compose.yml`, `.env.example`: exist; Postgres, api and web services
+- `docs/decisions.md`: decisions log (owner decisions go here)
 - `.claude/`: tasks, skills; these are project documents, keep them current
 
 ## Environment on this machine
@@ -117,8 +118,10 @@ No live AWS, Git, GitHub or Cursor calls until the owner says so.
 
 ## Database rules
 
-- Open decision: plain numbered SQL files (`db/migrations/`) or Alembic. Ask the owner before step 2 starts; do not pick silently.
-- Migrations are numbered SQL files in `db/migrations/` (if plain SQL is chosen).
+- Decided (owner, 28 Dec 2026): migrations use Alembic with SQLAlchemy 2.x. Migration scripts live in `api/migrations/`, configured by `api/alembic.ini`. See `docs/decisions.md`.
+- Never edit a revision that has been applied anywhere. Add a new revision instead.
+- Every revision has a working `downgrade()` or an explicit note why it cannot be reversed.
+- Connection string comes from the environment (`DATABASE_URL`), never from `alembic.ini`.
 - Never edit an applied migration.
 - Use parameterized queries or SQLAlchemy.
 - Define appropriate constraints, relationships and indexes.

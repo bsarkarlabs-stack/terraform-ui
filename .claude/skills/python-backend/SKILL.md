@@ -40,10 +40,24 @@ api/
     unit/             # domain and service tests, no network
     contract/         # OpenAPI and response shape tests
     integration/      # DB and HTTP tests (step 2 with Postgres)
+  alembic.ini         # Alembic config; no connection string in this file
+  migrations/         # Alembic env.py and revisions (step 2)
+    env.py            # reads DATABASE_URL from the environment
+    versions/
   requirements.txt
   requirements-dev.txt
-  Dockerfile          # later, step 2
+  Dockerfile
 ```
+
+## Database (SQLAlchemy 2.x + Alembic)
+
+- Decided by the owner: Alembic for migrations, SQLAlchemy 2.x for access (`SQLAlchemy==2.0.59`, `alembic==1.16.5`, `psycopg[binary]==3.2.13`).
+- Use the 2.0 typed style: `Mapped[...]` and `mapped_column(...)` in models; `select()` and `session.execute()`, not the legacy `Query` API.
+- Sessions are created per request through a FastAPI dependency and closed in `finally`. No global session.
+- Transactions: one unit of work per request. Related writes (request plus audit event) commit together or not at all.
+- Models live in `app/db/models.py`; table names are plural snake_case; every table has a primary key, `created_at`, and the constraints that enforce the rules (for example unique request identity, FK to project and target).
+- Migrations are reviewed before they run: `alembic upgrade head` against the local Postgres container, then `alembic downgrade -1` and `upgrade head` again, both must succeed.
+- `alembic check` must report no drift between models and migrations before a commit that touches models.
 
 Rules for layout:
 - Routers never contain rules. Rules live in `domain/` so the browser preview and the API use the same logic (or the same fixtures; see `fullstack-developer`).
@@ -105,4 +119,4 @@ Commands (from repo root, with venv active):
 - Do not import from `app/adapters` into `domain/`.
 - Do not write SQL with string formatting. Use parameters (SQLAlchemy or driver placeholders). See `fullstack-developer` for the migration decision.
 - Do not call AWS, Git or GitHub from tests, or from the mock phase at all.
-- Do not start a database-backed feature until the owner answers the migration decision (plain SQL or Alembic).
+- Do not write SQL migrations by hand in a new file; use `alembic revision` so the chain stays consistent.
