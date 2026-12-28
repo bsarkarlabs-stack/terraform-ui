@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from app.domain.leases import LeaseError
-from app.domain.request_state import RequestState, TransitionError
+from app.domain.request_state import RequestState
 from app.services.request_queue import NOT_IN_SCOPE, RequestQueue, ScopeError
 from app.services.workspace import WorkspaceError
 from app.store.requests import InMemoryRequestStore, demo_records
@@ -124,7 +124,8 @@ def test_submit_moves_to_code_ready_with_changes_from_the_backend(queue: Request
 def test_submit_is_refused_when_not_claimed(queue: RequestQueue, workspaces: FakeWorkspaces) -> None:
     _, token = queue.claim("req-0101", "agent-a")
     queue.submit_code_diff("req-0101", token)
-    with pytest.raises(TransitionError):
+    # LEASE-1: the lease closed at the first submit, so the old token is refused as a stale agent (T-LC-02).
+    with pytest.raises(LeaseError):
         queue.submit_code_diff("req-0101", token)  # CodeReady cannot be submitted again
 
 

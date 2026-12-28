@@ -277,8 +277,11 @@ def collect(now: datetime) -> dict:
 
 def tool_processes() -> list[dict]:
     names = ",".join(f"'{name}'" for name in TOOL_PROCESSES)
+    # Only this project's processes: the command line must name the repository folder or a compose project (sbe-*).
+    # Unrelated processes on the machine are never listed, counted or alerted on.
     script = (
-        f"Get-CimInstance Win32_Process | Where-Object {{ @({names}) -contains $_.Name }} | "
+        f"Get-CimInstance Win32_Process | Where-Object {{ @({names}) -contains $_.Name -and "
+        "($_.CommandLine -match 'terraform-ui' -or $_.CommandLine -match 'sbe-') }} | "
         "ForEach-Object { [pscustomobject]@{ pid = $_.ProcessId; name = $_.Name; "
         "elapsed_min = [math]::Round(((Get-Date) - $_.CreationDate).TotalMinutes, 1) } } | "
         "ConvertTo-Json -Compress"
