@@ -71,6 +71,7 @@ EVENT_TYPES = (
     "agent.connected",
     "agent.closed",
     "agent.lost",
+    "inventory.updated",  # D.8: a discovery run finished; project-scoped, payload has no AWS values
 )
 PAYLOAD_LIMIT_BYTES = 2048
 OPEN_REQUEST_STATES = tuple(s for s in REQUEST_STATES if s not in ("Completed", "Rejected"))

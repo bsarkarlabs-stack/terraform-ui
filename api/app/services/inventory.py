@@ -11,6 +11,10 @@
 - A resource that disappears from AWS is not deleted: sbe_app has no DELETE grant. Its row keeps the observed_run_id
   and observed_at of the last run that saw it, so a stale reference stays visible.
 
+- D.8: start_scheduled_runs starts at most one run per target per slot (unique slot key; see that function). When a
+  run finishes, _finish writes an `inventory.updated` platform event in the same transaction (project-scoped, payload
+  with target key, run id, status and count only). The scheduler thread is app/services/inventory_scheduler.py.
+
 Errors are stored as short codes (NotConfigured, InvalidConfig, InternalError, ...), never as messages.
 """
 
@@ -23,12 +27,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Final
 
-from sqlalchemy import Connection, Engine, Row, select, update
+from sqlalchemy import Connection, Engine, Row, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.auth.rbac import ProjectContext, target_allowed, visible_target_ids
 from app.db.inventory import discovery_runs, inventory_items
-from app.db.schema import aws_accounts, targets
+from app.db.schema import aws_accounts, platform_events, targets
 from app.discovery.reconcile import AwsObservation, AwsScan, ReconciledResource, ReconcileScope, reconcile
 from app.integrations.aws_discovery import (
     AwsDiscoveryResult,
@@ -270,6 +274,95 @@ def _finish(
             .where(discovery_runs.c.id == run_id)
             .values(status=status, error_code=error_code, finished_at=now, item_count=item_count)
         )
+        # D.8: tell the project's live dashboards (SSE) that its inventory changed. Same transaction as the run update,
+        # so the event exists only when the run row says it finished. The payload holds no AWS values.
+        owner = conn.execute(
+            select(discovery_runs.c.project_id, targets.c.key)
+            .join(targets, targets.c.id == discovery_runs.c.target_id)
+            .where(discovery_runs.c.id == run_id)
+        ).one()
+        payload: dict[str, Any] = {
+            "target": owner.key,
+            "run_id": str(run_id),
+            "status": status,
+            "item_count": item_count,
+        }
+        if error_code is not None:
+            payload["error_code"] = error_code
+        conn.execute(
+            insert(platform_events).values(
+                project_id=owner.project_id,
+                event_type="inventory.updated",
+                actor_type="system",
+                actor_id="discovery",
+                payload=payload,
+            )
+        )
+
+
+def slot_number(now: datetime, minutes: int) -> int:
+    """The scheduled slot that `now` falls in. Every process computes the same number for the same instant."""
+    return int(now.timestamp()) // (minutes * 60)
+
+
+def start_scheduled_runs(engine: Engine, now: datetime, minutes: int) -> list[uuid.UUID]:
+    """D.8: one scheduled run per active target with a read role, per slot. Returns the runs this call created.
+
+    The run's idempotency key is `slot:<target id>:<slot number>` and the table has a unique (project, key) constraint,
+    so when two processes race for the same slot exactly one insert succeeds and only that process runs it. minutes 0
+    disables the schedule. Targets without a read role are skipped: there is nothing to scan.
+    """
+    if minutes <= 0:
+        return []
+    slot = slot_number(now, minutes)
+    created: list[uuid.UUID] = []
+    with engine.begin() as conn:
+        rows = conn.execute(
+            select(
+                targets.c.id,
+                targets.c.project_id,
+                targets.c.key,
+                targets.c.region_label,
+                aws_accounts.c.account_ref,
+            )
+            .join(
+                aws_accounts,
+                (aws_accounts.c.id == targets.c.aws_account_id) & (aws_accounts.c.project_id == targets.c.project_id),
+            )
+            .where(targets.c.status == "active", aws_accounts.c.read_role_ref.is_not(None))
+            .order_by(targets.c.project_id, targets.c.key)
+        ).all()
+        for row in rows:
+            run_id = conn.execute(
+                pg_insert(discovery_runs)
+                .values(
+                    project_id=row.project_id,
+                    target_id=row.id,
+                    account_ref=row.account_ref,
+                    region=row.region_label,
+                    kind="aws",
+                    status="running",
+                    idempotency_key=f"slot:{row.id}:{slot}",
+                    requested_by="scheduler",
+                )
+                .on_conflict_do_nothing(constraint="uq_discovery_runs_project_key")
+                .returning(discovery_runs.c.id)
+            ).scalar_one_or_none()
+            if run_id is None:
+                continue  # another process already started this slot for this target
+            record(
+                conn,
+                project_id=row.project_id,
+                actor_type="system",
+                actor_id="scheduler",
+                action="discovery.run.scheduled",
+                outcome="allowed",
+                target_type="target",
+                target_id=row.key,
+                detail={"state": "running"},
+            )
+            created.append(uuid.UUID(str(run_id)))
+    return created
 
 
 _RUN_COLUMNS: Final = (
@@ -419,3 +512,76 @@ _ITEM_COLUMNS: Final = (
     inventory_items.c.observed_run_id,
     inventory_items.c.observed_at,
 )
+
+
+# D.9: what an AI agent may read through the MCP tool get_aws_inventory. Identifiers, names, types, addresses and the
+# three status fields only. Never the attributes (which can hold configuration values), the account reference, the
+# region, or the run ids.
+AGENT_ITEM_FIELDS: Final = (
+    "target",
+    "resource_type",
+    "identifier",
+    "name",
+    "stack",
+    "terraform_address",
+    "source_status",
+    "deployment_status",
+    "ownership_status",
+    "observed_at",
+)
+
+
+def read_inventory_for_agent(
+    conn: Connection,
+    project_id: uuid.UUID,
+    target_id: uuid.UUID,
+    target_key: str,
+    resource_type: str | None,
+) -> list[dict[str, Any]]:
+    """Sanitized inventory for one target. The caller has checked project scope and that the target is not restricted.
+    Writes one `mcp.read` audit row in the same transaction. Only AGENT_ITEM_FIELDS leave this function."""
+    query = (
+        select(
+            inventory_items.c.resource_type,
+            inventory_items.c.identifier,
+            inventory_items.c.name,
+            inventory_items.c.stack,
+            inventory_items.c.terraform_address,
+            inventory_items.c.source_status,
+            inventory_items.c.deployment_status,
+            inventory_items.c.ownership_status,
+            inventory_items.c.observed_at,
+        )
+        .where(inventory_items.c.project_id == project_id, inventory_items.c.target_id == target_id)
+        .order_by(inventory_items.c.resource_type, inventory_items.c.identifier)
+    )
+    if resource_type is not None:
+        query = query.where(inventory_items.c.resource_type == resource_type)
+    rows = conn.execute(query).all()
+    items = [
+        {
+            "target": target_key,
+            "resource_type": row.resource_type,
+            "identifier": row.identifier,
+            "name": row.name,
+            "stack": row.stack,
+            "terraform_address": row.terraform_address,
+            "source_status": row.source_status,
+            "deployment_status": row.deployment_status,
+            "ownership_status": row.ownership_status,
+            "observed_at": row.observed_at.isoformat() if row.observed_at is not None else None,
+        }
+        for row in rows
+    ]
+    record(
+        conn,
+        project_id=project_id,
+        actor_type="agent",
+        actor_id="mcp",
+        action="mcp.read",
+        outcome="allowed",
+        target_type="target",
+        target_id=target_key,
+        detail={"permission": "read", "count": len(items)},
+    )
+    return items

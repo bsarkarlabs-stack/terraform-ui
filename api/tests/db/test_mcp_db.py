@@ -258,8 +258,8 @@ def test_t_b5_09_inventory_and_deployment_results_are_not_configured_yet(
     mcp = _mcp(app_engine, tmp_path, source, [project["slug"]], Clock())
     created = _create(mcp, project["slug"], target["key"], "b509-na-key")
 
-    with pytest.raises(ToolError, match="not configured"):
-        call_tool(mcp, "get_aws_inventory", project_slug=project["slug"], account_label="uat")
+    # D.9: get_aws_inventory is no longer a stub. It reads this target's inventory, which is empty here.
+    assert call_tool(mcp, "get_aws_inventory", project_slug=project["slug"], target_key=target["key"]) == []
     with pytest.raises(ToolError, match="not configured"):
         call_tool(mcp, "get_deployment_result", request_id=created["code"])
 
