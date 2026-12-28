@@ -143,3 +143,8 @@ The owner states that the personal Cursor setup is approved for this use, and th
 - The API runs with one worker (`--workers 1` in `api/Dockerfile`). The in-process lock, the sweep loop and the clone folder logic assume one process.
 - Known limitation: with more than one API process, a clone can still be removed by one process while another process claims the same request. The store compare-and-set and lease fencing protect state, but not the clone folder across processes.
 - Mandatory Stage I task before any production or multi-instance use: move clone removal and claim into a store-owned fencing step, or serialize with a database advisory lock per request, and add a two-process test. Stage I may not close without it.
+
+## Stage C provisional choices (29 Dec 2026, reversible)
+
+- API error shape stays FastAPI's `{"detail"}`. The plan suggested `{error, message}`. The web maps errors by status code and never shows `detail`, so the UI does not depend on it. Change in one place: `api/app` error handling and `web/lib/api/client.ts`.
+- The web calls the API only from the server. No browser-side API address.

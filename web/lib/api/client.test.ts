@@ -1,0 +1,90 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { apiCall, apiGet, apiPost, failureFor, fieldErrors, segment } from "./client";
+import { createRequest } from "./requests";
+import { getProject } from "./projects";
+
+function respond(status: number, body: unknown = null): Response {
+  if (status === 204) return new Response(null, { status });
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("status mapping (C1-1, C8-3)", () => {
+  it.each([
+    [404, { kind: "not_found" }],
+    [403, { kind: "forbidden" }],
+    [401, { kind: "unauthorized" }],
+    [409, { kind: "conflict" }],
+    [500, { kind: "unavailable" }],
+    [503, { kind: "unavailable" }],
+  ])("%i becomes %j", (status, expected) => {
+    expect(failureFor(status, null)).toEqual(expected);
+  });
+
+  it("400 and 422 carry field names only, never the API text", () => {
+    const body = {
+      detail: [{ loc: ["body", "cidr"], msg: "internal validator text", type: "value_error" }],
+    };
+    const result = failureFor(422, body);
+    expect(result).toEqual({ kind: "invalid", fields: { cidr: "Check this value." } });
+    expect(JSON.stringify(result)).not.toContain("internal validator text");
+  });
+
+  it("a plain string detail gives no field list", () => {
+    expect(fieldErrors({ detail: "Request not found" })).toBeNull();
+  });
+});
+
+describe("apiCall", () => {
+  it("returns the data on 200 and never caches", async () => {
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(respond(200, [{ slug: "p1" }]));
+    const result = await apiGet<{ slug: string }[]>("/api/v1/projects");
+    expect(result).toEqual({ ok: true, data: [{ slug: "p1" }] });
+    expect(spy.mock.calls[0][1]?.cache).toBe("no-store");
+  });
+
+  it("a network error is unavailable, with no message", async () => {
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("ECONNREFUSED 10.0.0.5:8000 secret path"));
+    const result = await apiGet("/api/v1/projects");
+    expect(result).toEqual({ ok: false, kind: "unavailable" });
+    expect(JSON.stringify(result)).not.toContain("ECONNREFUSED");
+  });
+
+  it("a non-JSON 200 body is unavailable, not a crash", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("<html>", { status: 200 }));
+    expect(await apiGet("/api/v1/projects")).toEqual({ ok: false, kind: "unavailable" });
+  });
+
+  it("204 returns ok with no data", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(respond(204));
+    expect(await apiCall("POST", "/api/v1/x")).toEqual({ ok: true, data: undefined });
+  });
+});
+
+describe("resource functions", () => {
+  it("encodes the project slug so it cannot change the route", async () => {
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(respond(404, { detail: "nope" }));
+    const result = await getProject("../admin");
+    expect(result).toEqual({ ok: false, kind: "not_found" });
+    expect(String(spy.mock.calls[0][0])).toContain("/api/v1/projects/..%2Fadmin");
+    expect(segment("a/b c")).toBe("a%2Fb%20c");
+  });
+
+  it("sends the Idempotency-Key and a JSON body on create", async () => {
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(respond(201, { code: "req-0500" }));
+    const body = { target_key: "unified-uat", operation: "create" as const, resource_type: "aws_subnet", summary: "s" };
+    await createRequest("proj-demo", body, "key-123");
+    const init = spy.mock.calls[0][1] as RequestInit;
+    expect(init.method).toBe("POST");
+    expect((init.headers as Record<string, string>)["Idempotency-Key"]).toBe("key-123");
+    expect(JSON.parse(init.body as string)).toEqual(body);
+  });
+
+  it("apiPost maps a 409 duplicate to conflict", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(respond(409, { detail: "duplicate" }));
+    expect(await apiPost("/api/v1/x", {})).toEqual({ ok: false, kind: "conflict" });
+  });
+});

@@ -142,6 +142,20 @@ Plan: [.claude/tasks/02b-stage-b-backend.md](.claude/tasks/02b-stage-b-backend.m
 | B.8 Security and audit | Done for Stage B scope | `audit_events` is append-only (trigger, runtime role has no UPDATE or DELETE). Audit rows are written in the same transaction as the state change for claim, lease expiry, release, fail, submit (new revision) and request create, plus denials and refused MCP calls. A test forces the audit insert to fail and checks that the state change rolls back (T-B8-03). Payloads are allowlisted. Secrets are rejected at input and never stored (lease digest only) | T-B1-03, T-B2-05, T-B2-09, T-B3-06, T-B8-01..03, T-B5 refusals pass |
 | B.9 Testing on PostgreSQL | Done | Full suite runs in the Compose `tests` container against PostgreSQL 16 as the runtime role: 188 passed, with ruff format and lint clean and mypy strict clean (46 files). Covered: project and target isolation, concurrent claim with one winner, lease expiry, stale and superseded tokens, retries, restart recovery, SSE replay. Live SSE reconnect is tested over a real uvicorn server (T-B7-05: missed events once after reconnect, then live push without refresh). Sweep concurrency is tested with two sweepers on PostgreSQL (T-B6-10, T-B6-11). Demo-seed and persistent-mode safeguards are tested (test_seed, test_store_mode). Real Cursor tests stay in Stage E | 188 passed |
 
+**Stage C (in progress, not pushed):**
+
+| Sub-stage | Status | What is done | Tests / evidence |
+|---|---|---|---|
+| C.0 Contracts | Done (C0-1); C0-2 types done, contract test not yet; C0-3 not needed yet | [docs/design/api-contract.md](docs/design/api-contract.md): every endpoint the web uses, existing and missing, with status codes. Decision: keep FastAPI `{detail}` error shape, web never shows it (plan had `{error, message}`; recorded as provisional) | Doc review |
+| C.1 Server data layer | Done | `web/lib/api/client.ts` (server-only, timeout, no-store, status to state mapping, raw API text never returned, path segments encoded), `types.ts` (hand-written), `projects.ts`, `requests.ts`, `audit-and-connections.ts`. No page imports them yet | 15 Vitest tests in `client.test.ts`; lint and tsc clean |
+| C.2 Projects | Blocked on owner | C2-1 and C2-2 use `listProjects` and `getProject` (next). C2-3 create project and C2-4 settings save: settings needs `PATCH` (to add), create needs an owner decision | Stop point, see below |
+| C.3 Connections | Not started | Needs `POST` endpoints for AWS account and repository references | |
+| C.4 to C.10 | Not started | | |
+
+**Stop points for the owner (security-sensitive, per the Stage C plan):**
+1. Who may create projects (C2-3). Proposed default: admin role only, in the local test phase.
+2. Who may add members and what roles they can give (C7-2). Proposed default: admin only, roles from the fixed list, no self-add.
+
 **Limitations today:** the dashboard does not yet read the API or the SSE stream (Stage C). Heartbeat does not extend a lease, so long runs need Stage E.16 renewal. Real Cursor connection is not configured (Stage E). The Terraform MCP (HashiCorp) is planned in Stage E.21 and not set up yet. Demo seed: `req-0101` was claimed and submitted during an earlier MCP check, so it shows CodeReady. `req-0202` and `req-0303` are still Pending. `req-0303` is the security-group demo for the Cursor test.
 
 **Blockers:** none for the remaining local work. Production login, company identity provider and real Cursor setup stay with the owner (see docs/decisions.md). The owner review of Stage B happens before any push.
