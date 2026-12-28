@@ -78,11 +78,21 @@ def test_correct_token_initializes_the_sbe_server(monkeypatch: pytest.MonkeyPatc
     assert result["serverInfo"]["name"] == "sbe-infrastructure"
 
 
-def test_only_the_read_only_check_tool_is_exposed(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_only_the_step_4_tools_are_exposed(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Exactly these tools. Inventory, schema and deployment tools are added only with their own tests.
     monkeypatch.setenv("SBE_MCP_TOKEN", TOKEN)
     list_tools = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
     with TestClient(create_app(), base_url=LOCAL_BASE) as client:
         response = _post(client, list_tools, TOKEN)
     assert response.status_code == 200
-    names = [tool["name"] for tool in response.json()["result"]["tools"]]
-    assert names == ["server_status"]
+    names = sorted(tool["name"] for tool in response.json()["result"]["tools"])
+    assert names == sorted(
+        [
+            "server_status",
+            "list_pending_requests",
+            "claim_request",
+            "get_request_configuration",
+            "submit_code_diff",
+            "update_request_status",
+        ]
+    )

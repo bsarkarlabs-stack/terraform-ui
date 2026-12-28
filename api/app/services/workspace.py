@@ -1,0 +1,126 @@
+"""Disposable clone per request (T-2.3, T-2.4, T-2.7). The backend creates and deletes it.
+
+Rules:
+- git runs with list arguments and no shell, so request data can never become a command.
+- A workspace folder is always `<root>/<request-id>`. The id must match a strict pattern, so
+  no path can escape the root.
+- The diff is produced by the backend from the clone (staged, never committed). The agent
+  does not supply the diff or the file list.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+import shutil
+import stat
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+
+logger = logging.getLogger("sbe.workspace")
+
+REQUEST_ID_PATTERN = re.compile(r"^req-[a-z0-9][a-z0-9-]{0,58}$")
+DIFFS_FOLDER = "_diffs"  # starts with "_", so it can never be a request folder
+GIT_TIMEOUT_SECONDS = 120
+MAX_CHANGED_FILES = 200
+
+
+class WorkspaceError(RuntimeError):
+    """Safe to show to the agent. Never contains the source URL or the local path."""
+
+
+def _check_id(request_id: str) -> str:
+    if not REQUEST_ID_PATTERN.fullmatch(request_id):
+        raise WorkspaceError("Request id has an invalid format.")
+    return request_id
+
+
+def _run_git(args: list[str], cwd: Path | None = None) -> str:
+    try:
+        completed = subprocess.run(  # noqa: S603 - list arguments, no shell
+            ["git", *args],  # noqa: S607 - git is found on PATH by design
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=GIT_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise WorkspaceError("Git could not run for this request.") from exc
+    if completed.returncode != 0:
+        # The real git error goes to the platform log only. The agent gets the generic text.
+        logger.error("git %s failed (exit %s): %s", args[0], completed.returncode, completed.stderr.strip())
+        raise WorkspaceError("Git failed for this request. Check the platform log.")
+    return completed.stdout
+
+
+class Workspaces:
+    def __init__(self, root: Path, source_repo: str | None) -> None:
+        self._root = root
+        self._source = source_repo
+
+    @property
+    def root(self) -> Path:
+        return self._root
+
+    def path_for(self, request_id: str) -> Path:
+        return self._root / _check_id(request_id)
+
+    def create(self, request_id: str) -> str:
+        """Clone the source into a fresh folder. Returns the folder name (relative to the root)."""
+        if not self._source or self._source.startswith("-"):
+            raise WorkspaceError("Source repository is not configured on the platform.")
+        path = self.path_for(request_id)
+        self._root.mkdir(parents=True, exist_ok=True)
+        self.remove(request_id)  # a stale folder from an earlier crash is replaced, never reused
+        try:
+            _run_git(["clone", "--depth", "1", "--quiet", "--", self._source, str(path)])
+        except WorkspaceError:
+            self.remove(request_id)  # failure: never leave a half-made clone behind (T2-06)
+            raise
+        return path.name
+
+    def remove(self, request_id: str) -> None:
+        path = self.path_for(request_id)
+        if path.exists():
+            # git marks object files read-only; Windows refuses to delete them unless they are made writable first.
+            shutil.rmtree(path, onexc=_make_writable_and_retry)
+
+    def collect_diff(self, request_id: str) -> tuple[tuple[str, ...], str]:
+        """Stage everything in the clone and read the file list and patch. Nothing is committed."""
+        path = self.path_for(request_id)
+        if not path.is_dir():
+            raise WorkspaceError("Workspace for this request does not exist.")
+        _run_git(["add", "-A"], cwd=path)
+        names = _run_git(["diff", "--cached", "--name-only", "-z"], cwd=path)
+        files = tuple(name for name in names.split("\0") if name)
+        if len(files) > MAX_CHANGED_FILES:
+            raise WorkspaceError(f"Too many changed files (limit {MAX_CHANGED_FILES}).")
+        for name in files:
+            _check_relative(name)
+        patch = _run_git(["diff", "--cached", "--no-color", "--binary"], cwd=path)
+        return files, patch
+
+    def save_diff(self, request_id: str, patch: str) -> str:
+        """Write the patch under _diffs/ and return its file name (the diff reference)."""
+        folder = self._root / DIFFS_FOLDER
+        folder.mkdir(parents=True, exist_ok=True)
+        name = f"{_check_id(request_id)}.patch"
+        (folder / name).write_text(patch, encoding="utf-8")
+        return f"{DIFFS_FOLDER}/{name}"
+
+
+def _make_writable_and_retry(func: Callable[[str], object], path: str, _exc: BaseException) -> None:
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
+
+
+def _check_relative(name: str) -> None:
+    """A changed file must be a plain relative path inside the clone (T2-07)."""
+    parts = Path(name).parts
+    if Path(name).is_absolute() or name.startswith(("/", "\\")) or ".." in parts or ":" in name:
+        raise WorkspaceError("A changed file path points outside the workspace. Submission refused.")
+    if parts and parts[0] == ".git":
+        raise WorkspaceError("Changes inside .git are not allowed. Submission refused.")

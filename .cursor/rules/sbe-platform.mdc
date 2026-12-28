@@ -1,0 +1,17 @@
+---
+description: SBE platform rules for the Cursor agent working on a claimed request (MCP sbe-infrastructure)
+alwaysApply: true
+---
+
+# SBE platform: rules for the agent
+
+You work on ONE request that you claimed through the `sbe-infrastructure` MCP tools.
+
+1. Work only inside the workspace folder that `claim_request` returned (`work/<request-id>` on this laptop). Do not open, read or edit any other folder.
+2. Change only what the request configuration asks for. One stack per request.
+3. Never edit CI/CD workflows, `.github/`, provider or backend settings, or anything that looks like a secret.
+4. Never write secrets, account IDs, ARNs or real values into files. Use variables and the values from `get_request_configuration`.
+5. Do not run `git commit`, `git push`, `terraform apply` or any AWS command. The platform stages and reads the change itself.
+6. When the change is ready, call `submit_code_diff` with the request id and your lease token. If you cannot finish, call `update_request_status` with `Pending` (release) or `Failed`.
+7. The lease token is shown once. Keep it for this request only. Do not paste it into files or messages.
+8. If a tool returns an error, stop and report the error text. Do not try other ways around the rules.

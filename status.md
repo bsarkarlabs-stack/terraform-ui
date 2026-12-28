@@ -115,16 +115,26 @@ Everything else left in phase 02 needs D2 (T1-07, T1-02 through T1-06 for persis
 
 ## Current work: MCP server for Cursor (test loop)
 
-Plan: [.claude/tasks/03-queue-mcp.md](.claude/tasks/03-queue-mcp.md), section "Build plan for the test loop". Order: pure rules, store interface (in-memory), bearer-token MCP endpoint, first tools, clone, Cursor connection (manual).
+Plan: [.claude/tasks/03-queue-mcp.md](.claude/tasks/03-queue-mcp.md), section "Build plan for the test loop".
 
-Done: step 1 (state machine and leases), step 3 (bearer-token endpoint, 6 tests).
-Next: step 4, the first MCP tools (`list_pending_requests`, `claim_request`, `get_request_configuration`, `submit_code_diff`, `update_request_status`), with tests T2-05 and T2-03. Step 4 needs the in-memory store (step 2) first.
+Done in this round, all in the running api container (127.0.0.1:8000):
+- Step 2: store interface and in-memory store (`api/app/store/requests.py`), MOCK demo requests in two projects.
+- Step 4: six tools: `server_status`, `list_pending_requests`, `claim_request`, `get_request_configuration`, `submit_code_diff`, `update_request_status`. Rules live in `api/app/services/request_queue.py`.
+- Step 5: disposable clone per request (`api/app/services/workspace.py`). Source is a LOCAL MOCK repo built by `scripts/make-mock-source.sh`. No GitHub call.
+- Step 6 prep: `.cursor/mcp.json` (token by reference only) and `.cursor/rules/sbe-platform.mdc`.
+- End-to-end check with the official MCP client over HTTP: 401 without token, scope refusal, claim creates `work/req-0101`, release removes it, submit reads the change from the clone, nothing is committed, the agent cannot set `Validated`.
+- Tests: 100 pytest pass; ruff and mypy strict clean.
+
+Still open for this loop:
+- T-2.11 / T2-08: Cursor itself must connect. Needs `SBE_MCP_TOKEN` in the Windows user environment, because Cursor reads `${env:...}` from its own environment, not from `.env`. Owner does this step.
+- T-2.8: diff view in the web (not built).
+- T-2.6: project context, inventory, schema and deployment-result tools (need I-2 and the dynamic catalog).
 
 ## Next step
 
 1. Owner reviews this file, [docs/design/dynamic-catalog.md](docs/design/dynamic-catalog.md) (O-1 to O-5), and [docs/design/auth.md](docs/design/auth.md).
 2. Owner answers the O-points, the D2 questions, and S1, S2, S3 when ready.
-3. After review: the dynamic catalog (T-1.12 to T-1.17) and the MCP step 2 and 4 code start, in that order of phase files.
+3. After review: the dynamic catalog (T-1.12 to T-1.17).
 4. After D2 is answered: write the auth step in the phase file (02), then implement the local-only identity (option D) and the T1-07 tests before any database work.
 
-Local commits not yet pushed: MCP step 3 and the dynamic catalog design (commit below). Push waits for the owner's word.
+Local commits not yet pushed. Push waits for the owner's word.

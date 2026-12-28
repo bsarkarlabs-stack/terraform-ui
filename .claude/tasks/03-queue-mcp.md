@@ -27,27 +27,27 @@ Known limits of this loop: requests live in memory and are lost on restart; iden
 
 ## Tasks
 
-- [ ] T-2.1 Request state machine (Pending, Claimed, CodeReady, NeedsCorrection, Validated, Failed, Completed, Rejected) with allowed transitions in code and tests
-- [ ] T-2.2 Lease: claim returns lease token and expiry; renew; expiry returns request to Pending
-- [ ] T-2.3 Backend creates a disposable clone per request in a temp folder (`~/.sbe-platform/work/<request-id>`); clone path comes from the lease only
-- [ ] T-2.4 Clone deleted on success and on failure (try/finally) and on lease expiry sweep
-- [ ] T-2.5 MCP server mounted in `api` at `/mcp`; bearer token from env var `SBE_MCP_TOKEN`
-- [ ] T-2.6 MCP tools (see skill `mcp-cursor-tools`): list, claim, get configuration, get project context, get inventory, get schema, submit diff, update status, get result
-- [ ] T-2.7 `submit_code_diff` stores the diff as a file reference; does not commit
+- [x] T-2.1 Request state machine (Pending, Claimed, CodeReady, NeedsCorrection, Validated, Failed, Completed, Rejected) with allowed transitions in code and tests
+- [x] T-2.2 Lease: claim returns lease token and expiry; expiry returns request to Pending (renew is in the domain rules, not a tool yet)
+- [x] T-2.3 Backend creates a disposable clone per request at `<SBE_WORK_DIR>/<request-id>` (container: `/var/lib/sbe/work`, bind-mounted to `./work` on the laptop so Cursor can open it). The folder name comes from the lease only; the id must match a strict pattern
+- [x] T-2.4 Clone deleted on release, on Failed, on failed clone, and on lease expiry sweep. Windows read-only git objects are handled. (Clone kept after CodeReady until validation M3 exists.)
+- [x] T-2.5 MCP server mounted in `api` at `/mcp`; bearer token from env var `SBE_MCP_TOKEN`
+- [~] T-2.6 MCP tools: DONE list_pending_requests, claim_request, get_request_configuration, submit_code_diff, update_request_status. NOT YET: get project context, get inventory, get schema, get deployment result (need I-2 and the dynamic catalog)
+- [x] T-2.7 `submit_code_diff` takes no diff from the agent: the backend stages the clone, reads the file list and patch, saves `_diffs/<id>.patch` and returns the reference. Nothing is committed (checked: commit count stays 1)
 - [ ] T-2.8 Diff view in web: file list, before and after, status
-- [ ] T-2.9 Project rules file for Cursor (`.cursor/rules/` in the source repo, or in the platform repo) that tells the agent: edit only the clone, one stack per request, no workflow edits, no secrets
-- [ ] T-2.10 `.cursor/mcp.json` example with `${env:SBE_MCP_TOKEN}` (no token in file)
+- [x] T-2.9 Project rules file for Cursor (`.cursor/rules/` in the source repo, or in the platform repo) that tells the agent: edit only the clone, one stack per request, no workflow edits, no secrets
+- [x] T-2.10 `.cursor/mcp.json` with `Authorization: Bearer ${env:SBE_MCP_TOKEN}` (no token in file)
 - [ ] T-2.11 Manual: Cursor connects to MCP on the installed version (record result; see risk on header auth)
 
 ## Tests
 
-- [ ] T2-01 Claim succeeds; second claim refused until lease expiry
-- [ ] T2-02 Lease expiry returns request to Pending
-- [ ] T2-03 `submit_code_diff` with expired lease refused
+- [x] T2-01 Claim succeeds; second claim refused until lease expiry (unit)
+- [x] T2-02 Lease expiry returns request to Pending (unit, injected clock)
+- [x] T2-03 `submit_code_diff` with expired lease refused (unit)
 - [ ] T2-04 MCP call without token: 401
-- [ ] T2-05 Tool call for another project's request refused
-- [ ] T2-06 Clone removed after success and failure
-- [ ] T2-07 Tools cannot read or write outside the clone path
+- [x] T2-05 Tool call for another project's request refused, same text as unknown id (unit and MCP contract)
+- [x] T2-06 Clone removed on release, failure, and failed clone (MCP contract with a real local git repo)
+- [x] T2-07 Changed-file paths outside the clone and inside .git are refused; request ids cannot form a path (unit)
 - [ ] T2-08 Cursor header auth works on the installed Cursor version (manual)
 - [ ] S-04 Project A user cannot read or claim project B requests
 

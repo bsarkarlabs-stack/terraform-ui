@@ -57,3 +57,11 @@ Each decision is recorded once, with the date and who decided. Changing one need
 
 - Automation repository name (S2)
 - M0 inputs: Terraform source location, UAT account and VPC details (read-only), Cursor plan and data-sharing permission (S3)
+
+## MCP test loop: local work folder, mock source, token location (provisional, 28 Dec 2026)
+
+- Disposable clones live in ./work/<request-id> on the laptop (bind-mounted into the api container). Cursor opens that folder. Git-ignored.
+- The Terraform source for the test loop is a LOCAL MOCK repo built from the fixture by scripts/make-mock-source.sh (.mock-source/, git-ignored). The real SBE source (I-1, Q-C) replaces it by changing SBE_SOURCE_REPO.
+- SBE_MCP_TOKEN lives in the git-ignored .env for now (owner: rotate and move later). Cursor needs it in the Windows user environment, because ${env:...} in .cursor/mcp.json reads Cursor's environment.
+- The request store is in memory with two MOCK requests (SBE_SEED_DEMO=1). Replaced by Postgres with D3.
+- Project scope for the agent: SBE_MCP_PROJECTS (proj-demo). Real per-user identity waits for D2.

@@ -9,6 +9,10 @@ from fastapi.responses import JSONResponse
 
 from app.mcp_server import build_mcp, mcp_lifespan, mount_mcp
 from app.routers import inventory, subnets
+from app.services.request_queue import RequestQueue
+from app.services.workspace import Workspaces
+from app.settings import McpSettings
+from app.store.requests import InMemoryRequestStore, RequestStore, demo_records
 
 
 def docs_enabled() -> bool:
@@ -16,9 +20,18 @@ def docs_enabled() -> bool:
     return os.environ.get("APP_ENV", "production") == "local"
 
 
-def create_app() -> FastAPI:
+def create_app(settings: McpSettings | None = None, store: RequestStore | None = None) -> FastAPI:
     show_docs = docs_enabled()
-    mcp = build_mcp()
+    cfg = settings or McpSettings.from_env()
+    if store is None:
+        store = InMemoryRequestStore(demo_records() if cfg.seed_demo else [])
+    queue = RequestQueue(
+        store=store,
+        workspaces=Workspaces(cfg.work_dir, cfg.source_repo),
+        allowed_projects=cfg.projects,
+        lease_ttl=cfg.lease_ttl,
+    )
+    mcp = build_mcp(queue)
     app = FastAPI(
         title="SBE Terraform Platform API",
         version="0.1.0",
@@ -29,7 +42,7 @@ def create_app() -> FastAPI:
     )
     app.include_router(inventory.router)
     app.include_router(subnets.router)
-    mount_mcp(app, mcp)
+    mount_mcp(app, mcp, cfg.token)
 
     @app.get("/health", tags=["system"])
     def health() -> dict[str, str]:

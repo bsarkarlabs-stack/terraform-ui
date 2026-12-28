@@ -12,8 +12,16 @@ WORKDIR /srv/api
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Non-root runtime user.
-RUN groupadd --system app && useradd --system --gid app --home /srv/api app
+# git clones the Terraform source for each request (disposable clone, step 5 of the MCP test loop).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git \
+ && rm -rf /var/lib/apt/lists/* \
+ && git config --system --add safe.directory /srv/source \
+ && git config --system --add safe.directory /srv/source/.git
+
+# Non-root runtime user. The work folder is where disposable clones live (bind-mounted by compose).
+RUN groupadd --system app && useradd --system --gid app --home /srv/api app \
+ && mkdir -p /var/lib/sbe/work && chown app:app /var/lib/sbe/work
 
 COPY app ./app
 COPY migrations ./migrations

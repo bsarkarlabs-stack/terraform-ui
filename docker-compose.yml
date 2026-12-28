@@ -29,6 +29,17 @@ services:
     environment:
       APP_ENV: local
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      # MCP test loop (local only). The token comes from .env; unset means every MCP call is 401.
+      SBE_MCP_TOKEN: ${SBE_MCP_TOKEN:-}
+      SBE_MCP_PROJECTS: proj-demo
+      SBE_WORK_DIR: /var/lib/sbe/work
+      SBE_SOURCE_REPO: /srv/source
+      SBE_SEED_DEMO: "1"
+    volumes:
+      # Disposable clones appear in ./work/<request-id> on the laptop, so Cursor can open them.
+      - ./work:/var/lib/sbe/work
+      # Local MOCK Terraform source, read-only. Built by scripts/make-mock-source.sh.
+      - ./.mock-source:/srv/source:ro
     ports:
       - "127.0.0.1:8000:8000"
 
