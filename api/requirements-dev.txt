@@ -1,0 +1,6 @@
+# Dev and test dependencies, exact pins. Install after requirements.txt.
+-r requirements.txt
+httpx==0.28.1
+mypy==1.18.2
+pytest==8.4.2
+ruff==0.14.14

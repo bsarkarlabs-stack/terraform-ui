@@ -1,0 +1,4 @@
+# Runtime dependencies, exact pins. Lock-file format is an open owner decision (see fullstack-developer).
+fastapi==0.136.3
+pydantic==2.14.4
+uvicorn==0.38.0

@@ -1,0 +1,73 @@
+from fastapi.testclient import TestClient
+
+from app.main import create_app
+
+client = TestClient(create_app())
+
+GOOD = {
+    "target_id": "unified-uat",
+    "vpc_id": "vpc-mock-01",
+    "subnet_name": "pt-test-private-a",
+    "cidr": "10.10.3.0/24",
+    "az": "mock-az-a",
+    "route_table_id": "rtb-mock-private",
+}
+
+
+def test_health() -> None:
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_targets_list_has_no_account_ids() -> None:
+    response = client.get("/api/v1/targets")
+    assert response.status_code == 200
+    body = response.text
+    assert "account" not in body.lower()
+    assert "arn:" not in body
+
+
+def test_vpcs_for_known_target() -> None:
+    response = client.get("/api/v1/targets/unified-uat/vpcs")
+    assert response.status_code == 200
+    assert response.json()[0]["id"] == "vpc-mock-01"
+
+
+def test_unknown_target_is_404() -> None:
+    assert client.get("/api/v1/targets/nope/vpcs").status_code == 404
+
+
+def test_valid_subnet_returns_200() -> None:
+    response = client.post("/api/v1/subnets/validate", json=GOOD)
+    assert response.status_code == 200
+    assert response.json() == {"valid": True, "errors": {}}
+
+
+def test_t1_02_invalid_cidr_returns_400_with_field_error() -> None:
+    response = client.post("/api/v1/subnets/validate", json=GOOD | {"cidr": "10.11.0.0/24"})
+    assert response.status_code == 400
+    assert "cidr" in response.json()["errors"]
+
+
+def test_t1_05_vpc_is_resolved_from_registry_and_unknown_vpc_is_404() -> None:
+    response = client.post("/api/v1/subnets/validate", json=GOOD | {"vpc_id": "vpc-unknown"})
+    assert response.status_code == 404
+
+
+def test_s05_unknown_field_is_400_not_500() -> None:
+    response = client.post("/api/v1/subnets/validate", json=GOOD | {"account_id": "123"})
+    assert response.status_code == 400
+    assert response.status_code != 500
+
+
+def test_s05_missing_field_is_400_not_500() -> None:
+    body = {k: v for k, v in GOOD.items() if k != "cidr"}
+    response = client.post("/api/v1/subnets/validate", json=body)
+    assert response.status_code == 400
+    assert "cidr" in response.json()["errors"]
+
+
+def test_s05_overlong_name_is_400() -> None:
+    response = client.post("/api/v1/subnets/validate", json=GOOD | {"subnet_name": "x" * 500})
+    assert response.status_code == 400
