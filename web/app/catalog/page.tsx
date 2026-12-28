@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import { TableWrap } from "@/components/ui";
 import { fetchCatalog, type CatalogItem, type CatalogState } from "@/lib/catalog-api";
 import { DISCOVERED_PAGE_SIZE, STATE_LABEL, catalogHref, matchesQuery } from "@/lib/catalog-view";
 
@@ -108,6 +109,7 @@ function CatalogBody({
       {shown.length === 0 ? (
         <p>Nothing to show in this view.</p>
       ) : (
+        <TableWrap caption="Resource types">
         <table>
           <thead>
             <tr>
@@ -129,6 +131,7 @@ function CatalogBody({
             })}
           </tbody>
         </table>
+        </TableWrap>
       )}
     </>
   );
