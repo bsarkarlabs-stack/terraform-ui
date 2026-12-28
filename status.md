@@ -34,6 +34,14 @@ Plan: [PLAN_REVIEW.md](PLAN_REVIEW.md)
 | Soft 404 fix | Unknown `/requests/<id>` returns HTTP 404 with a not-found page | `web/proxy.ts` checks the mock ID list before streaming (Next.js proxy docs: "Producing a response") | `/requests/nope` → 404; known IDs → 200 |
 | Provisional defaults | `web/.nvmrc` = 24; `CLAUDE.md` created | Easy, reversible defaults; marked provisional in docs/decisions.md | files present |
 
+## Waiting for owner review (design written, no code)
+
+| Item | Where | What the owner must answer |
+|---|---|---|
+| D2 login and membership options | [docs/design/auth.md](docs/design/auth.md) | (1) Company identity provider? (2) If not, is GitHub accounts with a manual member list OK? (3) Roles confirmed? (4) Who may approve SBE and production? |
+
+Until D2 is answered: development uses the local-only identity (option D), and nothing is exposed outside localhost.
+
 ## Pending: small, to decide with owner (easy to change later)
 
 | # | Item | Current default | Why not locked |
@@ -71,6 +79,6 @@ Plan: [PLAN_REVIEW.md](PLAN_REVIEW.md)
 
 ## Next step
 
-1. Owner reviews this file.
-2. Owner answers S1, S2, S3 when ready.
-3. D2 (login method) is the next design question before any API work that needs a user.
+1. Owner reviews this file and [docs/design/auth.md](docs/design/auth.md).
+2. Owner answers the D2 questions, and S1, S2, S3 when ready.
+3. After D2 is answered: write the auth step in the phase file (02), then implement the local-only identity (option D) and the T1-07 tests before any database work.
