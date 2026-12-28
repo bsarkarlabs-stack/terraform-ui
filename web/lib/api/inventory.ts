@@ -1,0 +1,65 @@
+// Inventory, discovery runs and selectors (phase 02d, D.10). Server-only: the browser never calls the API directly.
+// The API checks membership, scope and the status rules. This file only calls it and types the answer.
+import { apiGet, segment, type ApiResult } from "./client";
+
+export type InventoryItem = {
+  id: string;
+  target: string;
+  account_ref: string;
+  region: string;
+  stack: string | null;
+  terraform_address: string | null;
+  resource_type: string;
+  identifier: string;
+  name: string | null;
+  source_status: string;
+  deployment_status: string;
+  ownership_status: string;
+  attributes: Record<string, string>;
+  observed_run_id: string;
+  observed_at: string;
+};
+
+export type DiscoveryRun = {
+  id: string;
+  kind: string;
+  target: string;
+  status: string;
+  error_code: string | null;
+  item_count: number;
+  started_at: string;
+  finished_at: string | null;
+};
+
+export type SelectorOption = {
+  id: string;
+  value: string;
+  label: string;
+  ownership_status: string;
+};
+
+export type SelectorPage = { kind: string; target: string; options: SelectorOption[] };
+
+// The query the page sends. Empty strings mean "all". inventoryQuery() in lib/inventory-view.ts builds it.
+export type InventoryQuery = Record<string, string>;
+
+export function listInventory(slug: string, query: InventoryQuery): Promise<ApiResult<{ items: InventoryItem[] }>> {
+  return apiGet<{ items: InventoryItem[] }>(`/api/v1/projects/${segment(slug)}/inventory${toQueryString(query)}`);
+}
+
+export function listDiscoveryRuns(slug: string): Promise<ApiResult<{ runs: DiscoveryRun[] }>> {
+  return apiGet<{ runs: DiscoveryRun[] }>(`/api/v1/projects/${segment(slug)}/discovery/runs`);
+}
+
+export function listSelector(slug: string, targetKey: string, kind: string): Promise<ApiResult<SelectorPage>> {
+  return apiGet<SelectorPage>(
+    `/api/v1/projects/${segment(slug)}/targets/${segment(targetKey)}/selectors/${segment(kind)}`,
+  );
+}
+
+function toQueryString(query: InventoryQuery): string {
+  const parts = Object.entries(query)
+    .filter(([, value]) => value !== "")
+    .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`);
+  return parts.length > 0 ? `?${parts.join("&")}` : "";
+}

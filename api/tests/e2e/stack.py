@@ -34,6 +34,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 COMPOSE_FILES = ["-f", "docker-compose.yml", "-f", "docker-compose.e2e.yml"]
 API_HEALTH_URL = os.environ.get("E2E_API_URL", "http://127.0.0.1:18000").rstrip("/") + "/health"
 SEED_SQL = Path(__file__).with_name("seed_e2e_identities.sql")
+INVENTORY_SQL = Path(__file__).with_name("inventory_fixture.sql")
 OUTAGE_SQL = Path(__file__).with_name("outage_events.sql")
 IDENTITIES = {"requester": "e2e-requester", "auditor": "e2e-auditor", "admin": "e2e-admin"}
 
@@ -140,6 +141,11 @@ def cmd_outage_events(tag: str, count: int) -> None:
     print("outage codes: " + ",".join(codes))
 
 
+def cmd_seed_inventory() -> None:
+    psql(INVENTORY_SQL.read_bytes())
+    print("inventory fixture ready (proj-demo, unified-uat; fixture run, no AWS call)")
+
+
 def cmd_down() -> None:
     run_or_fail(["down"])
     print("sbe-e2e stopped (volumes kept)")
@@ -165,6 +171,7 @@ def main(argv: list[str] | None = None) -> None:
     outage = sub.add_parser("outage-events")
     outage.add_argument("tag", nargs="?", default=random_tag())
     outage.add_argument("count", nargs="?", type=int, default=2)
+    sub.add_parser("seed-inventory")
     sub.add_parser("down")
     sub.add_parser("status")
     args = parser.parse_args(argv)
@@ -179,6 +186,8 @@ def main(argv: list[str] | None = None) -> None:
         cmd_start_api()
     elif args.command == "outage-events":
         cmd_outage_events(args.tag, args.count)
+    elif args.command == "seed-inventory":
+        cmd_seed_inventory()
     elif args.command == "down":
         cmd_down()
     elif args.command == "status":
