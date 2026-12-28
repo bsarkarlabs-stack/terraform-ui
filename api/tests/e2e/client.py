@@ -1,0 +1,235 @@
+"""Test clients for the acceptance stack (Stage C.10). TEST-ONLY.
+
+- ApiClient: REST calls to the e2e API over HTTP (httpx). The identity is the one the running API was started with
+  (SBE_DEV_USER set by stack.py); the client never sends an identity.
+- SimulatedAgent: the simulated Cursor side. It speaks MCP through the `mcp` SDK (streamable HTTP, bearer token)
+  and writes the changes into the workspace folder that the API created on claim. This stands in for Cursor until
+  Stage E. It is labelled "simulated agent (test client)" everywhere it is shown.
+
+Values come from the environment, with the local defaults of the acceptance stack:
+  E2E_API_URL   default http://127.0.0.1:18000
+  E2E_MCP_TOKEN default the fake token of stack.py (SBE_MCP_TOKEN in the e2e API)
+  E2E_WORK_DIR  default <repo>/work (bind-mounted to /var/lib/sbe/work in the API container)
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import uuid
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import httpx
+from mcp import ClientSession
+from mcp.client.streamable_http import streamablehttp_client
+from mcp.types import TextContent
+
+from tests.e2e.stack import LOCAL_DEFAULTS
+
+PROJECT = "proj-demo"
+REPO_ROOT = Path(__file__).resolve().parents[3]
+HOLDER = "e2e-sim-agent"  # letters, digits, dots, dashes, underscores (HOLDER_PATTERN)
+
+
+def api_url() -> str:
+    return os.environ.get("E2E_API_URL", "http://127.0.0.1:18000").rstrip("/")
+
+
+def mcp_token() -> str:
+    return os.environ.get("E2E_MCP_TOKEN", LOCAL_DEFAULTS["SBE_MCP_TOKEN"])
+
+
+def work_dir() -> Path:
+    return Path(os.environ.get("E2E_WORK_DIR", str(REPO_ROOT / "work")))
+
+
+def new_key(prefix: str) -> str:
+    """An Idempotency-Key with 8 to 128 allowed characters, unique per call."""
+    return f"{prefix}-{uuid.uuid4().hex}"
+
+
+def subnet_configuration() -> dict[str, str]:
+    """A valid aws_subnet configuration with a CIDR that is unlikely to repeat (no two open requests may match)."""
+    third = uuid.uuid4().int % 200 + 20
+    return {
+        "vpc_id": "vpc-mock-01",
+        "cidr_block": f"10.{third}.{uuid.uuid4().int % 250}.0/24",
+        "availability_zone": "mock-az-a",
+    }
+
+
+class ApiClient:
+    """REST calls to the e2e API. Raises on a transport error; returns the response for status checks."""
+
+    def __init__(self, base: str | None = None) -> None:
+        self.base = (base or api_url()).rstrip("/")
+        self.http = httpx.Client(base_url=self.base, timeout=30.0)
+
+    def close(self) -> None:
+        self.http.close()
+
+    def _path(self, suffix: str) -> str:
+        return f"/api/v1/projects/{PROJECT}{suffix}"
+
+    def create_request(
+        self,
+        *,
+        summary: str,
+        target_key: str = "unified-uat",
+        configuration: dict[str, Any] | None = None,
+        key: str | None = None,
+    ) -> httpx.Response:
+        body = {
+            "target_key": target_key,
+            "operation": "create",
+            "resource_type": "aws_subnet",
+            "summary": summary,
+            "configuration": configuration or subnet_configuration(),
+        }
+        return self.http.post(self._path("/requests"), json=body, headers={"Idempotency-Key": key or new_key("e2e")})
+
+    def get_request(self, code: str) -> httpx.Response:
+        return self.http.get(self._path(f"/requests/{code}"))
+
+    def list_requests(self, *, state: str | None = None, limit: int = 100) -> httpx.Response:
+        params: dict[str, Any] = {"limit": limit}
+        if state is not None:
+            params["state"] = state
+        return self.http.get(self._path("/requests"), params=params)
+
+    def diff(self, code: str) -> httpx.Response:
+        return self.http.get(self._path(f"/requests/{code}/diff"))
+
+    def audit(self, **params: Any) -> httpx.Response:
+        return self.http.get(self._path("/audit"), params=params)
+
+    def health(self) -> httpx.Response:
+        return self.http.get("/health")
+
+    def events_url(self) -> str:
+        return f"{self.base}{self._path('/events/stream')}"
+
+
+class McpToolError(RuntimeError):
+    """A tool refused the call. The text is the refusal the agent would see."""
+
+
+def _first_text(content: list[Any]) -> str:
+    """The text of the first content block. Refusals and JSON replies are text blocks."""
+    first = content[0] if content else None
+    if isinstance(first, TextContent):
+        return first.text
+    return "tool error"
+
+
+async def _call_tool(name: str, arguments: dict[str, Any]) -> Any:
+    headers = {"Authorization": f"Bearer {mcp_token()}"}
+    async with streamablehttp_client(f"{api_url()}/mcp/", headers=headers) as (read, write, _session_id):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            result = await session.call_tool(name, arguments)
+    if result.isError:
+        raise McpToolError(_first_text(result.content))
+    structured = result.structuredContent
+    if isinstance(structured, dict) and set(structured) == {"result"}:
+        return structured["result"]
+    if isinstance(structured, dict):
+        return structured
+    return json.loads(_first_text(result.content))
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise TypeError(f"expected a JSON object from the tool, got {type(value).__name__}")
+    return value
+
+
+def _as_list(value: object) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        raise TypeError(f"expected a JSON list from the tool, got {type(value).__name__}")
+    return [_as_dict(item) for item in value]
+
+
+class SimulatedAgent:
+    """The simulated Cursor side: MCP calls plus the workspace edits a Cursor IDE would make."""
+
+    def __init__(self, holder: str = HOLDER) -> None:
+        self.holder = holder
+        self.tokens: dict[str, str] = {}
+        self.workspaces: dict[str, str] = {}
+
+    def call(self, name: str, **arguments: Any) -> Any:
+        return asyncio.run(_call_tool(name, arguments))
+
+    def claim(self, code: str) -> dict[str, Any]:
+        claimed = _as_dict(self.call("claim_request", request_id=code, holder=self.holder))
+        self.tokens[code] = str(claimed["lease_token"])
+        self.workspaces[code] = str(claimed["workspace"])
+        return claimed
+
+    def progress(self, code: str, message: str, percent: int | None = None) -> dict[str, Any]:
+        return _as_dict(
+            self.call(
+                "report_progress", request_id=code, lease_token=self.tokens[code], message=message, percent=percent
+            )
+        )
+
+    def edit_workspace(self, code: str, files: Mapping[str, str | None]) -> None:
+        """Write (str) or delete (None) files in the claimed workspace, as the Cursor IDE would. Paths are relative."""
+        root = work_dir() / self.workspaces[code]
+        if not root.is_dir():
+            raise FileNotFoundError(f"workspace folder is not visible on the host: {root}")
+        for relative, content in files.items():
+            target = (root / relative).resolve()
+            if root.resolve() not in target.parents:
+                raise ValueError("edit path escapes the workspace")
+            if content is None:
+                target.unlink(missing_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8", newline="\n")
+
+    def submit_diff(self, code: str) -> dict[str, Any]:
+        return _as_dict(self.call("submit_code_diff", request_id=code, lease_token=self.tokens[code]))
+
+    def fail(self, code: str) -> dict[str, Any]:
+        return _as_dict(
+            self.call("update_request_status", request_id=code, lease_token=self.tokens[code], target_state="Failed")
+        )
+
+    def create_from_cursor(
+        self,
+        *,
+        summary: str,
+        idempotency_key: str,
+        configuration: dict[str, Any] | None = None,
+        target_key: str = "unified-uat",
+    ) -> dict[str, Any]:
+        return _as_dict(
+            self.call(
+                "create_request_from_cursor",
+                project_slug=PROJECT,
+                holder=self.holder,
+                target_key=target_key,
+                operation="create",
+                resource_type="aws_subnet",
+                summary=summary,
+                configuration=configuration or subnet_configuration(),
+                idempotency_key=idempotency_key,
+            )
+        )
+
+    def list_pending(self) -> list[dict[str, Any]]:
+        return _as_list(self.call("list_pending_requests"))
+
+
+def marker_files(code: str) -> dict[str, str]:
+    """The change the simulated agent makes: one new file and one edit. The marker text is checked on the diff page."""
+    return {
+        "e2e/marker.tf": f'# e2e marker {code}\nlocals {{\n  e2e_marker = "{code}"\n}}\n',
+        "main.tf": (Path(REPO_ROOT / "tests/fixtures/hcl/valid-subnet/main.tf").read_text(encoding="utf-8"))
+        + f"\n# e2e marker {code}\n",
+    }

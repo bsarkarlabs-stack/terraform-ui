@@ -1,0 +1,31 @@
+# TEST-ONLY override for the acceptance tests (Stage C.10). Never used by the normal stack.
+#
+#   docker compose -p sbe-e2e -f docker-compose.yml -f docker-compose.e2e.yml up -d --build
+#
+# Use it only with the project name sbe-e2e. Do not run it under the default project (sbe-platform), and never
+# publish ports 3000 or 8000 from it. The driver is api/tests/e2e/stack.py, which sets the environment below.
+#
+# - Host ports: web on 127.0.0.1:13000 and API on 127.0.0.1:18000 (the laptop stack keeps 3000 and 8000).
+# - Test identity: SBE_DEV_USER comes from E2E_DEV_USER, one of the three seeded test logins
+#   (e2e-requester, e2e-auditor, e2e-admin). The application has no bypass: the identity is still the local_test
+#   login that the API resolves on every request, and the login must exist and be an active member.
+#   The identities are created by api/tests/e2e/seed_e2e_identities.sql. They are not production users.
+# - No secrets here. The database and MCP values come from the environment set by stack.py (fake local values).
+services:
+  db:
+    # Test-only: the role-creation hook with LF line endings. The checked-out db/init/10-app-role.sh has CRLF on
+    # this Windows worktree, so Postgres cannot run it (`/bin/sh^M: bad interpreter`), the sbe_app role is never
+    # created, and the API cannot log in. This is the same script (tr -d '\r'), mounted over the same path.
+    volumes:
+      - ./api/tests/e2e/db-init/10-app-role.sh:/docker-entrypoint-initdb.d/10-app-role.sh:ro
+
+  api:
+    environment:
+      SBE_DEV_USER: ${E2E_DEV_USER:-e2e-admin}
+    # !override replaces the base list. Without it Compose would keep the laptop port 8000 published as well.
+    ports: !override
+      - "127.0.0.1:18000:8000"
+
+  web:
+    ports: !override
+      - "127.0.0.1:13000:3000"
