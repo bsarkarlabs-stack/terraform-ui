@@ -5,6 +5,7 @@ Every project route goes through require_project, so unauthorized access is deci
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -22,6 +23,8 @@ class ProjectOut(BaseModel):
     slug: str
     name: str
     role: str
+    description: str = ""
+    policy_label: str = "standard"
 
 
 class TargetOut(BaseModel):
@@ -48,12 +51,27 @@ def list_projects(request: Request, identity: Identity = Depends(current_identit
     engine = runtime_engine(request)
     with engine.connect() as conn:
         rows = conn.execute(
-            select(projects.c.slug, projects.c.name, project_memberships.c.role)
+            select(
+                projects.c.slug,
+                projects.c.name,
+                projects.c.description,
+                projects.c.policy_label,
+                project_memberships.c.role,
+            )
             .join(project_memberships, project_memberships.c.project_id == projects.c.id)
             .where(project_memberships.c.user_id == identity.user_id, projects.c.status == "active")
             .order_by(projects.c.slug)
         ).all()
-    return [ProjectOut(slug=row.slug, name=row.name, role=row.role) for row in rows]
+    return [
+        ProjectOut(
+            slug=row.slug,
+            name=row.name,
+            role=row.role,
+            description=row.description,
+            policy_label=row.policy_label,
+        )
+        for row in rows
+    ]
 
 
 @router.get("/{slug}", response_model=ProjectOut)
@@ -63,8 +81,18 @@ def get_project(
 ) -> ProjectOut:
     engine = runtime_engine(request)
     with engine.connect() as conn:
-        row = conn.execute(select(projects.c.name).where(projects.c.id == ctx.project_id)).one()
-    return ProjectOut(slug=ctx.slug, name=row.name, role=ctx.role)
+        row = conn.execute(
+            select(projects.c.name, projects.c.description, projects.c.policy_label).where(
+                projects.c.id == ctx.project_id
+            )
+        ).one()
+    return ProjectOut(
+        slug=ctx.slug,
+        name=row.name,
+        role=ctx.role,
+        description=row.description,
+        policy_label=row.policy_label,
+    )
 
 
 @router.get("/{slug}/targets", response_model=list[TargetOut])
@@ -95,25 +123,43 @@ def list_targets(
 def list_audit(
     request: Request,
     limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=100000),
+    action: str | None = Query(default=None, max_length=64),
+    outcome: str | None = Query(default=None, max_length=16),
+    request_code: str | None = Query(default=None, max_length=32),
+    since: datetime | None = Query(default=None),
+    until: datetime | None = Query(default=None),
     ctx: ProjectContext = Depends(require_project("read_audit")),
 ) -> list[AuditOut]:
-    """Audit history for the project. Readable by auditors and admins only (owner decision)."""
+    """Audit history for the project, newest first, with filters (C7-3). Readable by auditors and admins only."""
     engine = runtime_engine(request)
+    query = (
+        select(
+            audit_events.c.created_at,
+            audit_events.c.actor_id,
+            audit_events.c.action,
+            audit_events.c.outcome,
+            audit_events.c.target_type,
+            audit_events.c.target_id,
+            audit_events.c.detail,
+        )
+        .where(audit_events.c.project_id == ctx.project_id)
+        .order_by(audit_events.c.id.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    if action is not None:
+        query = query.where(audit_events.c.action == action)
+    if outcome is not None:
+        query = query.where(audit_events.c.outcome == outcome)
+    if request_code is not None:
+        query = query.where(audit_events.c.target_type == "request", audit_events.c.target_id == request_code)
+    if since is not None:
+        query = query.where(audit_events.c.created_at >= since)
+    if until is not None:
+        query = query.where(audit_events.c.created_at <= until)
     with engine.connect() as conn:
-        rows = conn.execute(
-            select(
-                audit_events.c.created_at,
-                audit_events.c.actor_id,
-                audit_events.c.action,
-                audit_events.c.outcome,
-                audit_events.c.target_type,
-                audit_events.c.target_id,
-                audit_events.c.detail,
-            )
-            .where(audit_events.c.project_id == ctx.project_id)
-            .order_by(audit_events.c.id.desc())
-            .limit(limit)
-        ).all()
+        rows = conn.execute(query).all()
     return [
         AuditOut(
             created_at=row.created_at.isoformat(),

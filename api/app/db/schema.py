@@ -14,6 +14,7 @@ from typing import Any, cast
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Column,
     DateTime,
@@ -105,6 +106,8 @@ users = Table(
     Column("login", _str(64), nullable=False, unique=True),
     Column("display_name", _str(120), nullable=False),
     Column("status", _str(16), nullable=False, server_default="active"),
+    # Stage C: only a platform admin may create projects. Not assignable through any API route.
+    Column("platform_admin", Boolean, nullable=False, server_default=text("false")),
     _created(),
     _in("users", "status", STATUS_ACTIVE_DISABLED),
 )
@@ -115,10 +118,13 @@ projects = Table(
     _id(),
     Column("slug", _str(64), nullable=False, unique=True),
     Column("name", _str(120), nullable=False),
+    Column("description", _str(500), nullable=False, server_default=""),
+    Column("policy_label", _str(64), nullable=False, server_default="standard"),
     Column("status", _str(16), nullable=False, server_default="active"),
     _created(),
     Column("updated_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
     _in("projects", "status", ("active", "archived")),
+    CheckConstraint("char_length(policy_label) BETWEEN 1 AND 64", name="ck_projects_policy_label_len"),
 )
 
 project_memberships = Table(

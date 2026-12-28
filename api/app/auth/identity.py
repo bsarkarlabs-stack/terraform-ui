@@ -24,6 +24,8 @@ from app.db.schema import users
 class Identity:
     user_id: uuid.UUID
     login: str
+    # Platform admin may create projects. Read from the database on every request, never from the client.
+    platform_admin: bool = False
 
 
 def runtime_engine(request: Request) -> Engine:
@@ -42,8 +44,14 @@ def current_identity(request: Request) -> Identity:
     engine = runtime_engine(request)
     with engine.connect() as conn:
         row = conn.execute(
-            select(users.c.id, users.c.login, users.c.status).where(users.c.login == settings.dev_user_login)
+            select(users.c.id, users.c.login, users.c.status, users.c.platform_admin).where(
+                users.c.login == settings.dev_user_login
+            )
         ).first()
     if row is None or row.status != "active":
         raise HTTPException(status_code=401, detail="authentication required")
-    return Identity(user_id=uuid.UUID(str(row.id)), login=str(row.login))
+    return Identity(
+        user_id=uuid.UUID(str(row.id)),
+        login=str(row.login),
+        platform_admin=bool(row.platform_admin),
+    )

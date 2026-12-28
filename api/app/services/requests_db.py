@@ -223,9 +223,16 @@ def create_request(
 
 
 def list_requests(
-    conn: Connection, project_id: uuid.UUID, visible_targets: set[uuid.UUID] | None = None
+    conn: Connection,
+    project_id: uuid.UUID,
+    visible_targets: set[uuid.UUID] | None = None,
+    *,
+    state: str | None = None,
+    offset: int = 0,
+    limit: int = 200,
 ) -> list[dict[str, Any]]:
-    """visible_targets None means every target of the project. Otherwise only requests on those targets."""
+    """visible_targets None means every target of the project. Otherwise only requests on those targets.
+    state filters by one state. offset and limit make server-side pages (C4-3)."""
     query = (
         select(
             requests.c.code,
@@ -240,9 +247,12 @@ def list_requests(
         )
         .join(targets, targets.c.id == requests.c.target_id)
         .where(requests.c.project_id == project_id)
-        .order_by(requests.c.created_at.desc())
-        .limit(200)
+        .order_by(requests.c.created_at.desc(), requests.c.code.desc())
+        .offset(offset)
+        .limit(limit)
     )
+    if state is not None:
+        query = query.where(requests.c.state == state)
     if visible_targets is not None:
         query = query.where(requests.c.target_id.in_(list(visible_targets) or [uuid.UUID(int=0)]))
     return [_row_dict(row) for row in conn.execute(query).all()]

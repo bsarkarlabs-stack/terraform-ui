@@ -170,6 +170,56 @@ Tools: Playwright with Microsoft Edge (already used in the review scripts). Test
 - [ ] C9-4 Agent source label: `dashboard`, `cursor_manual`, `simulated_agent`. The simulated label is shown in every place an agent is named.
 - [ ] C10-5 Test T-C15 (dashboard-origin workflow via the simulated MCP client), T-C16 (Cursor-origin workflow via the same client, created by `create_request`), T-C17 (cross-project access blocked on every server route: list, detail, diff, SSE, mutation), T-C18 (diff size limit and redaction).
 
+## Reconciliation (29 Dec 2026, owner request): every requirement mapped to a task
+
+Status key: Done, In progress, Pending (stage), Not started. Each Stage A page has either a Stage C task or an explicit pending-integration state.
+
+### Stage A pages (all 18 plus the catalog and not-found pages)
+
+| Page | Task(s) | Status |
+|---|---|---|
+| Dashboard `/` (KPIs, targets, recent requests, runs) | C4-6 (live KPIs from API), C6-2 (refresh on events) | Not started |
+| Projects `/projects`, overview `/projects/[id]` | C2-1, C2-2, C2-3 (create, platform admin only) | Not started (C2-3 approved 29 Dec) |
+| Project settings `/projects/[id]/settings` | C2-4 (PATCH, persistent name, description, policy label) | API done; UI not started |
+| AWS accounts `/accounts` | C3-1 (list, add reference) | API done; UI not started |
+| Environments `/environments` | C3-3 (targets read-only; admins edit later) | Not started |
+| Resource catalog `/catalog`, `/catalog/[type]`, `/catalog/subnet` | Existing live catalog; prompt builder marked temporary (C4-7) | Connected (keep UI) |
+| New change `/requests/new` | C4-1, C4-2, C4-5 (create and modify forms, persistent submit) | Not started |
+| Change requests `/requests` | C4-3 (paging, state filter), C6 (live) | API done; UI not started |
+| Request detail `/requests/[id]` | C4-4 (configuration, history, lease holder, origin) | API done; UI not started |
+| Diff `/requests/[id]/diff` | C5-1 to C5-3 | API done; UI not started |
+| Plan `/requests/[id]/plan` | "Pending: plan review (M4)" (C9) | Pending (M4) |
+| Inventory `/inventory` | C9-2, C9-3 (pending state, status vocabulary, no rows) | Not started |
+| Deployments `/deployments` | "Pending: GitHub Actions (M5)" (C9) | Pending (M5) |
+| Integrations `/integrations` (MCP, agents, sessions) | C9-4 (agent source labels), agents list from API | Not started |
+| Secrets `/secrets` | "Pending: secret references (later revision)" (C9) | Pending |
+| Users and roles `/users` | C7-1 (members list), C7-2 (add, change role, remove; admin only) | API done; UI not started |
+| Audit `/audit` | C7-3 (filters, paging, 403 state) | API done; UI not started |
+| Not found and error pages | C8-3, C1-3 | Not started |
+
+### Owner requirements (29 Dec)
+
+| Requirement | Covered by |
+|---|---|
+| Dashboard KPIs from the database | C4-6 |
+| Persistent project settings | C2-4 (API done: `PATCH /projects/{slug}`) |
+| Account and repository configuration | C3-1, C3-2 (API done for references; UI pending) |
+| Create and modify resource forms | C4-1 (create), C4-5 (modify by typed reference) |
+| Backend validation | C9-1 (subnet endpoint and generic form errors from the API) |
+| Both request origins (dashboard and Cursor) | Dashboard origin: C4-1 to C4-4. Cursor origin: C10-5 (T-C16, simulated MCP client), origin label in C4-4 and C9-4 |
+| Agent status | C9-4, Integrations page |
+| Code diffs | C5-1 to C5-4 |
+| Audit logs | C7-3 |
+| RBAC | C1-4, C2-3, C7-2 (API enforces every rule; UI only hides controls) |
+| SSE updates | C6-1 to C6-5 |
+
+### New tasks from this reconciliation
+
+- [ ] C4-6 Dashboard KPIs (counts by state, open requests, agent status, last events) from the API. Refresh on SSE events.
+- [ ] C4-7 Make the persistent request workflow the primary path: `/requests/new` submits to the API, and the catalog page links to it. The prompt builder stays on the catalog page, labelled "Temporary: copy a prompt for Cursor". It is not the way a request is created.
+- [ ] C2-5 Create project page (platform admin only; others get the forbidden state, and the button is hidden).
+- [ ] C7-4 Members page: add, change role, remove, with the last-admin rule shown as an error.
+
 ## Dependency order
 
 1. Stage B complete (B.1 to B.9, acceptance tests pass).

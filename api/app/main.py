@@ -15,7 +15,16 @@ from sqlalchemy import Engine
 from app.config import AppSettings, ConfigError
 from app.db.engine import make_engine
 from app.mcp_server import build_mcp, mcp_lifespan, mount_mcp
-from app.routers import catalog, events_api, inventory, platform_api, projects_api, requests_api, subnets
+from app.routers import (
+    catalog,
+    events_api,
+    inventory,
+    platform_api,
+    project_admin_api,
+    projects_api,
+    requests_api,
+    subnets,
+)
 from app.services.activity import ActivityLog
 from app.services.request_queue import RequestQueue
 from app.services.workspace import Workspaces
@@ -107,10 +116,13 @@ def create_app(
     )
     app.state.app_settings = base
     app.state.engine = engine
+    # The work folder holds disposable clones and diff files. Only the diff endpoint reads it (C5-4).
+    app.state.work_root = cfg.work_dir
     app.include_router(inventory.router)
     app.include_router(subnets.router)
     app.include_router(catalog.router)
     app.include_router(projects_api.router)
+    app.include_router(project_admin_api.router)
     app.include_router(requests_api.router)
     app.include_router(platform_api.router)
     app.include_router(events_api.router)

@@ -3,14 +3,19 @@ on a target go through the target-level check (B.2)."""
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 
 from app.auth.identity import runtime_engine
 from app.auth.rbac import ProjectContext, require_project, target_allowed, visible_target_ids
+from app.db.schema import code_revisions, requests
+from app.domain.secret_check import contains_secret
 from app.services.requests_db import create_request, dashboard_actor, get_request, list_requests, target_id_for
+from app.services.workspace import DIFFS_FOLDER
 
 router = APIRouter(prefix="/api/v1/projects/{slug}/requests", tags=["requests"])
 
@@ -48,10 +53,85 @@ class RequestDetailOut(RequestOut):
 
 
 @router.get("", response_model=list[RequestOut])
-def list_all(request: Request, ctx: ProjectContext = Depends(require_project("read"))) -> list[dict[str, Any]]:
+def list_all(
+    request: Request,
+    state: str | None = Query(default=None, max_length=24),
+    offset: int = Query(default=0, ge=0, le=100000),
+    limit: int = Query(default=25, ge=1, le=100),
+    ctx: ProjectContext = Depends(require_project("read")),
+) -> list[dict[str, Any]]:
+    """One page of requests, newest first (C4-3). Hidden targets are filtered out (B.2)."""
     with runtime_engine(request).connect() as conn:
         visible = visible_target_ids(conn, ctx, "read")
-        return list_requests(conn, ctx.project_id, visible)
+        return list_requests(conn, ctx.project_id, visible, state=state, offset=offset, limit=limit)
+
+
+DIFF_LIMIT_BYTES = 200 * 1024
+REDACTED_LINE = "[redacted: this line looks like a secret]"
+
+
+class DiffOut(BaseModel):
+    code: str
+    revision: int | None
+    changed_files: list[str]
+    diff: str
+    truncated: bool
+    redacted_lines: int
+    made_by: str
+
+
+@router.get("/{code}/diff", response_model=DiffOut)
+def diff(request: Request, code: str, ctx: ProjectContext = Depends(require_project("read"))) -> DiffOut:
+    """The latest code revision of a request (C5-1, C5-4, A7).
+
+    Access: the request must be in this project and on a target the caller may read (404 otherwise). The file is
+    read only from the diffs folder, by file name, and the size is capped. Lines that look like secrets are removed
+    before the text leaves the API. The diff was written by the Cursor Agent, never by the platform."""
+    engine = runtime_engine(request)
+    with engine.connect() as conn:
+        get_request(conn, ctx.project_id, code, visible_target_ids(conn, ctx, "read"))  # 404 when hidden
+        revision = conn.execute(
+            select(code_revisions.c.sequence, code_revisions.c.changed_files, code_revisions.c.diff_path)
+            .join(requests, requests.c.id == code_revisions.c.request_id)
+            .where(requests.c.code == code, requests.c.project_id == ctx.project_id)
+            .order_by(code_revisions.c.sequence.desc())
+            .limit(1)
+        ).first()
+    if revision is None:
+        return DiffOut(
+            code=code,
+            revision=None,
+            changed_files=[],
+            diff="",
+            truncated=False,
+            redacted_lines=0,
+            made_by="Cursor Agent",
+        )
+    root = (Path(request.app.state.work_root) / DIFFS_FOLDER).resolve()
+    path = (root / str(revision.diff_path)).resolve()
+    if path.parent != root or not path.is_file():
+        raise HTTPException(status_code=404, detail="not found")
+    with path.open("rb") as handle:
+        raw = handle.read(DIFF_LIMIT_BYTES + 1)
+    truncated = len(raw) > DIFF_LIMIT_BYTES
+    text = raw[:DIFF_LIMIT_BYTES].decode("utf-8", errors="replace")
+    kept: list[str] = []
+    redacted = 0
+    for line in text.splitlines():
+        if contains_secret(line):
+            kept.append(REDACTED_LINE)
+            redacted += 1
+        else:
+            kept.append(line)
+    return DiffOut(
+        code=code,
+        revision=int(revision.sequence),
+        changed_files=[str(name) for name in revision.changed_files],
+        diff="\n".join(kept),
+        truncated=truncated,
+        redacted_lines=redacted,
+        made_by="Cursor Agent",
+    )
 
 
 @router.post("", response_model=RequestOut, status_code=201)

@@ -138,6 +138,8 @@ def _seed_requests(conn: Connection, login: str) -> None:
 
 def seed(conn: Connection, login: str) -> None:
     user_id = _ensure(conn, users, {"login": login, "display_name": "Local owner (test identity)"}, ["login"])
+    # Local development only (seed runs only with APP_ENV=local): the test identity is a platform admin (owner rule).
+    conn.execute(users.update().where(users.c.id == user_id).values(platform_admin=True))
     project_ids: dict[str, uuid.UUID] = {}
     for project in DEMO_PROJECTS:
         project_ids[project["slug"]] = _ensure(conn, projects, dict(project), ["slug"])
