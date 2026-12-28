@@ -23,6 +23,13 @@ Each decision is recorded once, with the date and who decided. Changing one need
 | 2026-12-28 | `CLAUDE.md` created as a short index to status.md and the rules | Owner did not ask for it explicitly; easy to remove |
 | 2026-12-28 | Proxy-based 404 for unknown mock request IDs (`web/proxy.ts`) | Temporary; replaced by an API lookup later |
 
+## Owner statements, recorded for the plan (not yet final decisions)
+
+| Date | Statement | Status |
+|---|---|---|
+| 2026-12-28 | Terraform source clone lives in its own repo (`sbe-terraform-source`) because the source changes for every project | Repo created; import waits for I-1 |
+| 2026-12-28 | The Cursor AI model is chosen by the owner inside Cursor's settings, not in this repo | Owner decision, recorded here only as a rule |
+
 ## Deferred (not decided on purpose; see status.md section "Deferred")
 
 - Python lock file format (pip-tools or uv). Current exact pins are used.

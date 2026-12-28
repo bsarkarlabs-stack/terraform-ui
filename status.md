@@ -41,7 +41,15 @@ Plan: [PLAN_REVIEW.md](PLAN_REVIEW.md)
 
 | Item | Where | What the owner must answer |
 |---|---|---|
-| D2 login and membership options | [docs/design/auth.md](docs/design/auth.md) | (1) Company identity provider? (2) If not, is GitHub accounts with a manual member list OK? (3) Roles confirmed? (4) Who may approve SBE and production? |
+| D2 login and membership | [docs/design/auth.md](docs/design/auth.md) (includes a plain-language explanation) | (1) Company identity provider? (2) If not, GitHub usernames for each person? (3) Membership list per project and target? (4) Two or more SBE/production approvers? (5) Offboarding rule? |
+| Cursor data sharing and plan | [docs/design/cursor-data-sharing.md](docs/design/cursor-data-sharing.md) | Plan type (Teams, Business, Enterprise or personal), Privacy Mode enforced?, SBE client contract allows sending code to AI providers? Model is chosen by the owner inside Cursor, not here. |
+| Database best practice | [docs/design/database.md](docs/design/database.md) | Hosting (local only for now, or managed?), audit retention period, who may read audit events |
+
+## Created this round
+
+| Item | Detail |
+|---|---|
+| Terraform source repo | `bsarkarlabs-stack/sbe-terraform-source` (private, empty). It is the clone source for the platform. The source itself is not imported yet (needs I-1). |
 
 Until D2 is answered: development uses the local-only identity (option D), and nothing is exposed outside localhost.
 

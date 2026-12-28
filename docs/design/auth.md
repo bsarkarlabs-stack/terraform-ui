@@ -1,6 +1,32 @@
 # Design: login and project membership for the portal and API (D2)
 
 Status: options only. No code yet. Waiting for the owner's choice (see "Owner decision needed").
+
+## Simple explanation (in Hindi)
+
+- **Login (पहचान):** सिस्टम पूछता है "आप कौन हैं?" जैसे Google, Microsoft, या GitHub अकाउंट से साइन-इन। इसमें पासवर्ड और MFA कंपनी या GitHub सँभालता है, हम नहीं।
+- **Membership (अधिकार):** सिस्टम पूछता है "आप किस project और किस target पर क्या कर सकते हैं?" यह हमारे database में रहेगा।
+
+उदाहरण (सिर्फ़ समझने के लिए, नाम काल्पनिक):
+
+| व्यक्ति | Project: SBE | Target: unified-uat | Target: client-staging |
+|---|---|---|---|
+| Person A | requester | requester | viewer |
+| Person B | approver | approver | approver |
+| Person C | admin | admin | admin |
+
+- Person A request बना सकता है, approve नहीं कर सकता।
+- SBE client या production के changes के लिए approver की सूची अलग से तय होगी, और requester उसमें नहीं होगा।
+
+## आपसे क्या चाहिए (लॉगिन और membership के लिए, जब आप तय करें)
+
+1. कंपनी का identity provider है या नहीं? (Google Workspace, Microsoft, Okta, या कुछ नहीं)
+2. अगर नहीं है: हर व्यक्ति का GitHub username (ताकि GitHub से साइन-इन हो सके)।
+3. Membership की सूची: हर व्यक्ति, किस project में, किस target पर, कौन सा role। यह सूची repo में न रखें; database या private config में रहेगी।
+4. SBE और production के approvers: कम से कम दो लोग, और वे अपने request खुद approve नहीं कर सकते।
+5. कर्मचारी जाने पर access कैसे हटे (offboarding), इसका नियम।
+
+नोट: personal email या personal data repo में न डालें।
 Scope: who can sign in, and which projects and targets a signed-in user may use.
 Related: test IDs T1-07 (403 on every endpoint for unauthorised users), S-04 (tenant isolation), TEST_PLAN.md section 5.
 
