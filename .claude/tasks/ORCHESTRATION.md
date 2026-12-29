@@ -1,7 +1,8 @@
 # Multi-agent development rules (persistent)
 
-Applies to every stage from now on. The main Claude session is the **leader** and works under the rules of the
-`tech-lead` agent (`.claude/agents/tech-lead.md`). Developers are `developer-01` and `developer-02`
+Applies to every stage from now on. The main Claude session is the **Senior Tech Lead and Project Manager** and works
+under the rules of the `tech-lead` agent (`.claude/agents/tech-lead.md`). Phase Team Leads run their teams under
+`.claude/agents/team-lead-*.md`, `.claude/skills/phase-team-lead/` and `.claude/tasks/TEAMS.md`. Developers are `developer-01` and `developer-02`
 (`.claude/agents/`). Read this file, then the stage phase file, then `status.md`.
 
 ## Roles
@@ -9,8 +10,11 @@ Applies to every stage from now on. The main Claude session is the **leader** an
 - **Leader / tech-lead (main session):** owns architecture compliance and the Stage A to J roadmap
   (`.claude/tasks/`, architecture document). Splits work into independent tasks with file ownership, contracts and
   acceptance criteria. Reviews every developer diff. Resolves integration conflicts. Runs the full regression suite.
-  Updates `status.md`. Only the leader merges into `main`, and only the leader pushes, and only when the owner
-  authorises it.
+  Updates `status.md`. Only the Senior Tech Lead merges into the project integration branch and into `main`, and only
+  the Senior Tech Lead pushes, and only when the owner authorises it.
+- **Phase Team Leads:** review each developer commit, run its gate, and merge approved commits into their phase
+  integration branch (`int/<phase>`). They never merge into the project branch or `main`, and never push. The gate is
+  in `.claude/skills/continuous-integration/SKILL.md`.
 - **developer-01 (frontend):** Next.js UI. Stage D web closure, then Stage E frontend: Cursor connection status, agent
   activity, request progress, diff views. Keeps the real API integration and responsive UI.
 - **developer-02 (backend):** FastAPI, PostgreSQL, MCP tools, Cursor agent lifecycle, workspaces, RBAC and audit.
@@ -51,7 +55,10 @@ Applies to every stage from now on. The main Claude session is the **leader** an
 - `.claude/settings.json` sets `worktree.baseRef` to `head`, so a new worktree starts from the leader's local HEAD
   (the latest local checkpoint), not from `origin/main`. Do not change this to `fresh` while local checkpoints are
   unpushed.
-- Branch names: `agent/dev-01/<topic>` and `agent/dev-02/<topic>`.
+- Branch names: `agent/dev-01/<topic>` and `agent/dev-02/<topic>`. Senior developers use `agent/senior-*/<topic>`.
+- Merge model (29 Dec 2026): developer feature branch, then phase integration branch `int/<phase>` (Phase Team Lead),
+  then project integration branch `int/project` (Senior Tech Lead), then `main` (Senior Tech Lead, owner authorised).
+  Gates are in `.claude/skills/continuous-integration/SKILL.md`.
 - Worktrees live under `.claude/worktrees/` and are git-ignored. Remove a worktree only after its branch is
   integrated or abandoned, and only with `git worktree remove`.
 
