@@ -1,3 +1,4 @@
+import { DiscoveryRunButton } from "@/components/DiscoveryRunButton";
 import { Streamed } from "@/components/Streamed";
 import { UnknownOrForbidden } from "@/components/ApiStates";
 import { Alert, EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
@@ -80,6 +81,12 @@ async function InventoryContent({ searchParams }: { searchParams: SearchParams }
         <Alert key={p.key} tone="warn">
           <strong>Discovery for {p.label}:</strong> {p.discovery.reason} Until a discovery run succeeds for this target, its
           inventory is not complete and nothing here is confirmed against AWS.
+          <DiscoveryRunButton
+            slug={slug}
+            targetKey={p.key}
+            label={p.label}
+            disabled={runList.some((run) => run.target === p.key && run.status === "running")}
+          />
         </Alert>
       ))}
 
