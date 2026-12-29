@@ -1,4 +1,4 @@
-// T-C7 (live-update reconnect, browser part, C6-3 and C6-5). TEST-ONLY. Runs against the sbe-e2e stack (web
+// A8 / C6-5 (live-update reconnect, browser part, with C6-3). TEST-ONLY. Runs against the sbe-e2e stack (web
 // 127.0.0.1:13000, API 127.0.0.1:18000), as the test identity e2e-admin. Not run in this task.
 //
 // Mechanism: Playwright request interception on the dashboard's event stream route, the web proxy /api/events that the
@@ -24,7 +24,7 @@ const isEventStream = (url: URL) => url.pathname === "/api/events";
 const RECONNECTING = /Reconnecting to live updates/;
 const LIVE = "Live updates on";
 
-test("T-C7: a dropped event stream reconnects, catches up on the missed requests, and shows no duplicates", async ({
+test("A8 / C6-5: a dropped event stream reconnects, catches up on the missed requests, and shows no duplicates", async ({
   page,
   request,
 }) => {

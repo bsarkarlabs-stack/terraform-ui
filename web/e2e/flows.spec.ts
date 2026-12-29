@@ -43,11 +43,15 @@ test("T-C1: create a project, change its settings, reload: the values persist", 
 test("T-C3: submit a request from New change; it is in the list within 2 s, with no reload", async ({ page }) => {
   const summary = newSubnetSummary("list");
   await fillSubnetForm(page, summary);
+  // The 2 s budget starts at submit, not at the fresh page load of the list.
+  const submittedAt = Date.now();
   await page.getByRole("button", { name: "Create change request" }).click();
   await page.waitForURL(/\/requests\/req-/);
 
   await page.goto(`/requests?project=${PROJECT}`);
-  await expect(page.getByText(summary)).toBeVisible({ timeout: 2000 });
+  // Playwright treats timeout 0 as no limit, so the remaining budget is never below 1 ms.
+  const remaining = Math.max(1, 2000 - (Date.now() - submittedAt));
+  await expect(page.getByText(summary)).toBeVisible({ timeout: remaining });
 });
 
 test("T-C3: a target with no VPC in its inventory offers none; the selector is disabled, with no typed input", async ({
@@ -65,8 +69,14 @@ test("T-C3: a target with no VPC in its inventory offers none; the selector is d
 test("T-C6: a double click sends one request, not two", async ({ page }) => {
   const summary = newSubnetSummary("double");
   await fillSubnetForm(page, summary);
+  // Each submit is one browser POST to the form's server action on /requests/new. Count them, not only the rows.
+  const submits: string[] = [];
+  page.on("request", (req) => {
+    if (req.method() === "POST" && new URL(req.url()).pathname === "/requests/new") submits.push(req.url());
+  });
   await page.getByRole("button", { name: "Create change request" }).dblclick();
   await page.waitForURL(/\/requests\/req-/);
+  expect(submits, "a double click must send exactly one POST").toHaveLength(1);
 
   await page.goto(`/requests?project=${PROJECT}`);
   await expect(page.getByText(summary)).toHaveCount(1);
