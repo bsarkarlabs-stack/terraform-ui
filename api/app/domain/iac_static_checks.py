@@ -4,15 +4,21 @@ Pure functions: no file reads, no subprocess, no network, no Terraform execution
 files of one stack directory as (path, text) pairs. Each finding names a rule, a repository path, a line number
 and a fixed sentence. A finding never carries the matched text, a value, an expression or a tag.
 
+The one exception is `symlink_findings`, which asks the filesystem about the changed paths with os.lstat (metadata
+only, never file content, never following a link). The caller passes the work folder root.
+
 Line 0 means the finding concerns the file path itself, not a line of text.
 """
 
 from __future__ import annotations
 
+import os
 import posixpath
 import re
+import stat
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import hcl2
@@ -27,9 +33,19 @@ RULE_PROVISIONER = "provisioner-block"
 RULE_EXTERNAL = "external-data-source"
 RULE_ABSOLUTE_PATH = "absolute-path"
 RULE_PATH_OUTSIDE = "path-outside-stack"
+RULE_FILE_TYPE = "file-type"
+RULE_FILE_SIZE = "file-size"
+RULE_SYMLINK = "symlink"
 RULE_ACCOUNT_ID = "aws-account-id"
 RULE_ARN = "aws-arn"
 RULE_SECRET = "secret-value"  # noqa: S105 - a rule name, not a credential
+
+# Per-file limit: 200 KB, the diff size limit of Stage C (02c C5-1, docs/design/api-contract.md). Phase 02f names
+# no separate number, so the Stage C limit applies to each changed file. A file over the limit is refused without
+# its content being parsed.
+MAX_FILE_BYTES = 200 * 1024
+ALLOWED_SUFFIXES = (".tf", ".tfvars.example")
+_WINDOWS_REPARSE_POINT = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT: junctions and other reparse points
 
 _DRIVE = re.compile(r"[A-Za-z]:")
 _SEGMENT = re.compile(r"[A-Za-z0-9._-]+")
@@ -67,8 +83,52 @@ def check_stack_files(stack_dir: str, files: Sequence[ChangedFile]) -> list[Find
     findings: list[Finding] = []
     for changed in sorted(files, key=lambda item: item.path):
         findings.extend(_path_findings(stack, changed.path))
+        findings.extend(_type_findings(changed.path))
+        if len(changed.text.encode("utf-8", errors="replace")) > MAX_FILE_BYTES:
+            findings.append(Finding(RULE_FILE_SIZE, changed.path, 0, "file is over the per-file size limit"))
+            continue
         findings.extend(_content_findings(changed.path, changed.text))
     return sorted(findings, key=lambda item: (item.path, item.line, item.rule, item.message))
+
+
+def symlink_findings(root: Path, paths: Sequence[str]) -> list[Finding]:
+    """Refuse changed paths that are symbolic links (or reparse points) on disk, checked with os.lstat.
+
+    Each path is walked from `root`, component by component, so a link in a parent folder is also refused. The
+    link is never followed and no file content is read. A path that does not exist on disk (deleted in the change)
+    has no link to report. A path with a leave-the-folder or absolute form is left to `check_stack_files`.
+    """
+    findings: list[Finding] = []
+    for path in sorted(set(paths)):
+        if _is_absolute(path) or "\\" in path or any(part in ("", ".", "..") for part in path.split("/")):
+            continue
+        current = root
+        for part in PurePosixPath(path).parts:
+            current = current / part
+            try:
+                info = os.lstat(current)
+            except (FileNotFoundError, NotADirectoryError):
+                break
+            except OSError:
+                findings.append(Finding(RULE_SYMLINK, path, 0, "path could not be checked on disk; refused"))
+                break
+            if _is_link_or_reparse(info):
+                findings.append(Finding(RULE_SYMLINK, path, 0, "path is a symbolic link or passes through one"))
+                break
+    return findings
+
+
+def _is_link_or_reparse(info: os.stat_result) -> bool:
+    attributes = getattr(info, "st_file_attributes", None)  # set on Windows only
+    return stat.S_ISLNK(info.st_mode) or bool(attributes is not None and attributes & _WINDOWS_REPARSE_POINT)
+
+
+def _type_findings(path: str) -> list[Finding]:
+    name = re.split(r"[\\/]", path)[-1]
+    for suffix in ALLOWED_SUFFIXES:
+        if name.endswith(suffix) and len(name) > len(suffix):
+            return []
+    return [Finding(RULE_FILE_TYPE, path, 0, "file type not allowed; only .tf and .tfvars.example may change")]
 
 
 def _clean_stack_dir(stack_dir: str) -> str:
