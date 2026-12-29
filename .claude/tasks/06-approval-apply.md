@@ -37,7 +37,7 @@ Blocked by: M4 exit check, security review, and explicit owner sign-off to make 
 - [ ] T5-11 Audit entry complete
 - [ ] T5-12 Second apply queued; first not cancelled
 - [ ] S-03 Dependency scan on api and web
-- [ ] S-04 Tenant isolation re-tested
+- [ ] S-06 Tenant isolation re-tested
 
 ## Done when
 
