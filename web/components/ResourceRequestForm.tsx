@@ -110,7 +110,7 @@ export function ResourceRequestForm({ form }: { form: ResourceForm }) {
           );
         })}
         <button type="button" disabled>
-          Create request (waits for the database step, D3)
+          Create request (not connected yet)
         </button>
       </form>
 
