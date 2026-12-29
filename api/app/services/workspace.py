@@ -121,7 +121,9 @@ class Workspaces:
 
 
 def _make_writable_and_retry(func: Callable[[str], object], path: str, _exc: BaseException) -> None:
-    os.chmod(path, stat.S_IWRITE)
+    # Add the owner write bit and keep every other bit. A plain S_IWRITE would drop read and
+    # execute on Linux, so the retry could not list the folder ("Permission denied" on .git).
+    os.chmod(path, os.stat(path).st_mode | stat.S_IWRITE)
     func(path)
 
 

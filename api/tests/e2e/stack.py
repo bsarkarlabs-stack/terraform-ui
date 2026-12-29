@@ -49,8 +49,10 @@ LOCAL_DEFAULTS = {
 
 def compose_env(identity: str | None = None) -> dict[str, str]:
     env = dict(os.environ)
+    # Always use the fake local values. Never inherit host secrets such as a real
+    # SBE_MCP_TOKEN from the Windows user environment or .env (that broke the MCP calls).
     for key, value in LOCAL_DEFAULTS.items():
-        env.setdefault(key, value)
+        env[key] = value
     if identity is not None:
         env["E2E_DEV_USER"] = IDENTITIES[identity]
     return env
