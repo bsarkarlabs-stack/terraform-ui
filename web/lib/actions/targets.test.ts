@@ -76,13 +76,34 @@ describe("createTargetAction (GAP-2)", () => {
     });
   });
 
-  it("shows the fixed conflict wording on a duplicate", async () => {
+  it("shows the form-level duplicate wording on a conflict, with no field marked", async () => {
     vi.mocked(postTarget).mockResolvedValue({ ok: false, kind: "conflict" });
     expect(await createTargetAction(target)).toEqual({
       ok: false,
-      message:
-        "The platform refused this change: it conflicts with the current state (the last project admin cannot be removed or demoted, or the name is already used).",
+      message: "An environment target with this name already exists in this project. Choose another name.",
       fields: {},
+    });
+  });
+
+  it("shows the role wording when the caller is not a project admin (permission state)", async () => {
+    vi.mocked(postTarget).mockResolvedValue({ ok: false, kind: "forbidden" });
+    expect(await createTargetAction(target)).toEqual({
+      ok: false,
+      message: "Your role in this project does not allow adding an environment target.",
+      fields: {},
+    });
+  });
+
+  it("shows the API's field errors next to their fields, under one form message", async () => {
+    vi.mocked(postTarget).mockResolvedValue({
+      ok: false,
+      kind: "invalid",
+      fields: { region_label: "Check this value.", environment: "Check this value." },
+    });
+    expect(await createTargetAction(target)).toEqual({
+      ok: false,
+      message: "The platform did not accept these values.",
+      fields: { region_label: "Check this value.", environment: "Check this value." },
     });
   });
 
@@ -151,6 +172,37 @@ describe("createStackAction (GAP-2)", () => {
       ok: false,
       message: "Your role in this project does not allow adding a stack.",
       fields: {},
+    });
+  });
+
+  it("shows the form-level duplicate wording when the stack already exists in the project", async () => {
+    vi.mocked(postStack).mockResolvedValue({ ok: false, kind: "conflict" });
+    expect(await createStackAction(stack)).toEqual({
+      ok: false,
+      message: "A stack for this environment target and folder already exists in this project.",
+      fields: {},
+    });
+  });
+
+  it("shows the fixed wording for a server error on a stack, never the API text", async () => {
+    vi.mocked(postStack).mockResolvedValue({ ok: false, kind: "unavailable" });
+    expect(await createStackAction(stack)).toEqual({
+      ok: false,
+      message: "The change could not be saved. Try again in a moment.",
+      fields: {},
+    });
+  });
+
+  it("shows the API field error on target_key when the chosen target is unknown", async () => {
+    vi.mocked(postStack).mockResolvedValue({
+      ok: false,
+      kind: "invalid",
+      fields: { target_key: "Check this value." },
+    });
+    expect(await createStackAction(stack)).toEqual({
+      ok: false,
+      message: "The platform did not accept these values.",
+      fields: { target_key: "Check this value." },
     });
   });
 });

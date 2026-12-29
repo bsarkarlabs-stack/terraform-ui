@@ -22,12 +22,14 @@ export type StackIn = {
 
 export type StackOut = { target_key: string; source_dir: string; status: string };
 
-// Project admin only. The API refuses everyone else with 403.
+// GAP-1 call site: POST /api/v1/projects/{slug}/targets. Project admin only (403 for everyone else). Field errors come
+// back as FastAPI 422 lists, a single-field refusal as {"detail": {"field", "reason"}}, a duplicate as 409.
 export function postTarget(slug: string, body: TargetIn): Promise<ApiResult<TargetOut>> {
   return apiPost<TargetOut>(`/api/v1/projects/${segment(slug)}/targets`, body);
 }
 
-// Project admin only. The API refuses a folder that is not in the verified source.
+// GAP-1 call site: POST /api/v1/projects/{slug}/stacks. Project admin only (403 for everyone else). The API refuses a
+// folder that is not in the verified source (a single-field refusal on source_dir) and a duplicate as 409.
 export function postStack(slug: string, body: StackIn): Promise<ApiResult<StackOut>> {
   return apiPost<StackOut>(`/api/v1/projects/${segment(slug)}/stacks`, body);
 }

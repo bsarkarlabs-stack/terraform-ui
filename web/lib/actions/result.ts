@@ -9,10 +9,12 @@ export function fail(message: string, fields: Record<string, string> = {}): Mana
 }
 
 // Maps an API failure to a fixed message. A business-rule refusal shows the API's own reason text (GAP-3), so the
-// form and the API say the same thing. Every other failure keeps the fixed wording.
-export function explainFailure(failure: ApiFailure, what: string): ManageResult {
+// form and the API say the same thing. Every other failure keeps the fixed wording. A form that has its own duplicate
+// wording (GAP-2 targets and stacks) passes it as `conflictText`; the general conflict wording is the default.
+export function explainFailure(failure: ApiFailure, what: string, conflictText?: string): ManageResult {
   if (failure.kind === "forbidden") return fail(`Your role in this project does not allow ${what}.`);
   if (failure.kind === "not_found") return fail("This project is not available to you.");
+  if (failure.kind === "conflict" && conflictText) return fail(conflictText);
   if (failure.kind === "conflict") {
     return fail(
       "The platform refused this change: it conflicts with the current state (the last project admin cannot be removed or demoted, or the name is already used).",
