@@ -20,6 +20,7 @@ Compose child process when they are not already set. Nothing is written to a fil
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import secrets
@@ -31,6 +32,9 @@ from pathlib import Path
 
 PROJECT = "sbe-e2e"
 REPO_ROOT = Path(__file__).resolve().parents[3]
+# Container paths of the two host folders the API mounts (docker-compose.yml). The check below compares them.
+API_WORK_DEST = "/var/lib/sbe/work"
+API_SOURCE_DEST = "/srv/source"
 COMPOSE_FILES = ["-f", "docker-compose.yml", "-f", "docker-compose.e2e.yml"]
 API_HEALTH_URL = os.environ.get("E2E_API_URL", "http://127.0.0.1:18000").rstrip("/") + "/health"
 SEED_SQL = Path(__file__).with_name("seed_e2e_identities.sql")
@@ -196,6 +200,59 @@ def _load_e2e_sql(command: str, sql_path: Path) -> None:
     print(f"{command}: applied to compose project {project}")
 
 
+def expected_api_mounts(work: Path | None = None) -> dict[str, Path]:
+    """The host folders this worktree expects the API container to mount (work/ and .mock-source/)."""
+    return {API_WORK_DEST: work or REPO_ROOT / "work", API_SOURCE_DEST: REPO_ROOT / ".mock-source"}
+
+
+def _same_host_path(actual: str, expected: Path) -> bool:
+    return os.path.normcase(os.path.normpath(actual)) == os.path.normcase(os.path.normpath(str(expected)))
+
+
+def mount_mismatches(mounts: list[dict[str, str]], expected: dict[str, Path]) -> list[str]:
+    """Pure check: one problem line for each expected container path that is missing or mounted from elsewhere."""
+    found = {str(mount.get("Destination", "")): str(mount.get("Source", "")) for mount in mounts}
+    problems: list[str] = []
+    for destination, path in expected.items():
+        if destination not in found:
+            problems.append(f"{destination} is not mounted (expected {path})")
+        elif not _same_host_path(found[destination], path):
+            problems.append(f"{destination} is mounted from {found[destination]}, this worktree expects {path}")
+    return problems
+
+
+def api_container_mounts() -> list[dict[str, str]]:
+    """The mounts of the running sbe-e2e API container, read with docker inspect (no change to the stack)."""
+    ids = compose(["ps", "-q", "api"]).stdout.decode("utf-8", errors="replace").split()
+    if not ids:
+        raise SystemExit("the sbe-e2e API container is not running: start the stack with stack.py up")
+    done = subprocess.run(  # noqa: S603 - fixed argument list, no shell
+        ["docker", "inspect", ids[0]],  # noqa: S607 - docker from PATH, as in compose()
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    if done.returncode != 0:
+        raise SystemExit(f"docker inspect failed with exit code {done.returncode}")
+    return list(json.loads(done.stdout)[0].get("Mounts", []))
+
+
+def check_api_mounts(work: Path | None = None) -> None:
+    """Refuse when the running API mounts work/ or .mock-source from another worktree (the stack is not this one)."""
+    problems = mount_mismatches(api_container_mounts(), expected_api_mounts(work))
+    if problems:
+        detail = "; ".join(problems)
+        raise SystemExit(
+            f"sbe-e2e API mounts do not match this worktree: {detail}. "
+            "Run `python -m tests.e2e.stack identity <name>` (or up) from this worktree before the acceptance run."
+        )
+
+
+def cmd_check_mounts() -> None:
+    check_api_mounts()
+    print("sbe-e2e API mounts match this worktree")
+
+
 def cmd_down() -> None:
     run_or_fail(["down"])
     print("sbe-e2e stopped (volumes kept)")
@@ -225,6 +282,7 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("status")
     sub.add_parser("seed-inventory")
     sub.add_parser("reset-discovery")
+    sub.add_parser("check-mounts")
     args = parser.parse_args(argv)
 
     if args.command == "up":
@@ -245,6 +303,8 @@ def main(argv: list[str] | None = None) -> None:
         cmd_seed_inventory()
     elif args.command == "reset-discovery":
         cmd_reset_discovery()
+    elif args.command == "check-mounts":
+        cmd_check_mounts()
 
 
 if __name__ == "__main__":
