@@ -18,7 +18,8 @@ test("T-D10-03: a selector offers only the inventory values, and no typed input 
   const selector = await request.get(`${API_URL}/api/v1/projects/${PROJECT}/targets/unified-uat/selectors/vpc`);
   expect(selector.status()).toBe(200);
   const apiValues = (await selector.json()).options.map((o: { value: string }) => o.value).sort();
-  expect(apiValues).toEqual(["vpc-e2e-shared"]);
+  // The seeded managed test VPC (vpc-mock-01, owner decision) is offered next to the unmanaged shared VPC.
+  expect(apiValues).toEqual(["vpc-e2e-shared", "vpc-mock-01"]);
 
   const response = await page.goto(`/requests/new?project=${PROJECT}&target=unified-uat&type=aws_subnet`);
   expect(response?.status()).toBe(200);
