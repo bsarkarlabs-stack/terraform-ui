@@ -38,8 +38,9 @@ class McpSettings:
     source_repo: str | None
     lease_ttl: timedelta
     seed_demo: bool
-    lease_max: timedelta
-    session_ttl: timedelta
+    # Defaults keep existing direct constructions (tests, tools) valid; from_env reads the real values.
+    lease_max: timedelta = timedelta(hours=2)
+    session_ttl: timedelta = timedelta(hours=12)
 
     @classmethod
     def from_env(cls) -> McpSettings:

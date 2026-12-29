@@ -101,5 +101,7 @@ def test_exposed_tools_are_exactly_the_reviewed_set(monkeypatch: pytest.MonkeyPa
             "create_request_from_cursor",
             "get_aws_inventory",
             "get_deployment_result",
+            "register_agent",  # Stage E (E.1, E.12): enrollment code in, session credential out
+            "renew_lease",  # Stage E (E.16): session credential and lease proof in, expiry out
         ]
     )
