@@ -121,7 +121,12 @@ def test_t_b7_03_stream_sends_missed_events_then_stops_at_the_poll_limit(app_eng
         return [
             frame
             async for frame in stream_events(
-                app_engine, admin_context(project), after, poll_seconds=0.001, keepalive_seconds=60, max_polls=2
+                app_engine,
+                admin_context(app_engine, project),
+                after,
+                poll_seconds=0.001,
+                keepalive_seconds=60,
+                max_polls=2,
             )
         ]
 
