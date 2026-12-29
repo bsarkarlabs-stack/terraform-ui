@@ -16,7 +16,16 @@ from sqlalchemy import select
 from app.auth.identity import runtime_engine
 from app.auth.rbac import ProjectContext, require_project
 from app.config import AppSettings
-from app.db.schema import agent_sessions, agents, aws_accounts, repository_connections
+from app.db.schema import (
+    agent_sessions,
+    agents,
+    aws_accounts,
+    job_attempts,
+    jobs,
+    leases,
+    repository_connections,
+    requests,
+)
 
 router = APIRouter(prefix="/api/v1/projects/{slug}", tags=["platform"])
 
@@ -27,6 +36,11 @@ class AgentOut(BaseModel):
     session_status: str
     last_heartbeat_at: str
     heartbeat_fresh: bool
+    # Stage E, for the web's Busy and Failed states. busy: the agent holds an active lease (released_at is NULL).
+    # last_attempt_failed: the agent's most recent job attempt ended with status failed. Never a lease token.
+    busy: bool
+    active_request_code: str | None
+    last_attempt_failed: bool
 
 
 class AwsAccountOut(BaseModel):
@@ -64,9 +78,36 @@ def list_agents(request: Request, ctx: ProjectContext = Depends(require_project(
             .where(agents.c.project_id == ctx.project_id)
             .order_by(agents.c.name)
         ).all()
+        # Busy: the agent's active lease, by agent name. A lease belongs to a session of the agent.
+        active = conn.execute(
+            select(agents.c.name, requests.c.code)
+            .select_from(
+                leases.join(agent_sessions, agent_sessions.c.id == leases.c.agent_session_id)
+                .join(agents, agents.c.id == agent_sessions.c.agent_id)
+                .join(requests, requests.c.id == leases.c.request_id)
+            )
+            .where(agents.c.project_id == ctx.project_id, leases.c.released_at.is_(None))
+        ).all()
+        # Last attempt: the most recent job attempt of each agent (by start time). A failed attempt is recorded on its
+        # job: the store ends a failed claim's attempt as released or expired and sets the job to failed.
+        attempts = conn.execute(
+            select(agents.c.name, jobs.c.status.label("job_status"))
+            .select_from(
+                job_attempts.join(agent_sessions, agent_sessions.c.id == job_attempts.c.agent_session_id)
+                .join(agents, agents.c.id == agent_sessions.c.agent_id)
+                .join(jobs, jobs.c.id == job_attempts.c.job_id)
+            )
+            .where(agents.c.project_id == ctx.project_id)
+            .order_by(job_attempts.c.started_at.desc())
+        ).all()
+    busy_code = {row.name: row.code for row in active}
+    last_status: dict[str, str] = {}
+    for attempt in attempts:
+        last_status.setdefault(attempt.name, attempt.job_status)
     out: list[dict[str, Any]] = []
     for row in rows:
         fresh = (now - row.last_heartbeat_at) <= settings.heartbeat_timeout
+        code = busy_code.get(row.name)
         out.append(
             {
                 "name": row.name,
@@ -74,6 +115,9 @@ def list_agents(request: Request, ctx: ProjectContext = Depends(require_project(
                 "session_status": row.session_status,
                 "last_heartbeat_at": row.last_heartbeat_at.isoformat(),
                 "heartbeat_fresh": bool(fresh),
+                "busy": code is not None,
+                "active_request_code": code,
+                "last_attempt_failed": last_status.get(row.name) == "failed",
             }
         )
     return out
