@@ -125,3 +125,35 @@ inventory_items = Table(
     _in("inventory_items", "ownership_status", OWNERSHIP_STATUSES),
     Index("ix_inventory_items_project_target", "project_id", "target_id"),
 )
+
+# D.7: a modify request references an existing resource by an inventory item of the same project and target. The
+# reference is its own row (requests is not changed): the item id and the discovery run that observed the item, so a
+# stale reference stays visible after later runs. One reference per request.
+request_inventory_refs = Table(
+    "request_inventory_refs",
+    metadata,
+    _id(),
+    _project(),
+    Column("request_id", cast(Any, Uuid), nullable=False),
+    Column("target_id", cast(Any, Uuid), nullable=False),
+    Column("item_id", cast(Any, Uuid), nullable=False),
+    Column("observed_run_id", cast(Any, Uuid), nullable=False),
+    _created(),
+    ForeignKeyConstraint(
+        ["request_id", "project_id"], ["requests.id", "requests.project_id"], name="fk_request_inventory_refs_request"
+    ),
+    ForeignKeyConstraint(
+        ["target_id", "project_id"], ["targets.id", "targets.project_id"], name="fk_request_inventory_refs_target"
+    ),
+    ForeignKeyConstraint(
+        ["item_id", "project_id"],
+        ["inventory_items.id", "inventory_items.project_id"],
+        name="fk_request_inventory_refs_item",
+    ),
+    ForeignKeyConstraint(
+        ["observed_run_id", "project_id"],
+        ["discovery_runs.id", "discovery_runs.project_id"],
+        name="fk_request_inventory_refs_run",
+    ),
+    UniqueConstraint("request_id", "project_id", name="uq_request_inventory_refs_request"),
+)
