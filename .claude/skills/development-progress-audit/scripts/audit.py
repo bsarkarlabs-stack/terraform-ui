@@ -32,6 +32,14 @@ BLOCKED_MINUTES = 20
 LONG_RUN_MINUTES = 60
 RETRY_LIMIT = 3
 COOLDOWN_MINUTES = 30
+WSL_TIMEOUT_SECONDS = 120
+PROCESS_TIMEOUT_SECONDS = 120
+MAX_READ_BYTES = 1024 * 1024  # every file this script reads is capped at this size
+CYCLE_LOG_KEEP = 2000  # cycles.log keeps only its newest lines
+CYCLE_LOG_MAX_BYTES = 256 * 1024  # trim cycles.log once it grows past this size
+CYCLE_LOG_TAIL_BYTES = 1024 * 1024  # a trim reads at most this many bytes from the end of the log
+TIMEOUT_RETURNCODE = -9  # synthetic exit code for a subprocess that timed out
+LAUNCH_FAILED_RETURNCODE = -1  # synthetic exit code for a command that could not be started or decoded
 TOOL_PROCESSES = ["node.exe", "python.exe", "docker.exe", "com.docker.cli.exe"]
 SHARED_PATTERNS = [
     "status.md",
@@ -47,6 +55,27 @@ SHARED_PATTERNS = [
 
 def minutes_since(now: datetime, iso: str) -> float:
     return (now - datetime.fromisoformat(iso)).total_seconds() / 60
+
+
+def read_text_bounded(path: Path) -> str:
+    """Read at most MAX_READ_BYTES. A larger file raises ValueError instead of being loaded whole."""
+    with path.open("rb") as handle:
+        data = handle.read(MAX_READ_BYTES + 1)
+    if len(data) > MAX_READ_BYTES:
+        raise ValueError(f"{path.name} is larger than {MAX_READ_BYTES} bytes")
+    return data.decode("utf-8")
+
+
+def load_json_file(path: Path, warnings: list[str]) -> object | None:
+    """Parse one monitor JSON file. A missing file returns None silently. Oversized or corrupt input adds a warning
+    that names only the file and the error type, and returns None. It never raises."""
+    if not path.exists():
+        return None
+    try:
+        return json.loads(read_text_bounded(path))
+    except (OSError, ValueError, RecursionError) as exc:
+        warnings.append(f"{path.name} unreadable: {type(exc).__name__}")
+        return None
 
 
 def is_shared(path: str) -> bool:
@@ -140,7 +169,9 @@ def classify(state: dict) -> dict:
                 observed = "blocked"
             if observed == "active" and branch in overlap_branches:
                 observed = "conflicting"
-            if observed == "active" and idle is not None and idle > IDLE_MINUTES and not tool_live:
+            # An unknown process list (processes_known false) never counts as "no tool process alive".
+        processes_known = state.get("processes_known", True)
+        if observed == "active" and idle is not None and idle > IDLE_MINUTES and processes_known and not tool_live:
                 add("idle", tid, "medium", f"no commit for {idle} min and no tool process alive")
                 observed = "idle"
 
@@ -186,16 +217,22 @@ def to_wsl(path: str | Path) -> str:
 
 
 def run_wsl(cmd: str) -> subprocess.CompletedProcess[str]:
-    """Run one bash command in WSL. A transient WSL failure is retried once after a short pause."""
-    proc = subprocess.CompletedProcess(args=cmd, returncode=-1, stdout="", stderr="")
+    """Run one bash command in WSL. A non-zero exit is retried once after a short pause. A timeout, a missing
+    wsl.exe or undecodable output is returned as a failed result, never raised, and is not retried."""
+    proc: subprocess.CompletedProcess[str] = subprocess.CompletedProcess(cmd, LAUNCH_FAILED_RETURNCODE, "", "")
     for attempt in range(2):
-        proc = subprocess.run(
-            ["wsl.exe", "-d", "Ubuntu-24.04", "--", "bash", "-lc", cmd],
-            capture_output=True,
-            text=True,
-            timeout=120,
-            check=False,
-        )
+        try:
+            proc = subprocess.run(
+                ["wsl.exe", "-d", "Ubuntu-24.04", "--", "bash", "-lc", cmd],
+                capture_output=True,
+                text=True,
+                timeout=WSL_TIMEOUT_SECONDS,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return subprocess.CompletedProcess(cmd, TIMEOUT_RETURNCODE, "", "timeout")
+        except (OSError, ValueError):
+            return subprocess.CompletedProcess(cmd, LAUNCH_FAILED_RETURNCODE, "", "launch failed")
         if proc.returncode == 0:
             break
         if attempt == 0:
@@ -203,11 +240,19 @@ def run_wsl(cmd: str) -> subprocess.CompletedProcess[str]:
     return proc
 
 
+def failure_reason(returncode: int) -> str:
+    if returncode == TIMEOUT_RETURNCODE:
+        return "timed out"
+    if returncode == LAUNCH_FAILED_RETURNCODE:
+        return "could not run"
+    return f"exit {returncode}"
+
+
 def git(args: str) -> list[str]:
     cmd = f"cd {shlex.quote(to_wsl(REPO))} && git {args}"
     proc = run_wsl(cmd)
     if proc.returncode != 0:
-        raise RuntimeError(f"git failed with exit {proc.returncode}: {args.split()[0]}")
+        raise RuntimeError(f"git failed ({failure_reason(proc.returncode)}): {args.split()[0]}")
     return proc.stdout.splitlines()
 
 
@@ -224,19 +269,31 @@ def worktree_git(path: str, args: str) -> list[str]:
     cmd = f"git --git-dir={shlex.quote(meta)} --work-tree={shlex.quote(to_wsl(path))} {args}"
     proc = run_wsl(cmd)
     if proc.returncode != 0:
-        raise RuntimeError(f"git failed with exit {proc.returncode} in worktree {name}")
+        raise RuntimeError(f"git failed ({failure_reason(proc.returncode)}) in worktree {name}")
     return proc.stdout.splitlines()
 
 
 def worktree_dirty(path: str) -> list[str]:
-    """Changed and untracked files. Line-ending-only differences are ignored, because Windows checkouts add CRLF."""
+    """Changed and untracked files. Line-ending-only differences are ignored, because Windows checkouts add CRLF.
+    A numstat line that does not have the expected three fields is skipped, not raised."""
     changed = []
     for line in worktree_git(path, "diff --ignore-cr-at-eol --numstat HEAD"):
-        added, removed, name = line.split("\t", 2)
+        parts = line.split("\t", 2)
+        if len(parts) != 3:
+            continue
+        added, removed, name = parts
         if added != "0" or removed != "0":
             changed.append(name)
     untracked = worktree_git(path, "ls-files --others --exclude-standard")
     return sorted(set(changed) | set(untracked))
+
+
+def last_commit_minutes(path: str, now: datetime) -> float | None:
+    stamp = worktree_git(path, "log -1 --format=%ct")
+    if not stamp:
+        return None
+    last = datetime.fromtimestamp(int(stamp[0]))
+    return round((now - last).total_seconds() / 60, 1)
 
 
 def collect(now: datetime) -> dict:
@@ -251,6 +308,7 @@ def collect(now: datetime) -> dict:
         elif current is not None and line.startswith("prunable"):
             current["prunable"] = True
 
+    warnings: list[str] = []
     branch_files: dict[str, list[str]] = {}
     for wt in worktrees:
         wt["dirty_files"] = []
@@ -258,24 +316,30 @@ def collect(now: datetime) -> dict:
         wt["missing"] = False
         try:
             wt["dirty_files"] = worktree_dirty(wt["path"])
-            stamp = worktree_git(wt["path"], "log -1 --format=%ct")
-            if stamp:
-                last = datetime.fromtimestamp(int(stamp[0]))
-                wt["minutes_since_commit"] = round((now - last).total_seconds() / 60, 1)
-        except RuntimeError:
-            # Registered in git but the folder is gone: a finding, not a crash.
-            wt["missing"] = True
+            wt["minutes_since_commit"] = last_commit_minutes(wt["path"], now)
+        except (RuntimeError, ValueError):
+            # A folder that is gone is a finding. A git failure in a folder that still exists (for example a
+            # timeout) is only a warning, so a slow WSL call never reports a live worktree as missing.
+            if Path(wt["path"]).exists():
+                warnings.append(f"worktree {Path(wt['path']).name}: git read failed, state not refreshed")
+            else:
+                wt["missing"] = True
         if wt["branch"] and wt["branch"] != "main":
-            branch_files[wt["branch"]] = git(f"diff --name-only main...{shlex.quote(wt['branch'])}")
+            try:
+                branch_files[wt["branch"]] = git(f"diff --name-only main...{shlex.quote(wt['branch'])}")
+            except RuntimeError:
+                warnings.append(f"branch {wt['branch']}: changed-file list unavailable this cycle")
     for wt in worktrees:
         # WSL cannot follow Windows gitdir paths, so git can report a live worktree as prunable. The folder on
         # Windows is the real test: only a registered worktree whose folder is gone is prunable.
         if wt["prunable"] and Path(wt["path"]).exists():
             wt["prunable"] = False
-    return {"worktrees": worktrees, "branch_files": branch_files}
+    return {"worktrees": worktrees, "branch_files": branch_files, "warnings": warnings}
 
 
-def tool_processes() -> list[dict]:
+def tool_processes() -> list[dict] | None:
+    """Tool processes of this project. Returns None when the list cannot be read (timeout, failed exit, output that
+    is not JSON). None is never read as "no processes": the caller then suppresses idle alerts for the cycle."""
     names = ",".join(f"'{name}'" for name in TOOL_PROCESSES)
     # Only this project's processes: the command line must name the repository folder or a compose project (sbe-*).
     # Unrelated processes on the machine are never listed, counted or alerted on.
@@ -286,33 +350,112 @@ def tool_processes() -> list[dict]:
         "elapsed_min = [math]::Round(((Get-Date) - $_.CreationDate).TotalMinutes, 1) } } | "
         "ConvertTo-Json -Compress"
     )
-    proc = subprocess.run(
-        ["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True, timeout=120, check=False
-    )
+    try:
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", script],
+            capture_output=True,
+            text=True,
+            timeout=PROCESS_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        return None
+    if proc.returncode != 0:
+        return None
     text = proc.stdout.strip()
     if not text:
         return []
-    data = json.loads(text)
-    return [data] if isinstance(data, dict) else data
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if isinstance(data, dict):
+        data = [data]
+    if not isinstance(data, list):
+        return None
+    return [
+        p
+        for p in data
+        if isinstance(p, dict) and isinstance(p.get("name"), str) and isinstance(p.get("elapsed_min"), (int, float))
+    ]
 
 
-def load_tasks() -> list[dict]:
+def load_tasks(warnings: list[str] | None = None) -> list[dict]:
+    """Task registry entries. Missing input gives no tasks. Corrupt, oversized or non-list input gives no tasks and a
+    warning. Malformed entries are skipped with a count in the warnings. Never raises."""
+    sink: list[str] = [] if warnings is None else warnings
     if not TASKS_FILE.exists():
         return []
-    return json.loads(TASKS_FILE.read_text(encoding="utf-8"))
+    data = load_json_file(TASKS_FILE, sink)
+    if data is None:
+        return []
+    if not isinstance(data, list):
+        sink.append("tasks.json unreadable: not a list")
+        return []
+    tasks = [
+        t for t in data if isinstance(t, dict) and isinstance(t.get("id"), str) and isinstance(t.get("status"), str)
+    ]
+    if len(tasks) != len(data):
+        sink.append(f"tasks.json: {len(data) - len(tasks)} malformed entries skipped")
+    return tasks
 
 
-def run_check(now: datetime | None = None) -> dict:
+def clean_alert_state(raw: object | None, warnings: list[str]) -> dict:
+    """Keep only well-formed open-alert entries. A malformed entry is dropped, so its alert is reported again."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        warnings.append("alert-state.json unreadable: not an object")
+        return {}
+    clean: dict = {}
+    dropped = 0
+    for key, value in raw.items():
+        if (
+            isinstance(value, dict)
+            and isinstance(value.get("severity"), str)
+            and _iso_ok(value.get("last_reported"))
+        ):
+            clean[key] = value
+        else:
+            dropped += 1
+    if dropped:
+        warnings.append(f"alert-state.json: {dropped} malformed entries dropped")
+    return clean
+
+
+def _iso_ok(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def run_check(now: datetime | None = None) -> tuple[dict, list[str]]:
+    """One pass. Returns (alerts report, warnings). Unreadable input, a timed-out command or an unknown process list
+    adds a warning and the pass still completes. Only a failed git call for the worktree list raises."""
     now = (now or datetime.now()).replace(microsecond=0)
     MONITOR_DIR.mkdir(parents=True, exist_ok=True)
-    tasks = load_tasks()
+    warnings: list[str] = []
+    tasks = load_tasks(warnings)
     state = collect(now)
-    state.update({"now": now.isoformat(timespec="seconds"), "tasks": tasks, "processes": tool_processes()})
+    warnings.extend(state.pop("warnings", []))
+    procs = tool_processes()
+    if procs is None:
+        warnings.append("tool process list unavailable this cycle; idle alerts suppressed")
+    state.update(
+        {
+            "now": now.isoformat(timespec="seconds"),
+            "tasks": tasks,
+            "processes": procs or [],
+            "processes_known": procs is not None,
+        }
+    )
     result = classify(state)
 
-    open_state = {}
-    if ALERT_STATE_FILE.exists():
-        open_state = json.loads(ALERT_STATE_FILE.read_text(encoding="utf-8"))
+    open_state = clean_alert_state(load_json_file(ALERT_STATE_FILE, warnings), warnings)
     new, resolved, opened = dedupe(result["alerts"], open_state, now)
 
     summary = {
@@ -320,6 +463,7 @@ def run_check(now: datetime | None = None) -> dict:
         "tool_processes": result["tool_processes"],
         "tasks": result["tasks"],
         "open_alerts": len(opened),
+        "warnings": warnings,
     }
     report = {
         "checked_at": state["now"],
@@ -330,27 +474,50 @@ def run_check(now: datetime | None = None) -> dict:
     (MONITOR_DIR / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     (MONITOR_DIR / "alerts.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     ALERT_STATE_FILE.write_text(json.dumps(opened, indent=2), encoding="utf-8")
-    return report
+    return report, warnings
 
 
 def record_cycle(started: float, error: str | None) -> None:
-    """Append one line per cycle to work/_monitor/cycles.log, so missed or failed cycles are visible."""
+    """Append one line per cycle to work/_monitor/cycles.log, so missed or failed cycles are visible. The log is
+    capped: once it passes CYCLE_LOG_MAX_BYTES it is trimmed to its newest CYCLE_LOG_KEEP lines."""
     MONITOR_DIR.mkdir(parents=True, exist_ok=True)
     seconds = round(time.time() - started, 1)
     line = f"{datetime.now():%Y-%m-%dT%H:%M:%S} ok={error is None} seconds={seconds} error={error or '-'}\n"
-    with (MONITOR_DIR / "cycles.log").open("a", encoding="utf-8") as handle:
+    path = MONITOR_DIR / "cycles.log"
+    with path.open("a", encoding="utf-8") as handle:
         handle.write(line)
+    if path.stat().st_size > CYCLE_LOG_MAX_BYTES:
+        trim_cycle_log(path)
+
+
+def trim_cycle_log(path: Path, keep: int | None = None) -> None:
+    """Keep the newest `keep` lines (default CYCLE_LOG_KEEP). Reads at most CYCLE_LOG_TAIL_BYTES from the end."""
+    keep = CYCLE_LOG_KEEP if keep is None else keep
+    size = path.stat().st_size
+    start = max(0, size - CYCLE_LOG_TAIL_BYTES)
+    with path.open("rb") as handle:
+        handle.seek(start)
+        data = handle.read()
+    # Work on raw bytes: a text-mode write on Windows would turn each CRLF into CRCRLF and the log would grow.
+    lines = data.splitlines(keepends=True)
+    if start > 0 and lines:
+        lines = lines[1:]  # the first line may begin inside the bytes that were skipped
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(b"".join(lines[-keep:]))
+    os.replace(tmp, path)
 
 
 def render_dashboard(next_at: datetime, error: str | None) -> str:
     """Plain-text view of the last completed cycle. Reads the monitor's own files; makes no calls."""
-    summary = json.loads((MONITOR_DIR / "summary.json").read_text(encoding="utf-8"))
-    alerts = json.loads((MONITOR_DIR / "alerts.json").read_text(encoding="utf-8"))
+    summary = json.loads(read_text_bounded(MONITOR_DIR / "summary.json"))
+    alerts = json.loads(read_text_bounded(MONITOR_DIR / "alerts.json"))
     started = {t["id"]: t.get("started") for t in load_tasks()}
     now = datetime.now()
     lines = [f"SBE progress monitor | last check {summary['checked_at']} | next refresh {next_at:%H:%M:%S} | no AI calls"]
     if error:
         lines.append(f"LAST CYCLE FAILED: {error} (the previous results below are older)")
+    if summary.get("warnings"):
+        lines.append(f"input warnings: {len(summary['warnings'])} (see summary.json)")
     lines += ["", f"{'task':<14}{'owner':<14}{'status':<18}{'elapsed':<12}{'last commit':<14}{'uncommitted':<12}"]
     for task in summary["tasks"]:
         elapsed = "-"
@@ -381,10 +548,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.cmd == "check":
-        r = run_check()
+        try:
+            r, warnings = run_check()
+        except (RuntimeError, OSError, ValueError) as exc:
+            # The pass could not start (for example WSL git failed for the worktree list). Report it, do not trace.
+            detail = str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
+            print(f"check failed: {detail}", file=sys.stderr)
+            return 1
         print(
             f"{r['checked_at']} new={len(r['new_alerts'])} resolved={len(r['resolved'])} "
-            f"invoke_auditor={r['invoke_auditor']}"
+            f"invoke_auditor={r['invoke_auditor']} warnings={len(warnings)}"
         )
     elif args.cmd in ("watch", "dashboard"):
         while True:
@@ -401,14 +574,22 @@ def main(argv: list[str] | None = None) -> int:
                 next_at = datetime.now() + timedelta(seconds=args.every)
                 try:
                     print(render_dashboard(next_at, error), flush=True)
-                except (OSError, ValueError, KeyError) as exc:
+                except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
                     print(f"dashboard unavailable: {type(exc).__name__}", flush=True)
             else:
                 print(f"cycle ok={error is None} error={error or '-'}", flush=True)
             time.sleep(args.every)
     else:
-        state = json.loads(Path(args.state_file).read_text(encoding="utf-8"))
-        print(json.dumps(classify(state), indent=2))
+        state = load_json_file(Path(args.state_file), [])
+        if not isinstance(state, dict):
+            print("classify: state file unreadable or not an object", file=sys.stderr)
+            return 2
+        try:
+            result = classify(state)
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            print(f"classify: state file is missing or has invalid fields ({type(exc).__name__})", file=sys.stderr)
+            return 2
+        print(json.dumps(result, indent=2))
     return 0
 
 
