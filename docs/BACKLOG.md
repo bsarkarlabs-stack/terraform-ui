@@ -1,0 +1,15 @@
+# Gap work packets (from Kavya Rao's static review at 3a7e01f; unverified until tested)
+
+Only the integrator edits `api/app/main.py`.
+
+| # | Work | Tasks | Writer | Exclusive paths | State |
+|---|---|---|---|---|---|
+| P1 | Benign fixture source script, non-root boot | B07, I01 | nikhil-banerjee | scripts/, docker-compose.yml, api/Dockerfile | queued |
+| P2 | Lifecycle states and new tables incl. runs | F, G | arjun-nair | api/app/domain/request_state.py, api/app/db/schema.py, api/migrations/versions/0010* | queued |
+| P3 | Per-request stack and base binding | E03 | priya-iyer | api/app/services/request_queue.py, workspace.py | after MCP fixes |
+| P9 | Session credential transport (E23-1) and per-call session verification | E01 | priya-iyer | api/app/mcp_server.py, services/agent_session_auth.py | queued, security |
+| P4 | Offline validator and runner | F02, F03 | omkar-gupta | validator/, api/app/services/validator_runner.py | in progress |
+| P5 | Pre-init, feedback, retry, local branch | F01, F04, F05 | karan-malhotra | api/app/services/validation.py, local_promotion.py, routers/validation_api.py | after P2, P3, P4 |
+| P6 | SG and subnet forms, inventory selectors | A02, D03 | ananya-reddy | api/app/registry/catalog_policy.py, routers/subnets.py, web forms and catalog | queued |
+| P7 | Validation UI; simulated plan/approval/apply | F06, G01-G04 | dev-patel | services/runs.py, routers/runs_api.py, web requests and deployments | after P2, P5 |
+| P8 | Connection test, activation, disconnect | K03-K05 | sana-khan | routers/project_admin_api.py, web onboarding, ManageForms | queued |
