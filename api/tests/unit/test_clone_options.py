@@ -22,11 +22,13 @@ def test_clone_uses_the_transport_not_the_local_shortcut(tmp_path: Path, monkeyp
         calls.append(args)
         return ""
 
+    source = tmp_path / "source"  # an absolute local path (D.1); "/srv/source" has no drive on Windows
+    source.mkdir()
     monkeypatch.setattr(workspace, "_run_git", record)
-    Workspaces(tmp_path / "work", source_repo="/srv/source").create("req-0101")
+    Workspaces(tmp_path / "work", source_repo=str(source)).create("req-0101")
     assert len(calls) == 1
     clone = calls[0]
     assert clone[0] == "clone"
     assert "--no-local" in clone
     assert clone.index("--no-local") < clone.index("--")
-    assert clone[-2] == "/srv/source"
+    assert clone[-2] == str(source)
