@@ -1,7 +1,7 @@
 # Final plan: SBE AI Terraform Platform (owner decisions applied)
 
 Reviewed document: `SBE_AI_Terraform_Platform_Architecture.md` (v1.0, proposed design)
-Status: plan approved for discussion. No code, Terraform or CI/CD files have been created or changed yet.
+Status: this file records the plan as reviewed on 28 Dec 2026. Its "no code yet" wording is historical. For the current state (checkpoint, stages, acceptance, open decisions), read [status.md](status.md). Where this file and status.md differ, status.md and [docs/decisions.md](docs/decisions.md) are current.
 
 Written for: the project owner (engineering plan, to confirm before M0 starts).
 
@@ -87,14 +87,14 @@ Rules carried from the document (kept):
 | M0 | Locate Terraform source (not in this folder). Read-only inventory of UAT VPC, subnets, route tables, AMIs (no writes). Create GitHub repos (source; automation). Verify OIDC `sub` claim with a test workflow. Confirm Cursor plan and that code may be sent to the model. | Written inventory; test OIDC run passes or fails with a known reason |
 | M1 | Project scaffolding: Docker Compose (web, api, db); Postgres schema for projects, targets, requests, approvals, audit; project config for SBE (targets: unified-uat, client-staging). Mock-free forms for one pilot: **private subnet in an existing UAT VPC** (VPC, CIDR, AZ, route table). Live VPC data via read-only role. | Form lists real VPCs/route tables; invalid CIDR blocked before save |
 | M2 | Request queue and leases. MCP tools: `list_pending_requests`, `claim_request`, `get_request_configuration`, `get_project_context`, `submit_code_diff`, `update_request_status`. Backend clones repo per request into a temp directory; operator starts Cursor, which edits only that clone. | Cursor claims a request; diff appears in the portal |
-| M3 | Validation: `terraform fmt -check`, `terraform validate`, `tflint`, policy scan (Checkov or Conftest); deny-list for `local-exec`, `external`, unknown providers and workflow files. Failing diffs are returned with bounded errors. | Overlapping CIDR and bad AZ rejected before commit |
-| M4 | After the conflict check passes (section 3, item 5), backend commits to a branch and opens a PR. GitHub Actions plan workflow: STS account check, backend init with S3 state, saved plan, encrypted artifact, summary posted back. | Plan summary (add/change/destroy counts, account, commit SHA) shown in UI |
+| M3 | Validation: `terraform fmt -check`, `terraform validate`, `tflint`, policy scan: `trivy config` as the one IaC scanner (Checkov is the alternative only, decisions.md Stage F choices); deny-list for `local-exec`, `external`, unknown providers and workflow files. Failing diffs are returned with bounded errors. | Overlapping CIDR and bad AZ rejected before commit |
+| M4 | After the conflict check passes (section 3, item 5), backend commits to a request branch. No PR is opened yet (Q-A in status.md: request branch only, no PR yet, never `main`). GitHub Actions plan workflow: STS account check, backend init with S3 state, saved plan, encrypted artifact, summary posted back. | Plan summary (add/change/destroy counts, account, commit SHA) shown in UI |
 | M5 | Approval and apply. Conflict check runs first. UAT: auto-apply if policy allows and plan is clean. SBE/prod: portal approval required. Apply job re-checks approval, plan hash, source commit, account and expiry, then applies the exact saved plan with the apply role. Read-only verification afterwards. | UAT subnet created; no collateral replacement; audit entry with run ID and commit |
 | M6 | Second pilot: EC2 new root stack (reusing the VPC via remote state). Third pilot: edit one security-group port with shared-group impact view and explicit approval. | Document section 13.1 scenarios pass |
 | M7 (later) | Cursor background worker (phase 2) after Cursor SDK billing and plan limits are confirmed. | Not scheduled yet |
 | M8 (later) | Cursor VS Code/Cursor extension panel (Q1 option B). | Not scheduled yet |
 
-Not in scope now: EKS, destroy operations, production, new-client onboarding, drift jobs, any SBE apply without approval.
+Not in scope now: EKS beyond a catalog proof (`aws_eks_cluster` is enabled only as a catalog proof, `api/app/registry/catalog_policy.py:16`; node groups and IAM are not), destroy operations, production, new-client onboarding, drift jobs, any SBE apply without approval.
 
 ## 6. Negative tests (must pass before SBE use)
 

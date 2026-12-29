@@ -40,7 +40,7 @@ Each decision is recorded once, with the date and who decided. Changing one need
 
 - Python lock file format (pip-tools or uv). Current exact pins are used.
 - Login method and project membership for the API (D2).
-- Database models (D3).
+- ~~Database models (D3).~~ Done (29 Dec 2026 check): migrations `0001` to `0006` on PostgreSQL; see status.md, Done table.
 
 ## MCP servers: one server, no separate AWS MCP (owner decision, 28 Dec 2026)
 
@@ -64,18 +64,18 @@ Each decision is recorded once, with the date and who decided. Changing one need
 - Disposable clones live in ./work/<request-id> on the laptop (bind-mounted into the api container). Cursor opens that folder. Git-ignored.
 - The Terraform source for the test loop is a LOCAL MOCK repo built from the fixture by scripts/make-mock-source.sh (.mock-source/, git-ignored). The real SBE source (I-1, Q-C) replaces it by changing SBE_SOURCE_REPO.
 - SBE_MCP_TOKEN lives in the git-ignored .env for now (owner: rotate and move later). Cursor needs it in the Windows user environment, because ${env:...} in .cursor/mcp.json reads Cursor's environment.
-- The request store is in memory with two MOCK requests (SBE_SEED_DEMO=1). Replaced by Postgres with D3.
+- The request store was in memory with two MOCK requests (SBE_SEED_DEMO=1). Superseded: the store is PostgreSQL (D3 done, `PostgresRequestStore`); memory is used only without a database.
 - Project scope for the agent: SBE_MCP_PROJECTS (proj-demo). Real per-user identity waits for D2.
 ## Dynamic catalog: provisional choices taken so the catalog can be built (28 Dec 2026)
 
-The owner asked for every pending item that does not need the owner's input to be done. These are the defaults taken, all PROVISIONAL. Each one is a one-line change in pi/app/registry/catalog_policy.py. The owner can change any of them.
+The owner asked for every pending item that does not need the owner's input to be done. These are the defaults taken, all PROVISIONAL. Each one is a one-line change in api/app/registry/catalog_policy.py. The owner can change any of them.
 
 - O-1 (show all types as discovered): taken. All 1526 types show as discovered; only the enabled list is requestable.
 - O-2 (provider pin): 5.100.0, the latest 5.x that ~> 5.0 resolves to, matching the subnet fixture.
-- O-3 (EKS cluster only): taken. ws_eks_cluster is enabled; node groups and IAM are not.
-- O-4 (extra blocked prefixes): taken as ws_organizations_ and ws_sts_, on top of IAM and KMS. Owner to confirm.
+- O-3 (EKS cluster only): taken. aws_eks_cluster is enabled; node groups and IAM are not.
+- O-4 (extra blocked prefixes): taken as aws_organizations_ and aws_sts_, on top of IAM and KMS. Owner to confirm.
 - O-5 (exists-in-AWS check): deferred until UAT details arrive (I-2). Not built.
-- Enabled for proof: ws_subnet (existing page), ws_instance (EC2), ws_eks_cluster (EKS).
+- Enabled for proof: aws_subnet (existing page), aws_instance (EC2), aws_eks_cluster (EKS).
 - Blocked types return 403 on the form API, not 400, because the policy refused them, not the input.
 - The web reads the catalog from the API without login. This is an exception to D4 and is local-only until D2 is answered.
 ## Cursor use with SBE code: owner statement (28 Dec 2026)
@@ -85,6 +85,7 @@ The owner states that the personal Cursor setup is approved for this use, and th
 
 - No identity provider is needed now. Set up company SSO later, when the whole flow is done.
 - During testing, one identity is used: the owner's GitHub account (bsarkarlabs-stack). Other people get their own accounts later.
+- Code default (checked 29 Dec 2026): the test login is set by `SBE_DEV_USER` (`api/app/config.py:10`, read at line 103; `docker-compose.yml:53`). It defaults to `local-owner`, not to the GitHub login above. To use the GitHub login, set `SBE_DEV_USER=bsarkarlabs-stack` in the git-ignored `.env`. It applies only when `APP_ENV=local`.
 - Scope: local only (APP_ENV=local, 127.0.0.1). Nothing is exposed outside the laptop until a real login (D2 option B or A) is built and tested (T1-07).
 - Not yet built: the dev identity code (current_user) and the T1-07 tests. They come next when the owner says go.
 - Update 28 Dec 2026: superseded by the Stage B decisions below (local test identity is now built in Stage B.2).
@@ -103,7 +104,7 @@ The owner states that the personal Cursor setup is approved for this use, and th
 |---|---|---|
 | 28 Dec 2026 | One linter (`tflint`) and one IaC scanner (`trivy config`). Checkov is the alternative | Avoid duplicate tools; owner asked for one scanner |
 | 28 Dec 2026 | Validator runs with network disabled; providers come from an offline mirror verified by SHA-256 at image build | Owner asked for restricted network and trusted sources |
-| 28 Dec 2026 | Retry defaults: 5 attempts per request, 30 s minimum interval; per-step time limit 120 s | Tunable by owner |
+| 28 Dec 2026 | ~~Retry defaults: 5 attempts per request~~ **Superseded by decision 5 of the 29 Dec owner list: 3 coding attempts** (`SBE_MAX_ATTEMPTS`, default 3 in `api/app/config.py:74`). The 30 s minimum interval and 120 s step limit are unchanged. The Stage F validation retry limit (F10-2) is a separate setting and stays open | Tunable by owner |
 | 28 Dec 2026 | Stage schemas in one migration each: D `0003_discovery`, E `0004_stage_e_cursor`, F `0005_stage_f_validation` | Matches the one-revision-per-stage rule. Superseded on 29 Dec, see next row |
 | 29 Dec 2026 | Renumbered because `0003_stage_c_settings` is already the Alembic head: D `0004_discovery`, E `0005_stage_e_cursor`. Stage E's second revision is `0006_stage_e_cursor` (head on main), so `0006` is not free for F. F is `0009 (working name, confirm when Stage F starts)`: the next free number after `0008_db_composite_fks` (branch `agent/dev-11/db-composite-fks`). `0007_grants_hardening` is on `agent/dev-05/mustfix-enrollment-grants`. Each stage stays one migration per stage, with down_revision set to the previous head | Leader correction; no applied migration is edited. F number corrected in docs review (docs/decision-conflicts) |
 | 29 Dec 2026 | Stage D needs one extra revision, `0004a_inventory_event_type`, to add `inventory.updated` to the platform event CHECK constraint. `0004_discovery` is already applied locally and is not edited. E stays `0005`; F is `0009 (working name, confirm when Stage F starts)` (see the row above) | Leader decision on the D.8 blocker; event type only, no other schema change |
@@ -295,6 +296,7 @@ Source: docs/reviews/architect-review.md (review/architect-review, commit 4afd28
     sha256:bd095e2b442a2cb61255fe4db52f9e824f35d307a2044784c95d37a93f18d324. Verified 29 Dec 2026: server 1.2.0, only the
     registry toolset enabled, nine registry tools, and no plan, apply, workspace or run tool. Run with
     `--toolsets registry`. No TFE token is passed. ENABLE_TF_OPERATIONS stays unset.
+    **Status (checked 29 Dec 2026): the digest is verified but NOT yet pinned.** `docker-compose.hashicorp-mcp.yml:17` still reads `image: hashicorp/terraform-mcp-server@sha256:PLACEHOLDER-PIN-DIGEST-IN-STAGE-E-SETUP`. Writing the verified digest there is open (Stage E21-3).
 14. Stage K approved for self-service onboarding and configuration. Plan: docs/planning/02k-stage-k-onboarding.md.
 15. Estimates and deadline: the Project Manager collects estimates from every Phase Lead, then sets a realistic delivery
     deadline. Until then, no date is recorded.
@@ -316,6 +318,7 @@ Source: docs/reviews/architect-review.md (review/architect-review, commit 4afd28
 18. Lease tokens are sensitive credentials. They never enter model-visible content (tool arguments, tool outputs, chat
     context, logs or audit rows). Session-bound authentication must be enforced before any real Cursor integration.
     This is a gate for Stage E (H3, essential).
+    **Status (checked 29 Dec 2026): NOT MET. Item 18 stays NOT MET until H3 closes.** The lease token is still returned to the model: `claim_request` returns `lease_token` (`api/app/mcp_server.py:246-257`, the return at :257). It is still taken as a tool argument by `get_request_configuration` (:264), `heartbeat` (:271), `report_progress` (:282), `update_request_status` (:427-431) and `submit_code_diff` (:436), and by the stack-directory tool (:460).
 19. Stage E development may proceed before Stage C acceptance. Verified, reviewed and compatible changes merge into
     int/project. Mandatory security and dependency gates still apply (decisions.md items 13, 18; H3 and L5 before real
     Cursor use).

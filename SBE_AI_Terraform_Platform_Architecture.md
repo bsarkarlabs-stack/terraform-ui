@@ -611,6 +611,8 @@ Existing source repository (separate):
 
 ## 13. Phased roadmap and acceptance criteria
 
+> **Superseded by section 17.13.** The eight phases below are the plan of 28 Dec 2026. The current roadmap is section 17.13 (stages A to K, in the order A → B → C → D → E → F → G → H → J, with K added on 29 Dec 2026 and I as a gate before any real AWS or GitHub use). The current state is in [status.md](status.md). This section is kept for history and is not updated.
+
 The implementation order intentionally starts with a usable dashboard. Do not wait until all integrations are complete to build the visible portal, but do not present mocked operations as live deployment.
 
 ```mermaid
@@ -793,7 +795,7 @@ Rules: every business table has `project_id`; child rows use composite foreign k
 ### 17.9 Interfaces prepared for later (no execution in Stage B)
 
 - `AgentExecutor` protocol: `ManualIdeExecutor` (active; a person runs the Cursor agent) and `BackgroundExecutor` (reserved; raises `NotConfigured`).
-- `AwsInventoryReader` and `DeploymentResultReader` protocols with `NotConfigured` adapters. The MCP tools `get_aws_inventory` and `get_deployment_result` are not exposed until these are implemented.
+- `AwsInventoryReader` and `DeploymentResultReader` protocols with `NotConfigured` adapters. The MCP tools `get_aws_inventory` and `get_deployment_result` are exposed (`api/app/mcp_server.py`, the tool definitions at lines 381 to 406). `get_aws_inventory` reads the stored, sanitized inventory from PostgreSQL. `get_deployment_result` returns a not-configured error until Stage G. No live AWS read is connected (the role resolver is `NotConfiguredRoleResolver`, `api/app/integrations/aws_discovery.py`).
 - `PlanReviewer`, `ApprovalGate` and `WorkflowDispatcher` protocols only.
 
 ### 17.10 Security and audit rules
@@ -817,7 +819,7 @@ Security hardening (CSP, headers, dependency pins, image digests before deployme
 
 | Stage | Scope | Credentials needed | Phase file |
 |---|---|---|---|
-| A | Portal pages with mock data (done, pushed `cd00e4a`) | none | [02-portal-form.md](../../.claude/tasks/02-portal-form.md) |
+| A | Portal pages with mock data (done, pushed `cd00e4a`) | none | [02-portal-form.md](.claude/tasks/02-portal-form.md) |
 | B | Backend foundation: PostgreSQL schema (`0002`), local test identity, RBAC, persistent requests, MCP storage, recovery loop, SSE, audit | none (local PostgreSQL) | [02b](.claude/tasks/02b-stage-b-backend.md) |
 | C | Connect the Stage A pages to the API, persistent create and modify requests, simulated MCP client for dashboard and Cursor origins | none | [02c](.claude/tasks/02c-stage-c-frontend-integration.md) |
 | D | AWS discovery (read-only Boto3, controlled fixtures), Terraform source discovery (local sample), unified inventory, dynamic selectors, modify from existing resources, background sync, MCP `get_aws_inventory` and `get_project_context` | none for tests; real AWS role and GitHub source later, owner-approved | [02d](.claude/tasks/02d-stage-d-aws-discovery-inventory.md) |
