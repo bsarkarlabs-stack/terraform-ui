@@ -4,7 +4,12 @@
 // and this action checks them against the catalog form before the API is called.
 import { createRequest } from "@/lib/api/requests";
 import type { CreateRequestIn } from "@/lib/api/types";
-import { referenceExample, referenceMatches } from "@/lib/change-reference";
+import {
+  MODIFY_NEEDS_ITEM_MESSAGE,
+  modifyItemId,
+  referenceExample,
+  referenceMatches,
+} from "@/lib/change-reference";
 import { fetchResourceForm } from "@/lib/catalog-api";
 import { projectQuery } from "@/lib/project-session";
 
@@ -15,6 +20,8 @@ export type ChangeInput = {
   operation: "create" | "modify";
   // Only for modify: the typed reference to the existing resource (unverified until Stage D).
   resourceReference: string;
+  // Only for modify: the inventory item the modify changes (D.7). A modify without it is refused here, before the API.
+  existingItemId?: string;
   summary: string;
   values: Record<string, string | boolean>;
   idempotencyKey: string;
@@ -70,6 +77,7 @@ export async function submitChange(input: ChangeInput): Promise<ChangeResult> {
       configuration[field.name] = text;
     }
   }
+  let itemId: string | null = null;
   if (input.operation === "modify") {
     const reference = input.resourceReference.trim();
     if (!referenceMatches(input.resourceType, reference)) {
@@ -77,16 +85,21 @@ export async function submitChange(input: ChangeInput): Promise<ChangeResult> {
     } else {
       configuration.resource_reference = reference;
     }
+    // D7-1: a typed reference alone is never sent as a modify. The modify must name an inventory item.
+    itemId = modifyItemId(input.existingItemId);
+    if (itemId === null) fields.resource_reference ??= MODIFY_NEEDS_ITEM_MESSAGE;
   }
   if (Object.keys(fields).length > 0) return fail("Fix the highlighted fields.", fields);
 
-  const body: CreateRequestIn = {
+  // The API reads existing_item_id only for a modify (requests_db.py); types.ts does not declare it yet.
+  const body: CreateRequestIn & { existing_item_id?: string } = {
     target_key: input.targetKey,
     operation: input.operation,
     resource_type: input.resourceType,
     summary,
     configuration,
   };
+  if (itemId !== null) body.existing_item_id = itemId;
   const created = await createRequest(input.slug, body, input.idempotencyKey);
   if (!created.ok) {
     if (created.kind === "conflict") {
