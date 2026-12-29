@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-29 (Senior Tech Lead, checkpoint consolidation). Stage B accepted by the owner for the local pilot. Stage C and Stage D are NOT accepted (closure in progress). The integrated development checkpoint is pushed to `main` under the owner's authorisation of 29 Dec 2026 (see the Checkpoint section below).
 Repo: https://github.com/bsarkarlabs-stack/terraform-ui (private, `main`)
-Latest pushed commit: the checkpoint merge on `main` described below (fast-forward from `c14bfa7`, no force). Stage A accepted by the owner.
+Latest checkpoint: `9629ab2` (`main`, verified 29 Dec 2026). The 29 Dec checkpoint merge described below was a fast-forward from `c14bfa7`, no force. Stage A accepted by the owner.
 Current work: Stage C closure (T-C11/T-C12 fix, sbe-e2e acceptance run, QA) and Stage D (D.7 API, D.10 web), in parallel. Plan: [.claude/tasks/02b-stage-b-backend.md](.claude/tasks/02b-stage-b-backend.md). Architecture: section 17 of [SBE_AI_Terraform_Platform_Architecture.md](SBE_AI_Terraform_Platform_Architecture.md).
 
 ## Readiness check: agent registration and capacity (29 Dec 2026)
@@ -62,7 +62,7 @@ into `int/project` or `main`, or deployed by this checkpoint. Existing history b
 - 8 of 9 commits on `dev01/stage-d10-web` are already integrated.
 - The D.10-1 content is in `int/project` as `f4f03af`.
 - The replacement commit `40cbc6b` was not cherry-picked. It conflicts with `f4f03af` and duplicates it.
-- Web gates on the `stage-d10-rebased` worktree are running. The leader will record their results. No result is claimed here.
+- Web gates on the canonical D.10 branch `senior/d10-consolidate` (verified: merged at 9629ab2) are running. The leader will record their results. No result is claimed here. (The name `stage-d10-rebased` in the 29 Dec text does not exist as a branch; `stage-d/d10-web-rebased` does, and is merged.)
 
 ### Monitoring
 
@@ -123,13 +123,20 @@ push. The checkpoint is the merge that adds this section; its SHA is in the owne
 - Stage D: not accepted. No final QA verdict is recorded (QA-01 and QA-02 open). T-D10-01 to 03 are not verified.
 - Owner acceptance of Stage C and Stage D (S-8): pending.
 
-**Excluded (on branches, not integrated)**
-- All Stage E branches: E.12 enrollment (`stage-e/enrollment`), E.13 to E.21, and E.23 sessions. The paused
-  `agent/dev-02/e-sessions-lease` also adds a second `0005`, so it is not merged.
-- Stage F modules F.1 to F.12.
-- GAP backend (`gap/backend-followup`, migrations 0004e to 0004i) and GAP web (`gap/web-followup`).
-- H2 (`security/h2-account-identity`), H5 (`security/h5-project-source`), and the Stage K wizard (`stage-k/onboarding-wizard`).
-- Reason: unverified, or the migration chain and gates must be settled first (`.claude/tasks/TEAMS.md`, sections 6 and 7).
+**Excluded (on branches, not integrated)** — rebuilt 29 Dec 2026 with `git merge-base --is-ancestor <branch> 9629ab2`
+(the checkpoint named above). The earlier list (all Stage E, Stage F, GAP backend, H2, H5 and the Stage K wizard) is
+out of date: those branches are now ancestors of 9629ab2 and are not listed here.
+- `stage-k/k2-onboarding-wizard` (K-2 wizard, head `edde27b`): not merged. `stage-k/onboarding-wizard` (`444a3a5`) is merged.
+  (The name `stage-k/k2` in the 29 Dec text does not exist; the branch is `stage-k/k2-onboarding-wizard`.)
+- `gap/web-followup` (`acd1a16`): not merged. Its working lines `agent/dev-01/gap-web` (`0974405`) and
+  `dev-01/gap-web-followup` (`d536ee8`) are also not merged.
+- `dev01/stage-d10-web` (`07fc2cb`): not merged. Its D.10 commits were re-applied on `senior/d10-consolidate`
+  (merged) under different SHAs (for example `7a11092` for `07fc2cb`); the content was not compared line by line.
+- `stage-f/f7-rebased` (`71a8f42`, F7 strict-mypy fix): not merged.
+- `dev02/stage-e-schema-sync` (`376a529`): not merged.
+- `dev01/stage-e-frontend` (`769b3b1`) and `agent/dev-01/stage-e-frontend-fix` (`233a076`): not merged at 9629ab2.
+  Both are ancestors of origin/main f87dc45, which moved past the checkpoint after this check.
+- Reason for each: unverified, or waiting for review and the migration chain (`.claude/tasks/TEAMS.md`, sections 6 and 7).
 
 **Known limitations**
 - The API runs on one worker. Multi-process concurrency is Stage I (SI-1).
@@ -139,8 +146,8 @@ push. The checkpoint is the merge that adds this section; its SHA is in the owne
 - The progress monitor's summary and alerts have been stale since 16:31 on 29 Dec. This is a monitoring issue, not a product issue.
 
 **Next**
-1. Stabilization S-1 to S-4 and S-6 merged into `int/stabilization`, then a browser run on the new head, then QA.
-2. Stage E migration chain: one `0005`. The paused branch is rebased to `0006` or retired.
+1. Stabilization S-1 to S-4 and S-6 merged into `tl/d10-base-merge` (merged at 9629ab2; `int/stabilization` does not exist), then a browser run on the new head, then QA.
+2. Stage E migration chain: done on main (`0005_stage_e_cursor`, `0006_stage_e_cursor` is the head; `agent/dev-02/e-migration-0006` is merged). Stage F migration name: see decisions.md (owner note).
 3. Owner decisions in `.claude/tasks/TEAMS.md`, section 8.
 
 ## How this file is used
@@ -165,11 +172,12 @@ Plan: [PLAN_REVIEW.md](PLAN_REVIEW.md)
   and the lease-token gate.
 - **HashiCorp Terraform MCP:** `hashicorp/terraform-mcp-server:1.2.0`, digest
   `sha256:bd095e2b442a2cb61255fe4db52f9e824f35d307a2044784c95d37a93f18d324`, verified 29 Dec 2026 (registry toolset only,
-  nine tools, no operation tools). Not yet wired into compose or `.cursor/mcp.json`; that is Stage E21.
+  nine tools, no operation tools). The verified digest is not yet written to `docker-compose.hashicorp-mcp.yml` line 17, which
+  still has the placeholder `PLACEHOLDER-PIN-DIGEST-IN-STAGE-E-SETUP`. `.cursor/mcp.json` is not wired; that is Stage E21.
 - **Stage K:** approved for self-service onboarding and configuration. Plan stub in
   [docs/planning/02k-stage-k-onboarding.md](docs/planning/02k-stage-k-onboarding.md). Task list pending from the Stage K Phase Lead.
-- **Progress auditor:** timed review every four minutes (session job `9f2ce73a`; session-only, expires after 30 days).
-  No alerts are generated. The audit watcher is stopped.
+- **Progress auditor:** the scheduled job `9f2ce73a` (four-minute review) was deleted at handover; it was session-only and no
+  job remains. No timed review runs now. Restart only on owner instruction. No alerts are generated. The audit watcher is stopped.
 - **Preview:** rebuilt from `int/project` `6a67d56`. Database at `0006_stage_e_cursor`. API `/health` 200 on 127.0.0.1:8000,
   web 200 on 127.0.0.1:3000.
 - **Stage F (QA, read-only):** domain pieces exist on six branches; blockers remain for the validator runner, advisory lock
@@ -212,8 +220,12 @@ Plan: [PLAN_REVIEW.md](PLAN_REVIEW.md)
 | MCP step 1 (rules) | Request state machine and lease rules, 14 tests | `api/app/domain/request_state.py`, `leases.py` | commit `70079b6`; pytest pass |
 | MCP step 3 (endpoint) | `/mcp/` behind bearer token from `SBE_MCP_TOKEN`; fail closed without token; DNS-rebinding allow-list localhost only; one read-only tool `server_status` | `api/app/mcp_server.py`; SDK session manager started in app lifespan | 6 contract tests (T2-04); 54 pytest pass; ruff and mypy strict clean |
 | Dynamic catalog (built, provisional defaults) | Catalog from the pinned AWS provider schema (5.100.0, 1526 types). States discovered, enabled, blocked from `api/app/registry/catalog_policy.py`. Catalog API, generic form (preview), Enabled/Discovered/Blocked web pages with search; EC2 and EKS enabled as proof | `scripts/build-provider-snapshot.sh`; `api/app/registry/`; `web/app/catalog/`; decisions.md (provisional section) | 117 pytest pass (catalog unit and API tests); web tests, lint, tsc, build pass; pages checked on localhost; unknown and disabled types return real 404 (proxy check) |
-| Stage A portal (dashboard-first, mock) | All 18 portal pages built with mock data and multi-project switching; shared UI components; loading, empty, error and success states; prompt builder kept as a temporary feature | Next.js pages under `web/app/`, shared UI in `web/components/ui`, mock data in `web/lib/mock-data.ts` | 52 browser checks pass (36 routes, interactions, mobile width); axe 0 violations on 23 routes at 2 widths; lint, tsc, 49 Vitest tests, production build pass. **Pushed in `cd00e4a`; owner accepted Stage A.** |
+| Stage A portal (dashboard-first, mock) | All 23 portal pages (23 `page.tsx` files under `web/app`; the earlier count of 18 was wrong) built with mock data and multi-project switching; shared UI components; loading, empty, error and success states; prompt builder kept as a temporary feature | Next.js pages under `web/app/`, shared UI in `web/components/ui`, mock data in `web/lib/mock-data.ts` | 52 browser checks pass (36 routes, interactions, mobile width); axe 0 violations on 23 routes at 2 widths; lint, tsc, 49 Vitest tests, production build pass. **Pushed in `cd00e4a`; owner accepted Stage A.** |
 | Stage B.0 documentation | Architecture section 17 (7 owner requirements, diagram, design), decisions.md Stage B section, phase file 02b, README index | Markdown only; no code changed | Read the files in the repo |
+| D3 Database models and migrations | Done. 26 tables created by migrations `0001` to `0006` (count of distinct `create_table` names; not 27 as the 29 Dec text said). PostgreSQL 16 is the store; `PostgresRequestStore` is the default when a database is configured | `api/migrations/versions/`; `api/app/store/postgres_requests.py`; `api/app/config.py` (`store` defaults to `postgres`) | Migration tests on PostgreSQL (B.1, D.5, E stages) |
+| D4 Web reads from the API | Done. 26 web files import the server-side client in `web/lib/api/*` (`client.ts`, `projects.ts`, `requests.ts`, `inventory.ts`, `references.ts`, `subnets.ts`, `audit-and-connections.ts`) | `web/lib/api/`; Stage C closure work | Web unit tests (C.1) |
+| D6 Cursor MCP server and request queue | Done. `/mcp/` server with the request queue, claim, lease, submit and inventory tools; rules in `api/app/services/request_queue.py`. Real Cursor test is still Stage E | `api/app/mcp_server.py` | Simulated MCP tests (B.5); MCP end-to-end checks |
+| D14 Pinned base image digests | Done for the app images and the database image: `api/Dockerfile` (python 3.12-slim), `web/Dockerfile` (node 24-slim), `docker-compose.yml` (postgres 16-alpine). The HashiCorp MCP digest is not yet in its compose file (see decisions.md item 13) | `api/Dockerfile`, `web/Dockerfile`, `docker-compose.yml` | Digest lines present on main |
 
 ## Waiting for owner review (design written, no code)
 
@@ -260,10 +272,7 @@ Owner statement: from the UI, Cursor generates the code and it is pushed to the 
 |---|---|---|---|
 | D1 | Python lock file (`requirements.lock` via pip-tools, or `uv.lock`) | Current exact pins in `api/requirements*.txt` are enough for now; the tool choice affects every build | Before the first deployment outside this laptop |
 | D2 | API authentication and project membership on every endpoint (T1-07) | Needs the login method (SSO or other), which the owner has not chosen | Before any endpoint is reachable outside localhost |
-| D3 | Database models and first real migration (projects, targets, requests, approvals, audit_events) | Depends on D2 (who owns a request) and on the registry design | After D2 design is agreed in the phase file |
-| D4 | Web reads from the API instead of mock data | Depends on D2 and D3 | After D3 |
 | D5 | Proxy check for requests becomes a fast API lookup | Only meaningful once D4 exists | After D4 |
-| D6 | Cursor MCP server and request queue (M2) | Needs D2, D3 and M0 inputs | After D3 and M0 |
 | D7 | Terraform validation pipeline and deny-list (M3) | Needs M2 | After M2 |
 | D8 | Conflict check, PR, GitHub plan workflow (M4) | Needs M3 and the automation repo (S2) | After M3 |
 | D9 | Approval and apply on UAT (M5) | Needs M4 and owner sign-off for AWS writes | After M4 |
@@ -271,7 +280,6 @@ Owner statement: from the UI, Cursor generates the code and it is pushed to the 
 | D11 | Cursor background worker (phase 2) | Cursor billing and plan limits unverified | Later |
 | D12 | Cursor VS Code / Cursor extension panel | Browser portal first (owner decision) | Later |
 | D13 | Security headers (CSP, frame, referrer) in `next.config.ts` | Only needed before any non-local deployment | Before any deployment outside the laptop |
-| D14 | Pinned base image digests for Docker | Tags are pinned; digests need a registry check | Before deployment |
 | D15 | Hosting: where the stack runs | Decided for now: Docker Compose on the owner's laptop (db, api, web on 127.0.0.1). Decide later where it lives (managed Postgres, company cloud, or other). | Owner decides later |
 | D16 | **Stage I, mandatory:** multi-process concurrency. The API runs one worker (`--workers 1`, `api/Dockerfile`). Clone folder removal and claim are not safe across several API processes; the store's compare-and-set protects state only. Fix: store-owned fencing for the clone, or a per-request database advisory lock, plus a two-process test. See `docs/decisions.md` (29 Dec 2026) | Needs the single-process pilot to be proven first; touches the claim and sweep paths | Before any multi-instance or production use. Stage I may not close without it |
 
@@ -286,9 +294,9 @@ Everything else left in phase 02 needs D2 (T1-07, T1-02 through T1-06 for persis
 
 ## Known limitations (today)
 
-- Everything is mock data. No AWS, Git, GitHub or Cursor connection exists.
-- The API has no authentication (D2). It is safe only because it is bound to 127.0.0.1 and holds mock data.
-- The database is empty (no tables yet, D3).
+- Requests, projects, connections and inventory are read from PostgreSQL through the API (Stages B to D). No live AWS read is connected (the role resolver is `NotConfiguredRoleResolver`, `api/app/integrations/aws_discovery.py`), and no GitHub call exists. Cursor runs only as a simulated client until Stage E real tests.
+- Login is the local test identity only (`local_test`, B.2; fails closed outside `APP_ENV=local`). Production login (OIDC) is reserved and returns 503, and D2 is still open. The API is bound to 127.0.0.1.
+- The database holds 26 tables from migrations `0001` to `0006` (see the Done table). The database image is pinned by digest in `docker-compose.yml`.
 - The FastAPI TestClient prints a deprecation warning about httpx. Not blocking.
 - Python dependencies are pinned, but not locked (D1).
 - The AWS provider schema has a description for only 87 of 10,198 arguments (checked on 5.100.0). The catalog shows "No description in the provider schema." for the rest. Real descriptions would need provider documentation, a later step.
@@ -401,10 +409,10 @@ The checkpoint is pushed under the owner's authorisation (see the Checkpoint sec
 ## Owner direction (29 Dec 2026): what changed and what is pending
 
 - **Decisions recorded:** [docs/decisions.md](docs/decisions.md), section "Owner decisions ... 29 Dec 2026". HashiCorp Terraform MCP is adopted (pin not yet verified; candidate v1.x, to be verified at Stage E setup). Session credentials stay out of model-visible content. Coding attempts default to 3. Terraform import is added in Stages D, E, F, G and H.
-- **Modify rules (D.7):** the branch gent/dev-02/d7-modify (head 6b1e91f) was reworked to the new rules and is on the tl head as 710a167 (per QA-02). The rest of this line is stale. Its PostgreSQL run on 6b1e91f passed (422 passed, 12 skipped, exit 0), but that code refuses config-only changes and accepts unmanaged items, so it is not merged.
+- **Modify rules (D.7):** the branch agent/dev-02/d7-modify (head 6b1e91f) was reworked to the new rules and is on the tl head as 710a167 (per QA-02). The rest of this line is stale. Its PostgreSQL run on 6b1e91f passed (422 passed, 12 skipped, exit 0), but that code refuses config-only changes and accepts unmanaged items, so it is not merged.
 - **D10-3:** developer-01 is implementing the modify submit path on dev01/stage-d10-web against the existing contract. Its browser check waits for the D.7 merge.
 - **Stage C closure:** the page and flow sweep on main found one failure, the EC2 form page scrolling sideways at 390 px. The fix is 9ba849e on the D.10 branch. It is being brought to main for the final sweep.
-- **Stage E:** the E.0 design is on gent/dev-02/e0-design (dcf2fc1), based on the D.7 checkpoint, awaiting review. It needs the decisions above applied.
+- **Stage E:** the E.0 design is on agent/dev-02/e0-design (dcf2fc1), based on the D.7 checkpoint, awaiting review. It needs the decisions above applied.
 - **Import tasks added:** D12 (Stage D), E22 and E23 (Stage E), G-IMP (Stage G), H-IMP (Stage H), all in the phase files.
 - **Owner inputs still needed:** the data-sharing conflict (written reconciliation), the HashiCorp image approval, the validation retry limit (F10-2), and whether an unmanaged item may be a modify target (the decision says no).
 - **Lock file rule (29 Dec 2026, owner approved):** `.terraform.lock.hcl` must exist in each applicable root stack, and Cursor must never modify or delete it. Recorded in [docs/decisions.md](docs/decisions.md) and phase 02f (F1-1, F7-3). Code is not yet written: the F.1 branch `25d4eb2` refuses changed lock files, and the F.7 presence check is still to be built.

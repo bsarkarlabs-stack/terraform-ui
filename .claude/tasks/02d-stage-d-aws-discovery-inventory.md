@@ -1,6 +1,6 @@
 # Phase 02d: Stage D AWS discovery, Terraform source discovery and unified inventory (plan)
 
-Status: **in progress.** Starts automatically after Stage C acceptance tests pass (owner instruction, 28 Dec 2026). On 29 Dec 2026 the owner directed that Stage D development runs in parallel with Stage C closure (see [decisions.md](../../docs/decisions.md)). Stage D acceptance still waits for Stage C acceptance.
+Status: **in progress.** Starts automatically after Stage C acceptance tests pass (owner instruction, 28 Dec 2026). On 29 Dec 2026 the owner directed that Stage D development runs in parallel with Stage C closure (see [decisions.md](../../docs/decisions.md)). Stage D acceptance still waits for Stage C acceptance. Branch state checked on 29 Dec 2026 against 9629ab2: `agent/dev-02/d7-modify` (710a167) and `stage-d/d11-summary` (c2f6e2a) are merged; the canonical D.10 line `senior/d10-consolidate` (269754d) is merged; `dev01/stage-d10-web` (07fc2cb) is not an ancestor (its D.10 commits were re-applied under other SHAs). Acceptance state is in [status.md](../../status.md). The MCP tools `get_aws_inventory` and `get_deployment_result` are exposed (`api/app/mcp_server.py`); the live AWS role resolver is still `NotConfiguredRoleResolver`.
 Depends on: Stage C (phase [02c](02c-stage-c-frontend-integration.md)).
 Replaces: the earlier Stage D draft (validation and local branch). Those tasks moved to Stage F ([02f](02f-stage-f-validation-and-local-branch.md)).
 Source: architecture section 17.13 (revised roadmap).
@@ -128,11 +128,11 @@ Also: `platform_events` gains `inventory.updated`, `discovery.started`, `discove
 
 Scope here is eligibility, inventory status and the request interface only. No import is executed in Stage D.
 
-- [x] D12-1 (checked on main 1990caf; T-D12-01 to 03) Each inventory item gets an import eligibility: eligible, locked (with a fixed reason) or unknown. An item is eligible only when its identity is verified, its target's Terraform source is scanned, and its state ownership is not ambiguous. Names and tags are hints only.
+- [x] D12-1 (checked on main 1990caf; T-D12-01 to 03) Each inventory item gets an import eligibility: eligible, blocked (with a fixed reason) or unknown. An item is eligible only when its identity is verified, its target's Terraform source is scanned, and its state ownership is not ambiguous. Names and tags are hints only.
 - [x] D12-2 (endpoint done; T-D12-04, T-D12-05. Creating import requests is Stage E) Interface: GET /api/v1/projects/{slug}/inventory/{item_id}/import-eligibility (read permission, project scoped). Creating an import request is declared here and enabled in Stage E, after Cursor can generate the configuration.
 - [ ] D12-3 MOVED TO STAGE E (no import requests exist in Stage D, so there is no request state to show). The dashboard shows import status from the request state only. Ownership changes to managed happen in Stage G, after verification.
 - [x] D12-5 (T-D12-01 unmanaged, T-D12-02 Git-defined) Unmanaged items stay import-only. A Git-defined configuration-only modify (decisions item 8) is not an import path and does not make an item eligible for import.
-- [x] D12-4 (all five present and passing on main 1990caf) Tests: T-D12-01 unmanaged item with verified identity is eligible; T-D12-02 an item already managed in any state is locked (no duplicate import); T-D12-03 two matching identities give unknown; T-D12-04 an item of another project is refused as not found; T-D12-05 the endpoint makes no AWS call and writes no state.
+- [x] D12-4 (all five present and passing on main 1990caf) Tests: T-D12-01 unmanaged item with verified identity is eligible; T-D12-02 an item already managed in any state is blocked (no duplicate import); T-D12-03 two matching identities give unknown; T-D12-04 an item of another project is refused as not found; T-D12-05 the endpoint makes no AWS call and writes no state.
 ## D.11 Testing summary
 
 | Area | Tests | Where |

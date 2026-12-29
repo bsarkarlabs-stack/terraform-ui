@@ -1,5 +1,9 @@
 # Session handover, 29 Dec 2026
 
+> **Superseded by origin/main 9629ab2.** Sections 1, 2 and 7 below were corrected on 29 Dec 2026 from a git check
+> (`git merge-base --is-ancestor <branch> 9629ab2`). Their branch and merge lists were true at the handover, not now.
+> Other sections are unchanged. The current state is in [status.md](../../status.md).
+
 Written for: the primary Project Manager session that will continue this work. It records the state at the handover, not a plan.
 
 Handover branch: `lead/session-handover-29dec` (worktree `.claude/worktrees/session-handover`, base `int/project` 557fc13).
@@ -12,7 +16,8 @@ No merges, pushes, branch deletions or worktree removals were made in this hando
 | Item | Value |
 |---|---|
 | `int/project` (integration) | 557fc13 (owner decisions round 3). Contains migration chain through 0006 (`6a67d56`), roster, consolidated backlog (`3ddee23`), auditor policy (`57ac30b`), round-2 decisions (`a7c694e`). |
-| `main` | 5348a87 (checkpoint 2543d84 was pushed to origin/main with owner authorisation; not production acceptance) |
+| `main` | 5348a87 at the handover (checkpoint 2543d84 was pushed to origin/main with owner authorisation; not production acceptance). **Current (29 Dec check): origin/main 9629ab2**; at the time of the check origin/main had moved on to f87dc45 (16 commits later). |
+| `int/project` (current) | 7f598a3, an ancestor of 9629ab2 (merged). |
 | Preview | Built from `6a67d56` on branch `lead/preview-6a67d56`; not rebuilt for 557fc13. |
 
 ## 2. Completed, partial and pending
@@ -25,7 +30,7 @@ No merges, pushes, branch deletions or worktree removals were made in this hando
 - HashiCorp MCP image `hashicorp/terraform-mcp-server:1.2.0`, digest `sha256:bd095e2b442a2cb61255fe4db52f9e824f35d307a2044784c95d37a93f18d324`, verified by stdio (9 tools, none plan/apply/workspace/run).
 - Owner decisions 7 to 21 recorded in `docs/decisions.md`, `status.md`, the orchestration rules and the Stage E plan.
 
-**Completed, on a branch, not merged (need Tech Lead review):**
+**Completed on a branch (merge state checked against 9629ab2 on 29 Dec 2026; the list at the handover said "not merged" for all of them):**
 
 | Work | Branch | Head |
 |---|---|---|
@@ -37,18 +42,20 @@ No merges, pushes, branch deletions or worktree removals were made in this hando
 | H2 account-identity check, cherry-picked from 5fb2017 (19 unit tests pass; **not wired into any collector path**) | `stage-i/h2-account-check` | 7374144 |
 | E23 session-binding strict-xfail tests (2 xfail, 19 pass) | `dev02/stage-e-session-binding` | 6e54f0d |
 
+Merge state now (checked against 9629ab2): merged are K-1 (`stage-k/k1-project-admin-audit`), SI-8.2 (`stage-i/si82-digest-pins`), D.11 (`stage-d/d11-summary`), H2 (`stage-i/h2-account-check`, 7374144) and E23 (`dev02/stage-e-session-binding`). **Not merged:** K-2 (`stage-k/k2-onboarding-wizard`, edde27b) and the Stage E schema sync (`dev02/stage-e-schema-sync`, 376a529).
+
 **Partial or blocked:**
 - **E23 session-credential transport:** not implemented. Owner decision needed: option A (client header; Cursor support on 3.36.16 unproven, see section 4) or option B (trusted local bridge; recommended as fallback).
 - **H2:** the check exists as a module but no call path uses it. Production wiring needs the expected-account loader (O-1) and AssumeRole with an external ID (D4), which is not implemented.
-- **D1 account-ID format gap** (found by K-1 audit): `has_account_id` in `api/app/discovery/config.py` matches only 12 consecutive digits, so `1234-5678-9012` and `1234 5678 9012` pass. Work is in progress in worktree `fix-d1-account-id` on branch `fix/d1-account-id-format` (base 557fc13). **Uncommitted, unverified** edits: `api/app/discovery/config.py` (+/-4 lines) and `api/tests/unit/test_discovery_config.py` (+85 lines). The developer agent was stopped before it reported. Do not commit these without running the tests.
+- **D1 account-ID format gap** (found by K-1 audit): `has_account_id` in `api/app/discovery/config.py` matches only 12 consecutive digits, so `1234-5678-9012` and `1234 5678 9012` pass. Work is in progress in worktree `fix-d1-account-id` on branch `fix/d1-account-id-format` (base 557fc13). **Uncommitted, unverified** edits: `api/app/discovery/config.py` (+/-4 lines) and `api/tests/unit/test_discovery_config.py` (+85 lines). The developer agent was stopped before it reported. Do not commit these without running the tests. **Update (29 Dec check): merged at 9629ab2 (`fix/d1-account-id-format`, 49522a9); the edits above are no longer uncommitted.**
 - **Stage C:** evidence run produced no saved logs (`senior/stage-c-evidence-run` at a7c694e, no new commits). The 10 skipped end-to-end tests have not run. Owner acceptance pending.
 - **Stage D:** D.10 QA verdict pending. D.7 PostgreSQL run pending. Browser test `D7-1` failed (flows.spec.ts:59) with no later pass.
 
 **Pending, not started:**
 - Stage F blockers (validator runner F2-2; advisory lock and retry interval F10-3/4/5; GitHub pusher F11-5; same-stack check and commit path F.3/F.4; events and restart recovery F.12/F.13; F0 docs; SEC-F1..3).
 - Stage K-3 (target and stack API), K-4 (UI), K-5 (security tests).
-- Stage E: E.12 enrollment rebase (`stage-e/enrollment` 179f13a) onto 0006; E.0 design review (`agent/dev-02/e0-design` dcf2fc1).
-- Stage G, H, J: plans exist on unmerged branches; no implementation.
+- Stage E: E.12 enrollment rebase (`stage-e/enrollment` 179f13a) onto 0006 is done (merged at 9629ab2); E.0 design review (`agent/dev-02/e0-design` dcf2fc1) is merged too (29 Dec check).
+- Stage G, H, J: plans exist and are merged (`docs/stage-g-plan`, `docs/stage-j-plan`; `docs/stage-i-plan` for I, all ancestors of 9629ab2 on the 29 Dec check); no implementation.
 - Stage I main work: H6, M3, M4, M9, D16 process-local lock (`api/Dockerfile` `--workers 1`), two-process tests T-SI-01..04.
 
 ## 3. Files changed and key decisions
@@ -120,14 +127,14 @@ Blockers without an owner:
 
 ## 7. Unmerged branches, migrations and conflicts
 
-- **Migrations:** the chain on `int/project` ends at 0006. The E.backend line `agent/dev-02/e-migration-0006b` (3bdc076) is 23 commits ahead and is the line to merge. Stage F migration `0007_stage_f_validation` is not created. `stage-e/enrollment` (179f13a) must be rebased onto 0006 before merge.
+- **Migrations (29 Dec check against 9629ab2):** the chain on main ends at `0006_stage_e_cursor`, one head. The E.backend line `agent/dev-02/e-migration-0006b` (3bdc076) is merged. `stage-e/enrollment` (179f13a) is merged. The Stage F migration name is open; see decisions.md (owner note): the working name is `0009_stage_f_validation`, not `0007`. No `0007` or `0008` revision exists on any local branch.
 - **Duplicate lines (kept, not deleted):**
   - Stage F: `agent/dev-02/*` superseded by `stage-f/*-rebased`.
   - D.10: `senior/d10-consolidate` is canonical; other D.10 lines superseded.
-  - K-2: `stage-k/k2-onboarding-wizard` (edde27b) canonical; `stage-k/onboarding-wizard` (444a3a5) superseded.
-  - H2: `stage-i/h2-account-check` (7374144) canonical; `security/h2-account-identity` (5fb2017) superseded.
-- **Potential conflicts:** `api/app/db/schema.py` and `inventory.py` (schema sync vs E.backend chain); `inventory_api.py` ResourceType literal (key_pair); `INFRASTRUCTURE_GAP_TASKS.md` sections (resolved at merge).
-- **Stale or prunable worktrees (not removed):** `stage-e-workspace-lifecycle`, `gap-dev-01`, `stage-e-context-tools` (prunable). Several branches are unmerged design or plan drafts: `docs/stage-g-plan` (18920d1), `docs/stage-i-plan` (eff8db4), `docs/stage-j-plan` (ba23ba5), `docs/h1-state-metadata-adapter` (c815ee7).
+  - K-2: `stage-k/k2-onboarding-wizard` (edde27b) canonical, not yet merged; `stage-k/onboarding-wizard` (444a3a5) merged and superseded.
+  - H2: `stage-i/h2-account-check` (7374144) canonical and merged; `security/h2-account-identity` (5fb2017) also merged.
+- **Potential conflicts:** `api/app/db/schema.py` and `inventory.py` (schema sync, `dev02/stage-e-schema-sync`, not merged, vs the migration chain, which is merged); `inventory_api.py` ResourceType literal (key_pair); `INFRASTRUCTURE_GAP_TASKS.md` sections (resolved at merge).
+- **Stale or prunable worktrees (not removed):** `stage-e-workspace-lifecycle`, `gap-dev-01`, `stage-e-context-tools` (prunable). The design and plan drafts that this list called unmerged (`docs/stage-g-plan` 18920d1, `docs/stage-i-plan` eff8db4, `docs/stage-j-plan` ba23ba5, `docs/h1-state-metadata-adapter` c815ee7) are merged at 9629ab2 (29 Dec check).
 
 ## 8. Background jobs, containers and scheduled work
 
