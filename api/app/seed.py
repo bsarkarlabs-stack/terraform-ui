@@ -17,7 +17,16 @@ from sqlalchemy import Connection, Table, and_, insert, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.db.engine import make_engine
-from app.db.schema import jobs, project_memberships, projects, request_events, requests, targets, users
+from app.db.schema import (
+    aws_accounts,
+    jobs,
+    project_memberships,
+    projects,
+    request_events,
+    requests,
+    targets,
+    users,
+)
 from app.services.requests_db import input_hash
 
 DEMO_PROJECTS: tuple[dict[str, str], ...] = (
@@ -28,6 +37,19 @@ DEMO_TARGETS: tuple[dict[str, str], ...] = (
     {"project": "proj-demo", "key": "unified-uat", "label": "Unified UAT", "environment": "uat"},
     {"project": "proj-demo", "key": "client-staging", "label": "Client staging", "environment": "staging"},
     {"project": "proj-other", "key": "other-uat", "label": "Other UAT", "environment": "uat"},
+    # T-D10-02 (E2E): a target with an AWS account that has no read role. A discovery run here fails with
+    # NotConfigured before any AWS call. It is separate from client-staging, whose pending panel T-D10-01 checks.
+    {"project": "proj-demo", "key": "client-sandbox", "label": "Client sandbox", "environment": "staging"},
+)
+# Test-only AWS account reference: an opaque label, no account ID, no role. It is linked to the target below.
+DEMO_ACCOUNTS: tuple[dict[str, str], ...] = (
+    {
+        "project": "proj-demo",
+        "label": "Sandbox account (no read role)",
+        "environment": "staging",
+        "account_ref": "acct-sandbox-demo",
+        "target": "client-sandbox",
+    },
 )
 
 
@@ -160,6 +182,32 @@ def seed(conn: Connection, login: str) -> None:
             "region_label": "mock-region",
         }
         _ensure(conn, targets, values, ["project_id", "key"])
+    for account in DEMO_ACCOUNTS:
+        project_id = project_ids[account["project"]]
+        account_id = _ensure(
+            conn,
+            aws_accounts,
+            {
+                "project_id": project_id,
+                "label": account["label"],
+                "environment": account["environment"],
+                "account_ref": account["account_ref"],
+                "read_role_ref": None,
+                "connection_status": "unverified",
+                "status": "active",
+            },
+            ["project_id", "label"],
+        )
+        # Link the target once; an existing link is kept, so a second seed changes nothing.
+        conn.execute(
+            targets.update()
+            .where(
+                targets.c.project_id == project_id,
+                targets.c.key == account["target"],
+                targets.c.aws_account_id.is_(None),
+            )
+            .values(aws_account_id=account_id)
+        )
     _seed_requests(conn, login)
 
 

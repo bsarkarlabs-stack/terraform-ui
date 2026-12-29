@@ -3,6 +3,7 @@
 // api/tests/e2e does the stack work: identity switch, API stop and start, outage rows, and the simulated agent (the
 // MCP client that stands in for Cursor).
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { APIRequestContext } from "@playwright/test";
 import { expect } from "@playwright/test";
@@ -12,11 +13,20 @@ export const PROJECT = "proj-demo";
 
 const API_FOLDER = resolve(__dirname, "..", "..", "..", "api");
 
+// The Python that runs the driver. E2E_PYTHON wins (any Python 3; the driver uses only the standard library). Without it,
+// the api/.venv of this worktree is used if present. A new worktree has no .venv, so the error says what to set.
 function pythonPath(): string {
-  return join(API_FOLDER, process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python");
+  const fromEnv = process.env.E2E_PYTHON?.trim();
+  if (fromEnv) return fromEnv;
+  const venv = join(API_FOLDER, process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python");
+  if (existsSync(venv)) return venv;
+  throw new Error(
+    `No Python for the acceptance driver: E2E_PYTHON is not set and ${venv} does not exist. Set E2E_PYTHON to a Python 3 executable.`,
+  );
 }
 
-// Runs the stack driver (api/tests/e2e/stack.py) and returns its stdout.
+// Runs the stack driver (api/tests/e2e/stack.py) and returns its stdout. The driver reads E2E_COMPOSE_PROJECT for
+// seed-inventory (required there, no default), so a spec that seeds its own stack names that stack in the environment.
 export function stack(args: string[]): string {
   return execFileSync(pythonPath(), ["-m", "tests.e2e.stack", ...args], {
     cwd: API_FOLDER,

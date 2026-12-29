@@ -11,9 +11,13 @@ function newSubnetSummary(tag: string): string {
 }
 
 async function fillSubnetForm(page: import("@playwright/test").Page, summary: string) {
-  await page.goto(`/requests/new?project=${PROJECT}&type=aws_subnet`);
+  // The target is named: the VPC selector is per target, and the seeded managed VPC is in unified-uat.
+  await page.goto(`/requests/new?project=${PROJECT}&target=unified-uat&type=aws_subnet`);
   await page.getByLabel("Summary (required)").fill(summary);
-  await page.locator("#field-vpc_id").fill("vpc-mock-01");
+  // The VPC comes from the inventory selector (D.10-3): the seeded managed VPC is chosen, never typed.
+  const vpc = page.locator("select#field-vpc_id");
+  await expect(vpc).toBeEnabled();
+  await vpc.selectOption("vpc-mock-01");
   await page.locator("#field-cidr_block").fill(`10.${Math.floor(Math.random() * 200) + 20}.4.0/24`);
   await page.locator("#field-availability_zone").fill("mock-az-a");
 }
@@ -46,6 +50,18 @@ test("T-C3: submit a request from New change; it is in the list within 2 s, with
   await expect(page.getByText(summary)).toBeVisible({ timeout: 2000 });
 });
 
+test("T-C3: a target with no VPC in its inventory offers none; the selector is disabled, with no typed input", async ({
+  page,
+}) => {
+  // client-staging has no inventory items in the seed, so no VPC is eligible for it.
+  await page.goto(`/requests/new?project=${PROJECT}&target=client-staging&type=aws_subnet`);
+  const vpc = page.locator("select#field-vpc_id");
+  await expect(vpc).toBeVisible();
+  await expect(vpc).toBeDisabled();
+  await expect(vpc.locator("option").first()).toHaveText("No values in the inventory for this target yet");
+  await expect(page.locator("input#field-vpc_id")).toHaveCount(0);
+});
+
 test("T-C6: a double click sends one request, not two", async ({ page }) => {
   const summary = newSubnetSummary("double");
   await fillSubnetForm(page, summary);
@@ -56,21 +72,22 @@ test("T-C6: a double click sends one request, not two", async ({ page }) => {
   await expect(page.getByText(summary)).toHaveCount(1);
 });
 
-test("C4-5: a modify request needs a typed reference of the right type, and is sent as unverified", async ({
+test("C4-5: a modify request needs a typed reference of the right type, and a typed reference alone is refused (D7-1)", async ({
   page,
 }) => {
   const summary = newSubnetSummary("modify");
   await fillSubnetForm(page, summary);
   await page.getByLabel("Modify an existing resource").check();
 
-  await page.getByLabel("Existing resource reference (required)").fill("aws_instance.web");
+  // A typed reference alone is never enough (D.7). The form refuses it before the API is called, whatever its type.
+  await page.getByLabel("Typed reference (Stage C fallback, unverified)").fill("aws_instance.web");
   await page.getByRole("button", { name: "Create modify request" }).click();
-  await expect(page.getByText("Enter a reference like aws_subnet.web.")).toBeVisible();
+  await expect(page.getByText("A modify request must reference an inventory item of this target.")).toBeVisible();
 
-  await page.getByLabel("Existing resource reference (required)").fill("aws_subnet.app_a");
+  await page.getByLabel("Typed reference (Stage C fallback, unverified)").fill("aws_subnet.app_a");
   await page.getByRole("button", { name: "Create modify request" }).click();
-  await page.waitForURL(/\/requests\/req-/);
-  await expect(page.getByText("aws_subnet.app_a")).toBeVisible();
+  await expect(page.getByText("A modify request must reference an inventory item of this target.")).toBeVisible();
+  await expect(page).not.toHaveURL(/\/requests\/req-/);
 });
 
 test("live: a request made through the API appears on the dashboard without a reload", async ({ page, request }) => {

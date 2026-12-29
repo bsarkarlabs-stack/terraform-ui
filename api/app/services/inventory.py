@@ -24,6 +24,7 @@ Errors are stored as short codes (NotConfigured, InvalidConfig, InternalError, .
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import re
@@ -33,13 +34,13 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from sqlalchemy import Connection, Engine, Row, and_, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.auth.rbac import ProjectContext, target_allowed, visible_target_ids
-from app.db.inventory import discovery_runs, inventory_items, request_inventory_refs
+from app.db.inventory import discovery_runs, inventory_items, request_inventory_refs, terraform_roots
 from app.db.schema import aws_accounts, platform_events, repository_connections, requests, stacks, targets
 from app.discovery.config import ConnectionDetailError, local_source_path
 from app.discovery.reconcile import (
@@ -52,13 +53,19 @@ from app.discovery.reconcile import (
 )
 from app.integrations.aws_discovery import (
     AwsDiscoveryResult,
+    CatalogResult,
     DiscoveryConfigError,
     NotConfiguredRoleResolver,
+    collect_instance_type_catalog,
     create_session,
     discover_aws_inventory,
 )
 from app.integrations.interfaces import NotConfiguredError
 from app.services.audit import record
+from app.services.instance_type_catalog import CatalogCollector, refresh_catalog
+
+if TYPE_CHECKING:  # the HCL parser is loaded only when a source is read (see _source_facts)
+    from app.discovery.terraform_source import RootMetadata
 
 AMI_NAME_PATTERN: Final = "sbe-*"
 RUN_ROLES: Final[frozenset[str]] = frozenset({"admin", "requester"})
@@ -156,6 +163,14 @@ def collect_aws(read_role_ref: str | None, region: str) -> AwsDiscoveryResult:
     return discover_aws_inventory(session, region, ami_name_pattern=AMI_NAME_PATTERN)
 
 
+def collect_catalog(read_role_ref: str | None, region: str) -> CatalogResult:
+    """The regional instance type catalog, read with the account's read role. Same resolver rules as collect_aws."""
+    if read_role_ref is None:
+        raise NotConfiguredError("AWS read role is not set on the account")
+    session = create_session(NotConfiguredRoleResolver(), read_role_ref, region)
+    return collect_instance_type_catalog(session, region)
+
+
 def _scan_states(result: AwsDiscoveryResult) -> dict[str, str]:
     states: dict[str, str] = {}
     for outcome in result.outcomes:
@@ -190,6 +205,8 @@ class SourceFacts:
     source_scan: dict[str, str] = field(default_factory=dict)
     revision: str | None = None
     metadata: dict[tuple[str, str], dict[str, str]] = field(default_factory=dict)
+    # GAP-5: the root metadata of each root stack (version constraints, provider names, lock file presence).
+    roots: tuple[RootMetadata, ...] = ()
 
 
 def _stack_scan_states(stacks: list[str], errors: list[Any]) -> dict[str, str]:
@@ -241,6 +258,7 @@ def _source_facts(scope: ReconcileScope, source_root: Path | None) -> SourceFact
         source_scan=_stack_scan_states(discovered.stacks, discovered.errors),
         revision=read_source_revision(source_root),
         metadata=metadata,
+        roots=tuple(discovered.roots),
     )
 
 
@@ -295,6 +313,7 @@ def execute_run(
     *,
     collect: Collector | None = None,
     source: SourceResolver = configured_source_root,
+    catalog_collect: CatalogCollector | None = None,
 ) -> None:
     """Background work for one accepted run. Every failure is recorded as a short code; nothing is logged.
 
@@ -341,6 +360,16 @@ def execute_run(
             scope=scope,
             facts=facts,
         )
+        if read_role is not None:
+            # GAP-6 rework: the regional instance type catalog rides on the run (at most once per 24 hours per region).
+            # It is reference data: its failure is recorded in its own state and never fails the inventory run.
+            with contextlib.suppress(Exception):
+                refresh_catalog(
+                    engine,
+                    scope.region,
+                    read_role_ref=read_role,
+                    collect=catalog_collect or collect_catalog,
+                )
 
 
 def _upsert_item(conn: Connection, values: dict[str, Any]) -> None:
@@ -353,6 +382,30 @@ def _upsert_item(conn: Connection, values: dict[str, Any]) -> None:
                 for key in values
                 if key not in ("project_id", "target_id", "resource_type", "identifier")
             },
+        )
+    )
+
+
+def _upsert_root(
+    conn: Connection, scope: ReconcileScope, run_id: uuid.UUID, root: RootMetadata, values: dict[str, Any]
+) -> None:
+    """GAP-5: one row per (project, target, root stack). The lock file is stored as present or absent only."""
+    row = {
+        "project_id": uuid.UUID(scope.project_id),
+        "target_id": uuid.UUID(scope.target_id),
+        "stack": root.stack,
+        "required_version": root.required_version,
+        "providers": [{"name": item.name, "version": item.version} for item in root.providers],
+        "lock_file_present": root.lock_file_present,
+        "source_revision": values["source_revision"],
+        "observed_run_id": run_id,
+        "observed_at": values["observed_at"],
+    }
+    insert_stmt = pg_insert(terraform_roots).values(**row)
+    conn.execute(
+        insert_stmt.on_conflict_do_update(
+            constraint="uq_terraform_roots_target_stack",
+            set_={key: insert_stmt.excluded[key] for key in row if key not in ("project_id", "target_id", "stack")},
         )
     )
 
@@ -422,6 +475,11 @@ def _finish(
                 }
                 _upsert_item(conn, values)
                 item_count += 1
+        if items is not None and scope is not None and facts is not None:
+            # GAP-5: the root metadata of this run, in the same transaction as the items and the run row.
+            root_values = {"source_revision": facts.revision, "observed_at": now}
+            for root in facts.roots:
+                _upsert_root(conn, scope, run_id, root, root_values)
         conn.execute(
             update(discovery_runs)
             .where(discovery_runs.c.id == run_id)
@@ -874,23 +932,108 @@ def _verified_repository(conn: Connection, project_id: uuid.UUID, target_id: Any
     return None if row is None else str(row.repo_ref)
 
 
+@dataclass(frozen=True)
+class ResolvedModifyItem:
+    """The checked identity of one inventory item for a modify request. Every origin (dashboard, REST, Cursor MCP)
+    gets it from resolve_modify_item, so the rules are the same everywhere."""
+
+    item_id: uuid.UUID
+    reference_mode: str  # "direct" or "config_only"
+    observed_run_id: uuid.UUID | None  # direct only
+    repository_ref: str | None  # config_only only
+    stack: str | None  # config_only only
+    row_address: str | None  # config_only only: stored on the reference row, as before
+    source_revision: str | None  # config_only only
+    terraform_address: str  # the stored address; a modify's resource_reference is taken from it
+
+
+def resolve_modify_item(
+    conn: Connection, project_id: uuid.UUID, target_id: Any, resource_type: str, item_id: uuid.UUID
+) -> ResolvedModifyItem:
+    """Check one inventory item for a modify request; return its verified identity or refuse it (ModifyReferenceError).
+
+    Nothing is written. Checks, in order: the item belongs to this project and this target (foreign, other-target and
+    unknown items share one not_found); its type matches the resource; ownership and deployment follow the D.7 and S4
+    rules (unmanaged is refused in every case); and the item has a stored Terraform address, the only address a modify
+    may use. The caller stores the result and derives resource_reference from terraform_address.
+    - deployed item: direct modify, needs an observed run (NULL is no_observed_run, 409);
+    - configuration-only change (S4 rule, decisions item 8): a Git-defined item whose deployment is unknown,
+      not_verified or not_deployed. The source identity must be verified: a complete source scan (source_status ok),
+      an active repository connection for an active stack of this target, stack, Terraform address and a 40-hex source
+      revision. Otherwise not_verified;
+    - any other deployment status (pending) is not_verified.
+    """
+    item = conn.execute(
+        select(
+            inventory_items.c.target_id,
+            inventory_items.c.resource_type,
+            inventory_items.c.deployment_status,
+            inventory_items.c.ownership_status,
+            inventory_items.c.source_status,
+            inventory_items.c.observed_run_id,
+            inventory_items.c.stack,
+            inventory_items.c.terraform_address,
+            inventory_items.c.source_revision,
+        ).where(inventory_items.c.id == item_id, inventory_items.c.project_id == project_id)
+    ).first()
+    if item is None or item.target_id != target_id:
+        raise ModifyReferenceError("not_found")
+    if INVENTORY_TYPE_FOR_RESOURCE.get(resource_type) != item.resource_type:
+        raise ModifyReferenceError("type_mismatch")
+    if item.ownership_status == "unmanaged":
+        raise ModifyReferenceError("not_managed")
+    if item.ownership_status != "managed":
+        raise ModifyReferenceError("not_verified")
+    if item.deployment_status == "deployed":
+        if item.observed_run_id is None:  # the column is NOT NULL; the check keeps a future gap a 409, not a 500
+            raise ModifyReferenceError("no_observed_run")
+        if not item.terraform_address:
+            raise ModifyReferenceError("not_verified")
+        address = str(item.terraform_address)
+        return ResolvedModifyItem(
+            item_id=item_id,
+            reference_mode="direct",
+            observed_run_id=uuid.UUID(str(item.observed_run_id)),
+            repository_ref=None,
+            stack=None,
+            row_address=None,
+            source_revision=None,
+            terraform_address=address,
+        )
+    if item.deployment_status in _CONFIG_ONLY_DEPLOYMENTS:
+        repository = _verified_repository(conn, project_id, target_id, item.stack)
+        revision = item.source_revision
+        if (
+            item.source_status != "ok"
+            or repository is None
+            or not item.stack
+            or not item.terraform_address
+            or not revision
+            or _SOURCE_REVISION_RE.fullmatch(revision) is None
+        ):
+            raise ModifyReferenceError("not_verified")
+        address = str(item.terraform_address)
+        return ResolvedModifyItem(
+            item_id=item_id,
+            reference_mode="config_only",
+            observed_run_id=None,
+            repository_ref=repository,
+            stack=str(item.stack),
+            row_address=address,
+            source_revision=revision,
+            terraform_address=address,
+        )
+    raise ModifyReferenceError("not_verified")
+
+
 def record_modify_reference(
     conn: Connection, project_id: uuid.UUID, request_id: uuid.UUID, item_id: uuid.UUID
 ) -> ModifyReference:
     """Store the reference of a modify request to one inventory item, or refuse it (ModifyReferenceError).
 
     The caller runs this in the same transaction as the request's creation, so a refused reference leaves no request
-    behind. Rules: the request is a modify request of this project; the item is of this project and the request's
-    target; the item's type matches the resource. Then:
-    - unmanaged items are refused in every case (not_managed; the item belongs to the Import workflow, D.12);
-    - only Terraform-managed items (ownership managed) are referenced, otherwise not_verified;
-    - deployed item: direct modify, needs an observed run (NULL is no_observed_run, 409);
-    - configuration-only change (S4 rule, decisions item 8): a Git-defined item whose deployment is unknown,
-      not_verified or not_deployed. No observed run, cloud ID or confirmed not_deployed is needed. The source identity
-      must be verified: a complete source scan (source_status ok), the repository (active stack of this target with an
-      active repository connection), stack, Terraform address and source revision (40-hex commit). These are stored on
-      the reference row. Otherwise not_verified;
-    - any other deployment status (pending) is not_verified.
+    behind. The request must be a modify request of this project with no reference yet; the item is checked by
+    resolve_modify_item, the one shared path.
     """
     request = conn.execute(
         select(requests.c.operation, requests.c.target_id, requests.c.resource_type).where(
@@ -905,74 +1048,31 @@ def record_modify_reference(
         select(request_inventory_refs.c.id).where(request_inventory_refs.c.request_id == request_id)
     ).first():
         raise ModifyReferenceError("already_referenced")
-    item = conn.execute(
-        select(
-            inventory_items.c.target_id,
-            inventory_items.c.resource_type,
-            inventory_items.c.deployment_status,
-            inventory_items.c.ownership_status,
-            inventory_items.c.source_status,
-            inventory_items.c.observed_run_id,
-            inventory_items.c.stack,
-            inventory_items.c.terraform_address,
-            inventory_items.c.source_revision,
-        ).where(inventory_items.c.id == item_id, inventory_items.c.project_id == project_id)
-    ).first()
-    if item is None or item.target_id != request.target_id:
-        raise ModifyReferenceError("not_found")
-    if INVENTORY_TYPE_FOR_RESOURCE.get(request.resource_type) != item.resource_type:
-        raise ModifyReferenceError("type_mismatch")
-    if item.ownership_status == "unmanaged":
-        raise ModifyReferenceError("not_managed")
-    if item.ownership_status != "managed":
-        raise ModifyReferenceError("not_verified")
-
-    if item.deployment_status == "deployed":
-        if item.observed_run_id is None:  # the column is NOT NULL; the check keeps a future gap a 409, not a 500
-            raise ModifyReferenceError("no_observed_run")
-        mode, run_id, repository = "direct", item.observed_run_id, None
-        stack, address, revision = None, None, None
-    elif item.deployment_status in _CONFIG_ONLY_DEPLOYMENTS:
-        repository = _verified_repository(conn, project_id, request.target_id, item.stack)
-        revision = item.source_revision
-        if (
-            item.source_status != "ok"
-            or repository is None
-            or not item.stack
-            or not item.terraform_address
-            or not revision
-            or _SOURCE_REVISION_RE.fullmatch(revision) is None
-        ):
-            raise ModifyReferenceError("not_verified")
-        mode, run_id = "config_only", None
-        stack, address = item.stack, item.terraform_address
-    else:
-        raise ModifyReferenceError("not_verified")
-
+    resolved = resolve_modify_item(conn, project_id, request.target_id, request.resource_type, item_id)
     conn.execute(
         insert(request_inventory_refs).values(
             project_id=project_id,
             request_id=request_id,
             target_id=request.target_id,
             item_id=item_id,
-            reference_mode=mode,
-            observed_run_id=run_id,
-            repository_ref=repository,
-            stack=stack,
-            terraform_address=address,
-            source_revision=revision if mode == "config_only" else None,
+            reference_mode=resolved.reference_mode,
+            observed_run_id=resolved.observed_run_id,
+            repository_ref=resolved.repository_ref,
+            stack=resolved.stack,
+            terraform_address=resolved.row_address,
+            source_revision=resolved.source_revision,
         )
     )
     return ModifyReference(
         request_id=request_id,
         target_id=uuid.UUID(str(request.target_id)),
         item_id=item_id,
-        reference_mode=mode,
-        observed_run_id=None if run_id is None else uuid.UUID(str(run_id)),
-        repository_ref=repository,
-        stack=stack,
-        terraform_address=address,
-        source_revision=revision if mode == "config_only" else None,
+        reference_mode=resolved.reference_mode,
+        observed_run_id=resolved.observed_run_id,
+        repository_ref=resolved.repository_ref,
+        stack=resolved.stack,
+        terraform_address=resolved.row_address,
+        source_revision=resolved.source_revision,
     )
 
 

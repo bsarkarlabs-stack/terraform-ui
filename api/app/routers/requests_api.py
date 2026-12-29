@@ -53,18 +53,10 @@ class HistoryOut(BaseModel):
     at: str
 
 
-class ProgressOut(BaseModel):
-    message: str  # 1 to 200 characters as reported (report_progress); never code or a secret
-    percent: int | None  # 0 to 100, or null
-    actor: str  # agent name only
-    at: str
-
-
 class RequestDetailOut(RequestOut):
     configuration: dict[str, Any]
     lease_holder: str | None  # agent name holding the active lease; never the lease token
     history: list[HistoryOut]
-    progress: list[ProgressOut] = []  # newest first, at most 20 (PROGRESS_LIMIT in requests_db)
 
 
 @router.get("", response_model=list[RequestOut])

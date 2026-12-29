@@ -122,6 +122,17 @@ def visible_target_ids(conn: Connection, ctx: ProjectContext, permission: str) -
     return (project_targets - restricted) | mine
 
 
+def visible_target_keys(conn: Connection, ctx: ProjectContext, permission: str) -> frozenset[str] | None:
+    """The keys of the targets the caller may use for this permission. None means all (admins).
+
+    Built on visible_target_ids, so the REST routes and the live event stream apply the same rule."""
+    visible = visible_target_ids(conn, ctx, permission)
+    if visible is None:
+        return None
+    rows = conn.execute(select(targets.c.id, targets.c.key).where(targets.c.project_id == ctx.project_id)).all()
+    return frozenset(row.key for row in rows if row.id in visible)
+
+
 def require_project(permission: str) -> Callable[..., ProjectContext]:
     """FastAPI dependency: the project named in the path, the caller's membership and the permission."""
     if permission not in PERMISSIONS:

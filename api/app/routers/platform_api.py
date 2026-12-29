@@ -16,16 +16,7 @@ from sqlalchemy import and_, func, not_, select
 from app.auth.identity import runtime_engine
 from app.auth.rbac import ProjectContext, require_project
 from app.config import AppSettings
-from app.db.schema import (
-    agent_sessions,
-    agents,
-    aws_accounts,
-    job_attempts,
-    jobs,
-    leases,
-    repository_connections,
-    requests,
-)
+from app.db.schema import agent_sessions, agents, aws_accounts, repository_connections
 
 router = APIRouter(prefix="/api/v1/projects/{slug}", tags=["platform"])
 
@@ -41,11 +32,7 @@ class AgentOut(BaseModel):
     heartbeat_fresh: bool
     session_id: str  # the session's id (not a credential)
     status_label: str  # active, disconnected or ended: what the page shows
-    # Stage E, for the web's Busy and Failed states. busy: the agent holds an active lease (released_at is NULL).
-    # last_attempt_failed: the agent's most recent job attempt ended with status failed. Never a lease token.
-    busy: bool
-    active_request_code: str | None
-    last_attempt_failed: bool
+    source: str  # dashboard, cursor_manual or simulated_agent: set at registration, never from the name (A9, C9-4)
 
 
 class AwsAccountOut(BaseModel):
@@ -100,6 +87,7 @@ def _session_page(
                 agents.c.name,
                 agent_sessions.c.id.label("session_id"),
                 agent_sessions.c.execution_mode,
+                agent_sessions.c.source,
                 agent_sessions.c.status.label("session_status"),
                 agent_sessions.c.last_heartbeat_at,
             )
@@ -109,49 +97,20 @@ def _session_page(
             .limit(page_size)
             .offset((page - 1) * page_size)
         ).all()
-        # Busy: the agent's active lease, by agent name. A lease belongs to a session of the agent.
-        busy_rows = conn.execute(
-            select(agents.c.name, requests.c.code)
-            .select_from(
-                leases.join(agent_sessions, agent_sessions.c.id == leases.c.agent_session_id)
-                .join(agents, agents.c.id == agent_sessions.c.agent_id)
-                .join(requests, requests.c.id == leases.c.request_id)
-            )
-            .where(agents.c.project_id == ctx.project_id, leases.c.released_at.is_(None))
-        ).all()
-        # Last attempt: the most recent job attempt of each agent (by start time). A failed attempt is recorded on its
-        # job: the store ends a failed claim's attempt as released or expired and sets the job to failed.
-        attempts = conn.execute(
-            select(agents.c.name, jobs.c.status.label("job_status"))
-            .select_from(
-                job_attempts.join(agent_sessions, agent_sessions.c.id == job_attempts.c.agent_session_id)
-                .join(agents, agents.c.id == agent_sessions.c.agent_id)
-                .join(jobs, jobs.c.id == job_attempts.c.job_id)
-            )
-            .where(agents.c.project_id == ctx.project_id)
-            .order_by(job_attempts.c.started_at.desc())
-        ).all()
     response.headers["X-Total-Count"] = str(total)
-    busy_code = {row.name: row.code for row in busy_rows}
-    last_status: dict[str, str] = {}
-    for attempt in attempts:
-        last_status.setdefault(attempt.name, attempt.job_status)
     out: list[dict[str, Any]] = []
     for row in rows:
         fresh = row.last_heartbeat_at >= cutoff
-        code = busy_code.get(row.name)
         out.append(
             {
                 "name": row.name,
                 "session_id": str(row.session_id),
                 "execution_mode": row.execution_mode,
+                "source": row.source,
                 "session_status": row.session_status,
                 "status_label": _status_label(row.session_status, fresh),
                 "last_heartbeat_at": row.last_heartbeat_at.isoformat(),
                 "heartbeat_fresh": bool(fresh),
-                "busy": code is not None,
-                "active_request_code": code,
-                "last_attempt_failed": last_status.get(row.name) == "failed",
             }
         )
     return out

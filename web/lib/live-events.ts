@@ -20,11 +20,32 @@ export const LIVE_EVENT_TYPES = [
   "inventory.updated",
 ] as const;
 
-// Event ids come from one increasing sequence in the database. An event is new only when its id is greater than the
-// last id this page has handled, so a replay after a reconnect does not refresh the page twice for the same event.
-export function isNewEvent(lastHandled: number, incoming: string): boolean {
-  if (!/^\d{1,18}$/.test(incoming)) return false;
-  return Number(incoming) > lastHandled;
+// The page remembers the ids it has handled, up to the last 200 (C6-5). Ids come from a database sequence, and a
+// transaction can commit a lower id after a higher one, so the newest id alone is not enough: an event is new when
+// its id has not been handled, whatever its position. A reconnect re-reads a window below the cursor, and the ids
+// it sends again are dropped here.
+export const HANDLED_ID_LIMIT = 200;
+
+// A plain integer event id, or null for anything else (refused before it is used).
+export function parseEventId(incoming: string): number | null {
+  if (!/^\d{1,18}$/.test(incoming)) return null;
+  return Number(incoming);
+}
+
+export function isNewEvent(handled: ReadonlySet<number>, incoming: string): boolean {
+  const id = parseEventId(incoming);
+  return id !== null && !handled.has(id);
+}
+
+// Records an id as handled and forgets the oldest ids beyond the limit. A Set keeps insertion order, so the first
+// value is the oldest.
+export function rememberHandled(handled: Set<number>, id: number): void {
+  handled.add(id);
+  while (handled.size > HANDLED_ID_LIMIT) {
+    const oldest = handled.values().next().value;
+    if (oldest === undefined) break;
+    handled.delete(oldest);
+  }
 }
 
 // Project slugs are lower-case words with dashes. Anything else is refused before the API is called.

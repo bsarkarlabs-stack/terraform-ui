@@ -7,6 +7,12 @@ API or the database does not lose them.
 
 Rules:
 - Project-scoped: require_project("read") decides access first. Other projects' events are never read.
+- Target-scoped (B.2): an event is sent only when every target it names is visible to the caller, under the same
+  rule the REST routes use (visible_target_keys). An event names a target through its payload "target" key or
+  through the target of its request. A hidden event is never sent, so its target key is never sent either. Events
+  that name no target are project-wide and are sent. Admins see everything.
+- Visibility is read on every poll, inside the same snapshot as the events, so a membership change takes effect on
+  the next poll.
 - Payloads are the sanitized payloads written by the services. This route adds no secrets and no raw rows.
 - The polling loop is a plain async generator. Tests use max_polls to stop it; the route runs without a limit.
 """
@@ -21,11 +27,11 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import Engine, select
+from sqlalchemy import Connection, Engine, select, text
 
 from app.auth.identity import runtime_engine
-from app.auth.rbac import ProjectContext, require_project
-from app.db.schema import platform_events, requests
+from app.auth.rbac import ProjectContext, require_project, visible_target_keys
+from app.db.schema import platform_events, requests, targets
 
 router = APIRouter(prefix="/api/v1/projects", tags=["events"])
 
@@ -44,36 +50,84 @@ def parse_last_event_id(value: str | None) -> int:
     return int(value)
 
 
-def fetch_events(
-    engine: Engine, project_id: uuid.UUID, after_id: int, limit: int = BATCH_LIMIT
-) -> list[dict[str, Any]]:
-    """Events for one project with id greater than after_id, oldest first."""
-    with engine.connect() as conn:
-        rows = conn.execute(
-            select(
-                platform_events.c.id,
-                platform_events.c.event_type,
-                platform_events.c.actor_type,
-                platform_events.c.payload,
-                platform_events.c.created_at,
-                requests.c.code.label("request_code"),
-            )
-            .outerjoin(requests, requests.c.id == platform_events.c.request_id)
-            .where(platform_events.c.project_id == project_id, platform_events.c.id > after_id)
-            .order_by(platform_events.c.id)
-            .limit(limit)
-        ).all()
-    return [
-        {
+def _named_target_keys(request_target: str | None, payload: dict[str, Any]) -> frozenset[str]:
+    """Every target key an event names: its request's target and the payload's "target" key. Anything that is not
+    a string is kept as its text, so an unexpected value can only match a key the caller may read, never bypass."""
+    keys: set[str] = set()
+    if request_target is not None:
+        keys.add(request_target)
+    if "target" in payload and payload["target"] is not None:
+        keys.add(str(payload["target"]))
+    return frozenset(keys)
+
+
+def event_visible(target_keys: frozenset[str], visible: frozenset[str] | None) -> bool:
+    """The stream's rule for one event: every target it names must be visible. None means all targets (admins).
+    An event that names no target is project-wide and is visible."""
+    return visible is None or target_keys <= visible
+
+
+def _event_rows(
+    conn: Connection, project_id: uuid.UUID, after_id: int, limit: int
+) -> list[tuple[dict[str, Any], frozenset[str]]]:
+    """Events with id greater than after_id, oldest first, each with the target keys it names."""
+    rows = conn.execute(
+        select(
+            platform_events.c.id,
+            platform_events.c.event_type,
+            platform_events.c.actor_type,
+            platform_events.c.payload,
+            platform_events.c.created_at,
+            requests.c.code.label("request_code"),
+            targets.c.key.label("request_target"),
+        )
+        .outerjoin(requests, requests.c.id == platform_events.c.request_id)
+        .outerjoin(targets, targets.c.id == requests.c.target_id)
+        .where(platform_events.c.project_id == project_id, platform_events.c.id > after_id)
+        .order_by(platform_events.c.id)
+        .limit(limit)
+    ).all()
+    result: list[tuple[dict[str, Any], frozenset[str]]] = []
+    for row in rows:
+        payload = dict(row.payload)
+        event = {
             "id": int(row.id),
             "type": row.event_type,
             "actor_type": row.actor_type,
             "request_id": row.request_code,
             "created_at": row.created_at.isoformat(),
-            "payload": dict(row.payload),
+            "payload": payload,
         }
-        for row in rows
-    ]
+        result.append((event, _named_target_keys(row.request_target, payload)))
+    return result
+
+
+def fetch_events(
+    engine: Engine, project_id: uuid.UUID, after_id: int, limit: int = BATCH_LIMIT
+) -> list[dict[str, Any]]:
+    """Events for one project with id greater than after_id, oldest first, with no target filter.
+
+    Internal reader for the services and tests. The live stream never uses it; it uses fetch_events_snapshot."""
+    with engine.connect() as conn:
+        return [event for event, _keys in _event_rows(conn, project_id, after_id, limit)]
+
+
+def fetch_events_snapshot(
+    engine: Engine, ctx: ProjectContext, after_id: int, limit: int = BATCH_LIMIT
+) -> tuple[list[tuple[dict[str, Any], frozenset[str]]], frozenset[int], frozenset[str] | None]:
+    """Events, the ids of the transactions still running, and the target keys the caller may read (None: all).
+
+    All three are read in one REPEATABLE READ transaction, so they describe the same moment."""
+    with engine.connect() as conn:
+        conn.execution_options(isolation_level="REPEATABLE READ")
+        with conn.begin():
+            running = frozenset(
+                int(row[0])
+                for row in conn.execute(text("SELECT CAST(x AS text) FROM pg_snapshot_xip(pg_current_snapshot()) AS x"))
+            )
+            visible = visible_target_keys(conn, ctx, "read")
+            events = _event_rows(conn, ctx.project_id, after_id, limit)
+    return events, running, visible
 
 
 def format_frame(event: dict[str, Any]) -> str:
@@ -84,24 +138,43 @@ def format_frame(event: dict[str, Any]) -> str:
 
 async def stream_events(
     engine: Engine,
-    project_id: uuid.UUID,
+    ctx: ProjectContext,
     after_id: int,
     *,
     poll_seconds: float = POLL_SECONDS,
     keepalive_seconds: float = KEEPALIVE_SECONDS,
     max_polls: int | None = None,
 ) -> AsyncIterator[str]:
-    """Yield SSE frames for new events. A comment line is sent now and then so proxies keep the stream open."""
+    """Yield SSE frames for new events the caller may see. A comment line is sent now and then so proxies keep the
+    stream open.
+
+    Ids come from a sequence, so a transaction can commit a lower id after a higher one is visible. An event is
+    therefore sent only when every transaction that was still running when it became visible has finished. Events go
+    out in id order: a held event holds back the later ones too. A lower id from a transaction that started later
+    cannot be below an event that was already visible, because the sequence only grows.
+
+    An event the caller may not see is consumed in the same order (the cursor moves past it, so replay and the id
+    sequence stay the same for everything else) but it is not sent."""
     cursor = after_id
+    # Event id -> the transactions still running when the event was first seen. Only held events are kept here.
+    holds: dict[int, frozenset[int]] = {}
     idle = 0.0
     polls = 0
     while max_polls is None or polls < max_polls:
         polls += 1
-        batch = await asyncio.to_thread(fetch_events, engine, project_id, cursor)
-        for event in batch:
-            cursor = event["id"]
-            yield format_frame(event)
-        if batch:
+        batch, running, visible = await asyncio.to_thread(fetch_events_snapshot, engine, ctx, cursor)
+        sent = False
+        for event, target_keys in batch:
+            event_id = event["id"]
+            waiting_for = holds.setdefault(event_id, running)
+            if waiting_for & running:
+                break  # a transaction that may still commit a lower id is running; hold this event and later ones
+            holds.pop(event_id, None)
+            cursor = event_id
+            sent = True
+            if event_visible(target_keys, visible):
+                yield format_frame(event)
+        if sent:
             idle = 0.0
             continue
         idle += poll_seconds
@@ -120,7 +193,7 @@ async def events_stream(
     after_id = parse_last_event_id(last_event_id)
     engine = runtime_engine(request)
     return StreamingResponse(
-        stream_events(engine, ctx.project_id, after_id),
+        stream_events(engine, ctx, after_id),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

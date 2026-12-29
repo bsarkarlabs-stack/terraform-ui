@@ -35,6 +35,8 @@ COMPOSE_FILES = ["-f", "docker-compose.yml", "-f", "docker-compose.e2e.yml"]
 API_HEALTH_URL = os.environ.get("E2E_API_URL", "http://127.0.0.1:18000").rstrip("/") + "/health"
 SEED_SQL = Path(__file__).with_name("seed_e2e_identities.sql")
 OUTAGE_SQL = Path(__file__).with_name("outage_events.sql")
+INVENTORY_SQL = Path(__file__).with_name("inventory_fixture.sql")
+DISCOVERY_RESET_SQL = Path(__file__).with_name("discovery_reset.sql")
 IDENTITIES = {"requester": "e2e-requester", "auditor": "e2e-auditor", "admin": "e2e-admin"}
 
 # Fake values for the local acceptance stack only (never a real credential).
@@ -142,6 +144,58 @@ def cmd_outage_events(tag: str, count: int) -> None:
     print("outage codes: " + ",".join(codes))
 
 
+def cmd_seed_inventory() -> None:
+    _load_e2e_sql("seed-inventory", INVENTORY_SQL)
+
+
+def cmd_reset_discovery() -> None:
+    _load_e2e_sql("reset-discovery", DISCOVERY_RESET_SQL)
+
+
+def _load_e2e_sql(command: str, sql_path: Path) -> None:
+    """Run one test-only SQL file in the stack named by E2E_COMPOSE_PROJECT. No default: a missing value fails.
+
+    Only the database container of that Compose project is used, so a run in another worktree never touches the
+    sbe-e2e stack. The owner role runs the file. No AWS call is made.
+    """
+    project = os.environ.get("E2E_COMPOSE_PROJECT", "").strip()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", project):
+        raise SystemExit(f"{command}: set E2E_COMPOSE_PROJECT to the Compose project of the stack to use")
+    env = compose_env()
+    cmd = [
+        "docker",
+        "compose",
+        "-p",
+        project,
+        "-f",
+        "docker-compose.yml",
+        "exec",
+        "-T",
+        "db",
+        "psql",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-q",
+        "-U",
+        env["POSTGRES_USER"],
+        "-d",
+        env["POSTGRES_DB"],
+    ]
+    done = subprocess.run(  # noqa: S603 - fixed argument list, no shell
+        cmd,
+        cwd=REPO_ROOT,
+        env=env,
+        input=sql_path.read_bytes(),
+        capture_output=True,
+        check=False,
+        timeout=300,
+    )
+    if done.returncode != 0:
+        sys.stderr.write(done.stderr.decode("utf-8", errors="replace"))
+        raise SystemExit(f"{command} failed in project {project} with exit code {done.returncode}")
+    print(f"{command}: applied to compose project {project}")
+
+
 def cmd_down() -> None:
     run_or_fail(["down"])
     print("sbe-e2e stopped (volumes kept)")
@@ -169,6 +223,8 @@ def main(argv: list[str] | None = None) -> None:
     outage.add_argument("count", nargs="?", type=int, default=2)
     sub.add_parser("down")
     sub.add_parser("status")
+    sub.add_parser("seed-inventory")
+    sub.add_parser("reset-discovery")
     args = parser.parse_args(argv)
 
     if args.command == "up":
@@ -185,6 +241,10 @@ def main(argv: list[str] | None = None) -> None:
         cmd_down()
     elif args.command == "status":
         cmd_status()
+    elif args.command == "seed-inventory":
+        cmd_seed_inventory()
+    elif args.command == "reset-discovery":
+        cmd_reset_discovery()
 
 
 if __name__ == "__main__":

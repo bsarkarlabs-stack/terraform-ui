@@ -12,6 +12,7 @@
 | SBE_SWEEP_SECONDS              | Recovery loop interval                                         | 15             |
 | SBE_MAX_ATTEMPTS               | Claims per request before it is Failed (bounded retries)       | 3              |
 | SBE_DISCOVERY_MINUTES          | Scheduled discovery interval per target; 0 disables it, else 1 to 10080 | 60    |
+| SBE_AGENT_SESSION_HOURS        | Agent session lifetime (E.12); expired sessions are refused       | 12             |
 """
 
 from __future__ import annotations
@@ -26,6 +27,8 @@ STORE_MODES = ("postgres", "memory")
 NON_PRODUCTION_ENVS = ("local", "test")
 DISCOVERY_MINUTES_DEFAULT = 60
 DISCOVERY_MINUTES_MAX = 10080  # one week
+AGENT_SESSION_HOURS_DEFAULT = 12
+AGENT_SESSION_HOURS_MAX = 168  # one week
 _WHOLE_NUMBER_RE = re.compile(r"[0-9]{1,6}")
 
 
@@ -46,6 +49,19 @@ def parse_discovery_minutes(raw: str) -> int:
     return minutes
 
 
+def parse_agent_session_hours(raw: str) -> int:
+    """SBE_AGENT_SESSION_HOURS (E.12): whole hours, 1 to 168. Blank means the default (12)."""
+    text = raw.strip()
+    if not text:
+        return AGENT_SESSION_HOURS_DEFAULT
+    if _WHOLE_NUMBER_RE.fullmatch(text) is None:
+        raise ConfigError("SBE_AGENT_SESSION_HOURS must be a whole number of hours.")
+    hours = int(text)
+    if not 1 <= hours <= AGENT_SESSION_HOURS_MAX:
+        raise ConfigError(f"SBE_AGENT_SESSION_HOURS must be between 1 and {AGENT_SESSION_HOURS_MAX}.")
+    return hours
+
+
 @dataclass(frozen=True)
 class AppSettings:
     app_env: str
@@ -57,6 +73,7 @@ class AppSettings:
     store: str = "postgres"
     max_attempts: int = 3
     discovery_minutes: int = DISCOVERY_MINUTES_DEFAULT  # 0 means the scheduled discovery is disabled
+    agent_session_hours: int = AGENT_SESSION_HOURS_DEFAULT
 
     @property
     def is_local(self) -> bool:
@@ -78,6 +95,7 @@ class AppSettings:
             raise ConfigError("SBE_SWEEP_SECONDS must be between 1 and 300.")
         if not 1 <= attempts <= 10:
             raise ConfigError("SBE_MAX_ATTEMPTS must be between 1 and 10.")
+        session_hours = parse_agent_session_hours(env.get("SBE_AGENT_SESSION_HOURS", ""))
         settings = cls(
             app_env=env.get("APP_ENV", "production"),
             database_url=env.get("DATABASE_URL") or None,
@@ -88,6 +106,7 @@ class AppSettings:
             store=env.get("SBE_STORE", "postgres"),
             max_attempts=attempts,
             discovery_minutes=parse_discovery_minutes(env.get("SBE_DISCOVERY_MINUTES", "")),
+            agent_session_hours=session_hours,
         )
         settings.validate()
         return settings

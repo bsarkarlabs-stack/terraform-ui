@@ -23,12 +23,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from sqlalchemy import Engine, select
 
 from app.db.inventory import RESOURCE_TYPES
 from app.db.schema import projects, target_memberships
+from app.domain.agent_source import DEFAULT_SOURCE, SOURCE_HEADER, mcp_source
 from app.domain.leases import LeaseError
 from app.domain.request_state import RequestState
 from app.integrations.interfaces import (
@@ -36,9 +37,8 @@ from app.integrations.interfaces import (
     NotConfiguredError,
 )
 from app.registry.catalog import CatalogError, pinned_catalog
-from app.services import agent_sessions as sessions
 from app.services.activity import ActivityLog
-from app.services.agent_sessions import AgentAuthError
+from app.services.agent_enrollment import EnrollmentError, record_refusal, register_session
 from app.services.audit import record as audit_record
 from app.services.inventory import read_inventory_for_agent
 from app.services.project_context import ProjectNotFound, project_context
@@ -89,8 +89,6 @@ def _reason(exc: BaseException) -> str:
         return "scope"
     if isinstance(exc, LeaseError):
         return "lease"
-    if isinstance(exc, AgentAuthError):
-        return "auth"
     if isinstance(exc, NotConfiguredError):
         return "not_configured"
     if isinstance(exc, WorkspaceError):
@@ -143,24 +141,30 @@ def _audit_refusal(engine: Engine | None, tool: str, holder: str | None, exc: Ba
         )
 
 
+def _declared_source(ctx: Context | None) -> str:  # type: ignore[type-arg]
+    """The source the MCP client declared in its HTTP header. No HTTP request (in-process calls): the default."""
+    if ctx is None:
+        return DEFAULT_SOURCE
+    try:
+        request = ctx.request_context.request
+    except ValueError:  # no request context outside an MCP call
+        return DEFAULT_SOURCE
+    headers = getattr(request, "headers", None)
+    if headers is None:
+        return DEFAULT_SOURCE
+    return mcp_source(headers.get(SOURCE_HEADER))
+
+
 def _to_value_error(exc: HTTPException) -> ValueError:
     """Validation raised by the shared request service becomes a plain refusal for the agent."""
     return ValueError(str(exc.detail))
-
-
-def _utc_now() -> datetime:
-    return datetime.now(UTC)
 
 
 def build_mcp(
     queue: RequestQueue,
     activity: ActivityLog,
     engine: Engine | None = None,
-    *,
-    lease_ttl: timedelta = timedelta(minutes=15),
-    lease_max: timedelta = timedelta(hours=2),
     session_ttl: timedelta = timedelta(hours=12),
-    clock: Callable[[], datetime] = _utc_now,
 ) -> FastMCP:
     # Stateless, plain JSON replies: the simplest mode for one local client (Cursor).
     # streamable_http_path="/" because the app is mounted at /mcp.
@@ -191,6 +195,45 @@ def build_mcp(
         return {"server": SERVER_NAME, "status": "ok"}
 
     @mcp.tool()
+    @tool_audit("register_agent")
+    def register_agent(project_slug: str, agent_name: str, enrollment_code: str) -> dict[str, Any]:
+        """Register this agent in one project with an enrollment code from the dashboard (single use, 24 hours).
+
+        The shared MCP token is checked on the HTTP request before any tool runs. Without a valid code for this
+        project no session is created. The session expires after SBE_AGENT_SESSION_HOURS.
+        """
+        require_project(project_slug)
+        if engine is None:
+            raise ValueError("Agent registration needs the persistent store.")
+        if not HOLDER_PATTERN.fullmatch(agent_name):
+            raise ValueError("agent_name must be 1 to 64 letters, digits, dots, dashes or underscores.")
+        with engine.begin() as conn:
+            project_id = conn.execute(select(projects.c.id).where(projects.c.slug == project_slug)).scalar_one_or_none()
+        if project_id is None:
+            raise ScopeError(NOT_IN_SCOPE)
+        try:
+            with engine.begin() as conn:
+                registered = register_session(
+                    conn,
+                    project_id=project_id,
+                    agent_name=agent_name,
+                    enrollment_code=enrollment_code,
+                    now=datetime.now(UTC),
+                    session_ttl=session_ttl,
+                )
+        except EnrollmentError as exc:
+            # The refusal is kept in its own transaction; the registration transaction was rolled back.
+            with engine.begin() as conn:
+                record_refusal(conn, project_id=project_id, agent_name=agent_name, reason=exc.reason)
+            raise
+        return {
+            "session_id": str(registered.session_id),
+            "project_slug": project_slug,
+            "agent_name": agent_name,
+            "expires_at": registered.expires_at.isoformat(),
+        }
+
+    @mcp.tool()
     @tool_audit("list_pending_requests")
     def list_pending_requests() -> list[dict[str, Any]]:
         """List requests in this agent's projects that can be claimed now. Ids and summaries only."""
@@ -198,13 +241,14 @@ def build_mcp(
 
     @mcp.tool()
     @tool_audit("claim_request")
-    def claim_request(request_id: str, holder: str) -> dict[str, Any]:
+    # Bare Context: FastMCP injects the context only when the annotation is a plain class (not Context[...]).
+    def claim_request(ctx: Context, request_id: str, holder: str) -> dict[str, Any]:  # type: ignore[type-arg]
         """Claim a request. Returns lease_token (shown once: keep it), the workspace folder name and the lease expiry.
 
         A claim that is not renewed before it expires goes back to Pending and its workspace is removed.
         A request can be claimed only a limited number of times, then it is Failed.
         """
-        record, token = queue.claim(request_id, holder)
+        record, token = queue.claim(request_id, holder, source=_declared_source(ctx))
         if record.lease is None:  # claim() always sets the lease; this keeps the type honest
             raise RuntimeError("Claim did not produce a lease.")
         return {
@@ -396,55 +440,6 @@ def build_mcp(
             "changed_files": list(record.changed_files),
             "diff_ref": record.diff_ref,
         }
-
-    @mcp.tool()
-    @tool_audit("register_agent")
-    def register_agent(project_slug: str, enrollment_code: str, agent_name: str) -> dict[str, Any]:
-        """Register this IDE agent with one enrollment code from the project admin. Returns session_credential, shown
-        once: keep it. Every later renew_lease call needs it. The code works once and only for its project."""
-        require_project(project_slug)
-        if engine is None:
-            raise ValueError("Registration needs the persistent store.")
-        if not HOLDER_PATTERN.fullmatch(agent_name):
-            raise ValueError("agent_name must be 1 to 64 letters, digits, dots, dashes or underscores.")
-        with engine.begin() as conn:
-            project_id = conn.execute(select(projects.c.id).where(projects.c.slug == project_slug)).scalar_one_or_none()
-            if project_id is None:
-                raise ScopeError(NOT_IN_SCOPE)
-            registered = sessions.register_agent(conn, project_id, enrollment_code, agent_name, clock(), session_ttl)
-        return {
-            "project_slug": project_slug,
-            "agent": registered.agent_name,
-            "session_credential": registered.credential,
-            "session_expires_at": registered.expires_at.isoformat(),
-        }
-
-    @mcp.tool()
-    @tool_audit("renew_lease")
-    def renew_lease(
-        request_id: str,
-        lease_token: str,
-        fencing_epoch: int,
-        session_credential: str,
-    ) -> dict[str, Any]:
-        """Extend the active lease of a request you hold by one lease TTL. Needs the lease token, the current
-        fencing epoch and your session credential. Renewal stops at the maximum total duration: then the lease expires
-        and the request returns to Pending. A heartbeat never extends a lease."""
-        queue.ensure_in_scope(request_id)
-        if engine is None:
-            raise ValueError("Lease renewal needs the persistent store.")
-        with engine.begin() as conn:
-            renewed = sessions.renew_lease(
-                conn,
-                session_credential=session_credential,
-                request_code=request_id,
-                lease_token=lease_token,
-                fencing_epoch=fencing_epoch,
-                now=clock(),
-                lease_ttl=lease_ttl,
-                lease_max=lease_max,
-            )
-        return {"request_id": request_id, "lease_expires_at": renewed.expires_at.isoformat(), "renewed": True}
 
     return mcp
 

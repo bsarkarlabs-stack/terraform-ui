@@ -211,3 +211,65 @@ These decisions come from the owner's direction of 29 Dec 2026. They supersede t
    - Deployment status and Terraform ownership are never inferred from names or tags alone.
 5. **After the pilot.** Resource-level and dependency-level verification, so that an unrelated partial discovery failure does not block a valid request. Not in scope now.
 6. **Open.** The owner's message ended at "Keep deployment status". The last rule is incomplete and is not recorded. The owner should resend it.
+
+## Stage C and D closure: routine engineering decisions (owner approved, 29 Dec 2026)
+
+The owner approved these and delegated routine SSE and test decisions to the Tech Lead. Each one keeps the approved architecture, security rules and acceptance criteria.
+
+1. **SSE late-commit delivery (C6-5, B.7).** The stream keeps the approved replay contract. T-B7-05 is unchanged. A newly visible event is held while any transaction that was running when the event was first seen is still open. Events go out in id order, and a held event holds back the later ones. There is no lookback window, and no new infrastructure.
+   - Trade-off accepted for the pilot: a long open transaction delays live events for its project until it ends.
+   - Revisit in Stage I if discovery or import transactions become long.
+2. **Selector test data (Stage C and D acceptance).** The seeded inventory has a managed, deployed test VPC `vpc-mock-01` in `unified-uat`. The Stage C subnet specs choose their VPC through the real selector. A separate target with no VPC covers the empty and disabled state. T-D10-03's exact VPC list includes `vpc-mock-01`. No app bypass was added.
+3. **Modify identity is enforced by the backend** (the approved rule for dashboard, REST and MCP). The caller's `existing_item_id` is authoritative. `resource_reference` is derived from the item's stored Terraform address, and a caller-supplied value is accepted only on an exact match.
+4. **T-D10-02 is repeatable.** Its `beforeAll` resets only the test-only `client-sandbox` discovery runs of `proj-demo` that nothing references. No assertion changed.
+
+## Centralized secrets and credentials (PROPOSED, owner review pending, 29 Dec 2026)
+
+Not locked. The owner has not decided these items. Design: [docs/design/secrets-and-credentials.md](../design/secrets-and-credentials.md). Stage C and D closure is not delayed, and no code is written for this.
+
+Proposed rules, to be confirmed by the owner:
+1. Metadata and secret values are stored apart. Rows hold references and status only. No secret value, access key, session token or private key is returned by any API, MCP tool, log, audit event or Cursor workspace.
+2. Credential methods in order of preference: AssumeRole from an existing identity; local AWS profile (laptop, UAT only); GitHub OIDC (CI); GitHub App installation token (GitHub connection); static access key as a fallback only.
+3. Secrets are resolved inside the backend broker, for one purpose, in memory. Missing, expired, revoked or mismatched credentials fail closed.
+4. Pilot secret provider: Compose file secrets (read-only, owner-only). Stage I adds AWS Secrets Manager with KMS or the company vault. No separate secret service.
+5. The dashboard can add, verify, rotate, revoke and disconnect references. Nobody can reveal a stored value.
+
+Open owner decisions (recommendation in brackets):
+- O-1 Expected AWS account ID: keep in the provider file, shown masked, not in rows [recommended].
+- O-2 Static access key fallback: UAT and local only, 90-day rotation, blocked for SBE and client production [recommended].
+- O-3 Enterprise secret store: AWS Secrets Manager if the platform runs in AWS, otherwise the company vault [recommended, decide before Stage I].
+- O-4 Read role: AssumeRole with external ID, read-only actions [recommended].
+- O-5 GitHub connection: GitHub App (works on Free) [recommended]; fine-grained token as fallback.
+- O-6 Two-person rule for replacing or revoking production credentials [recommended].
+- O-7 Pilot value entry: owner places values in the provider file until Stage I [recommended].
+
+## Regional instance-type reference catalog (APPROVED, 29 Dec 2026)
+
+Owner approval: regional instance-type discovery is approved, but instance types are a searchable, paginated reference
+catalog. They are not deployed resource inventory.
+
+1. Instance types are stored in a reference catalog table, separate from `inventory_items`. A catalog row never counts as
+   deployed, managed or unmanaged, and it never creates an inventory row.
+2. Defaults: current-generation families only; refresh at most once per 24 hours per region; results cached in
+   PostgreSQL; page size 25 (maximum 100); search by type name and family.
+3. Discovery uses the read-only `DescribeInstanceTypes` operation only, added explicitly to the EC2 allowlist with a test.
+4. A failed refresh keeps the last good cache and marks it stale. It never empties the catalog.
+5. Acceptance: paginated and searchable catalog query; no inventory rows are created for instance types; TTL respected;
+   failed refresh keeps the stale cache; the dashboard labels the catalog as reference data.
+
+## Architect review findings: owner direction (29 Dec 2026)
+
+Source: docs/reviews/architect-review.md (review/architect-review, commit 4afd284).
+
+1. H1 (Terraform ownership): names and tags are never proof of Terraform ownership. Stage D keeps Unknown and Not Verified
+   deployment status, and keeps configuration-only modification eligible when source identity is verified. Stage G adds a
+   trusted, read-only state metadata adapter that verifies Terraform address to AWS identity. Raw state is never exposed to
+   the AI and never stored in ordinary application storage.
+2. H4 (secret scan before store) and the confirmed target and SSE authorization leaks are security defects. Fix now,
+   with targeted security regression tests.
+3. H5 (global source repository, multi-client isolation) and H3 (MCP lease token exposed to the model) must be fixed
+   before real Cursor or multi-project operation.
+4. H2 (no AWS account identity check) must be fixed before real AWS discovery or deployment.
+5. Account IDs and role references may be stored as restricted configuration metadata, under the approved policy.
+6. Acceptance claims are corrected to match the review. The B.2 claim on target visibility and the B.8 claim on secrets
+   are not accepted until the fixes above are verified.

@@ -52,3 +52,9 @@ All T5 and S tests pass; one real UAT subnet created and verified with the run l
 - [ ] G-IMP-2 Human approval is required before execution. The approval record binds the plan hash, commit and expiry, as for any apply.
 - [ ] G-IMP-3 After execution, the platform verifies the Terraform state. Only then does the dashboard change ownership to managed. Audit history, plan references and commit tracking are kept.
 - [ ] G-IMP-4 Tests: T-G-IMP-01 a plan with a destroy or replace is blocked; T-G-IMP-02 ownership stays unchanged until state verification passes.
+
+## Secrets and credentials: Stage G part (proposed 29 Dec 2026, owner review pending)
+Design: [secrets-and-credentials.md](../../docs/design/secrets-and-credentials.md) section 12.
+- [ ] SEC-G1 GitHub App key held as a secret reference. Installation tokens are minted per run, scoped to one repository, and valid for 1 hour (M4).
+- [ ] SEC-G2 OIDC trust for the plan and apply roles uses exact repository, `main` branch and environment claims, with a separate role per target (M3, skill `github-oidc-aws`).
+- [ ] SEC-G3 No long-lived AWS key in GitHub Secrets. Test: a scan of the automation repository and its workflow settings finds no key pattern.

@@ -216,10 +216,13 @@ def _read_ids(base: str, slug: str, last_event_id: int | None, want: int) -> lis
     """Open the stream like EventSource would, read `want` event ids, then drop the connection."""
     headers = {"Last-Event-ID": str(last_event_id)} if last_event_id is not None else {}
     ids: list[int] = []
+    deadline = time.monotonic() + 20  # keep-alive comments keep the read open; the deadline makes a missing event fail
     with httpx.stream("GET", f"{base}/api/v1/projects/{slug}/events/stream", headers=headers, timeout=20) as resp:
         assert resp.status_code == 200
         assert resp.headers["content-type"].startswith("text/event-stream")
         for line in resp.iter_lines():
+            if time.monotonic() > deadline:
+                break
             if line.startswith("id: "):
                 ids.append(int(line[len("id: ") :]))
                 if len(ids) == want:

@@ -32,6 +32,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 
+from app.domain.agent_source import AGENT_SOURCES, DEFAULT_SOURCE
 from app.domain.request_state import RequestState
 
 metadata = MetaData()
@@ -230,6 +231,8 @@ stacks = Table(
     Column("status", _str(16), nullable=False, server_default="active"),
     _created(),
     UniqueConstraint("project_id", "target_id", "source_dir", name="uq_stacks_project_target_dir"),
+    # GAP-4: one stack per state key within a project. NULL (no state key) is not constrained (PostgreSQL default).
+    UniqueConstraint("project_id", "state_key_ref", name="uq_stacks_project_state_key"),
     UniqueConstraint("id", "project_id", name="uq_stacks_id_project"),
     ForeignKeyConstraint(["target_id", "project_id"], ["targets.id", "targets.project_id"], name="fk_stacks_target"),
     ForeignKeyConstraint(
@@ -262,10 +265,11 @@ agent_sessions = Table(
     _project(),
     Column("agent_id", Uuid, nullable=False),
     Column("execution_mode", _str(24), nullable=False),
+    Column("source", _str(24), nullable=False, server_default=DEFAULT_SOURCE),
     Column("status", _str(16), nullable=False, server_default="active"),
     Column("last_heartbeat_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
     Column("ended_at", DateTime(timezone=True), nullable=True),
-    # Stage E: the session credential is stored as a SHA-256 digest only. Sessions opened by a claim (Stage B)
+    # Stage E (0006): the session credential is stored as a SHA-256 digest only. Sessions opened by a claim (Stage B)
     # have no credential, so the column is nullable and those rows can never pass the session check.
     Column("credential_digest", _str(64), nullable=True),
     # E.12: sessions expire after SBE_AGENT_SESSION_HOURS and can be revoked by a project admin.
@@ -274,6 +278,7 @@ agent_sessions = Table(
     Column("revoked_reason", _str(120), nullable=True),
     _created(),
     UniqueConstraint("id", "project_id", name="uq_agent_sessions_id_project"),
+    CheckConstraint("(revoked_at IS NULL) = (revoked_reason IS NULL)", name="ck_agent_sessions_revoked_pair"),
     ForeignKeyConstraint(
         ["agent_id", "project_id"], ["agents.id", "agents.project_id"], name="fk_agent_sessions_agent"
     ),
@@ -281,8 +286,8 @@ agent_sessions = Table(
     CheckConstraint(
         "credential_digest IS NULL OR char_length(credential_digest) = 64", name="ck_agent_sessions_digest"
     ),
-    CheckConstraint("(revoked_at IS NULL) = (revoked_reason IS NULL)", name="ck_agent_sessions_revoked_pair"),
     _in("agent_sessions", "execution_mode", EXECUTION_MODES),
+    _in("agent_sessions", "source", AGENT_SOURCES),
     _in("agent_sessions", "status", SESSION_STATUS),
     Index("ix_agent_sessions_project_status", "project_id", "status", "last_heartbeat_at"),
     Index(
@@ -294,19 +299,13 @@ agent_sessions = Table(
 )
 
 # E.12: enrollment codes. Only the SHA-256 digest is stored; the code is shown once. Single use, one project.
-# Mirrors revision 0005_stage_e_cursor. Its used_at and used_by_agent_session_id are set together.
 agent_enrollments = Table(
     "agent_enrollments",
     metadata,
     _id(),
     _project(),
     Column("code_digest", _str(64), nullable=False, unique=True),
-    Column(
-        "created_by_user_id",
-        Uuid,
-        ForeignKey("users.id", ondelete="RESTRICT", name="fk_agent_enrollments_user"),
-        nullable=False,
-    ),
+    Column("created_by_user_id", Uuid, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False),
     _created(),
     Column("expires_at", DateTime(timezone=True), nullable=False),
     Column("used_at", DateTime(timezone=True), nullable=True),
@@ -317,9 +316,7 @@ agent_enrollments = Table(
         name="fk_agent_enrollments_session_project",
     ),
     CheckConstraint("char_length(code_digest) = 64", name="ck_agent_enrollments_digest_len"),
-    CheckConstraint(
-        "(used_at IS NULL) = (used_by_agent_session_id IS NULL)", name="ck_agent_enrollments_used_pair"
-    ),
+    CheckConstraint("(used_at IS NULL) = (used_by_agent_session_id IS NULL)", name="ck_agent_enrollments_used_pair"),
     Index("ix_agent_enrollments_project", "project_id", "created_at"),
 )
 
