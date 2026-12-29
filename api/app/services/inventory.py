@@ -24,6 +24,7 @@ Errors are stored as short codes (NotConfigured, InvalidConfig, InternalError, .
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import re
@@ -33,13 +34,13 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from sqlalchemy import Connection, Engine, Row, and_, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.auth.rbac import ProjectContext, target_allowed, visible_target_ids
-from app.db.inventory import discovery_runs, inventory_items, request_inventory_refs
+from app.db.inventory import discovery_runs, inventory_items, request_inventory_refs, terraform_roots
 from app.db.schema import aws_accounts, platform_events, repository_connections, requests, stacks, targets
 from app.discovery.config import ConnectionDetailError, local_source_path
 from app.discovery.reconcile import (
@@ -52,13 +53,19 @@ from app.discovery.reconcile import (
 )
 from app.integrations.aws_discovery import (
     AwsDiscoveryResult,
+    CatalogResult,
     DiscoveryConfigError,
     NotConfiguredRoleResolver,
+    collect_instance_type_catalog,
     create_session,
     discover_aws_inventory,
 )
 from app.integrations.interfaces import NotConfiguredError
 from app.services.audit import record
+from app.services.instance_type_catalog import CatalogCollector, refresh_catalog
+
+if TYPE_CHECKING:  # the HCL parser is loaded only when a source is read (see _source_facts)
+    from app.discovery.terraform_source import RootMetadata
 
 AMI_NAME_PATTERN: Final = "sbe-*"
 RUN_ROLES: Final[frozenset[str]] = frozenset({"admin", "requester"})
@@ -156,6 +163,14 @@ def collect_aws(read_role_ref: str | None, region: str) -> AwsDiscoveryResult:
     return discover_aws_inventory(session, region, ami_name_pattern=AMI_NAME_PATTERN)
 
 
+def collect_catalog(read_role_ref: str | None, region: str) -> CatalogResult:
+    """The regional instance type catalog, read with the account's read role. Same resolver rules as collect_aws."""
+    if read_role_ref is None:
+        raise NotConfiguredError("AWS read role is not set on the account")
+    session = create_session(NotConfiguredRoleResolver(), read_role_ref, region)
+    return collect_instance_type_catalog(session, region)
+
+
 def _scan_states(result: AwsDiscoveryResult) -> dict[str, str]:
     states: dict[str, str] = {}
     for outcome in result.outcomes:
@@ -190,6 +205,8 @@ class SourceFacts:
     source_scan: dict[str, str] = field(default_factory=dict)
     revision: str | None = None
     metadata: dict[tuple[str, str], dict[str, str]] = field(default_factory=dict)
+    # GAP-5: the root metadata of each root stack (version constraints, provider names, lock file presence).
+    roots: tuple[RootMetadata, ...] = ()
 
 
 def _stack_scan_states(stacks: list[str], errors: list[Any]) -> dict[str, str]:
@@ -241,6 +258,7 @@ def _source_facts(scope: ReconcileScope, source_root: Path | None) -> SourceFact
         source_scan=_stack_scan_states(discovered.stacks, discovered.errors),
         revision=read_source_revision(source_root),
         metadata=metadata,
+        roots=tuple(discovered.roots),
     )
 
 
@@ -295,6 +313,7 @@ def execute_run(
     *,
     collect: Collector | None = None,
     source: SourceResolver = configured_source_root,
+    catalog_collect: CatalogCollector | None = None,
 ) -> None:
     """Background work for one accepted run. Every failure is recorded as a short code; nothing is logged.
 
@@ -341,6 +360,16 @@ def execute_run(
             scope=scope,
             facts=facts,
         )
+        if read_role is not None:
+            # GAP-6 rework: the regional instance type catalog rides on the run (at most once per 24 hours per region).
+            # It is reference data: its failure is recorded in its own state and never fails the inventory run.
+            with contextlib.suppress(Exception):
+                refresh_catalog(
+                    engine,
+                    scope.region,
+                    read_role_ref=read_role,
+                    collect=catalog_collect or collect_catalog,
+                )
 
 
 def _upsert_item(conn: Connection, values: dict[str, Any]) -> None:
@@ -353,6 +382,30 @@ def _upsert_item(conn: Connection, values: dict[str, Any]) -> None:
                 for key in values
                 if key not in ("project_id", "target_id", "resource_type", "identifier")
             },
+        )
+    )
+
+
+def _upsert_root(
+    conn: Connection, scope: ReconcileScope, run_id: uuid.UUID, root: RootMetadata, values: dict[str, Any]
+) -> None:
+    """GAP-5: one row per (project, target, root stack). The lock file is stored as present or absent only."""
+    row = {
+        "project_id": uuid.UUID(scope.project_id),
+        "target_id": uuid.UUID(scope.target_id),
+        "stack": root.stack,
+        "required_version": root.required_version,
+        "providers": [{"name": item.name, "version": item.version} for item in root.providers],
+        "lock_file_present": root.lock_file_present,
+        "source_revision": values["source_revision"],
+        "observed_run_id": run_id,
+        "observed_at": values["observed_at"],
+    }
+    insert_stmt = pg_insert(terraform_roots).values(**row)
+    conn.execute(
+        insert_stmt.on_conflict_do_update(
+            constraint="uq_terraform_roots_target_stack",
+            set_={key: insert_stmt.excluded[key] for key in row if key not in ("project_id", "target_id", "stack")},
         )
     )
 
@@ -422,6 +475,11 @@ def _finish(
                 }
                 _upsert_item(conn, values)
                 item_count += 1
+        if items is not None and scope is not None and facts is not None:
+            # GAP-5: the root metadata of this run, in the same transaction as the items and the run row.
+            root_values = {"source_revision": facts.revision, "observed_at": now}
+            for root in facts.roots:
+                _upsert_root(conn, scope, run_id, root, root_values)
         conn.execute(
             update(discovery_runs)
             .where(discovery_runs.c.id == run_id)
