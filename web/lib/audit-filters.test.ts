@@ -15,6 +15,12 @@ describe("audit outcome filter uses the stored values (BUG-3)", () => {
     expect(parseAuditFilters({ outcome: "all" }).outcome).toBeUndefined();
     expect(auditFilterParams(parseAuditFilters({ outcome: "all" })).has("outcome")).toBe(false);
   });
+
+  it("still refuses an unknown outcome, even one that looks like error", () => {
+    expect(parseAuditFilters({ outcome: "Error" }).outcome).toBeUndefined();
+    expect(parseAuditFilters({ outcome: "errors" }).outcome).toBeUndefined();
+    expect(parseAuditFilters({ outcome: "error; drop" }).outcome).toBeUndefined();
+  });
 });
 
 describe("audit action filter (C7-3)", () => {

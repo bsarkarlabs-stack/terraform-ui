@@ -80,6 +80,7 @@ async function AuditContent({ searchParams }: { searchParams: SearchParams }) {
             <option value="all">All</option>
             <option value="allowed">Allowed</option>
             <option value="denied">Denied</option>
+            <option value="error">Error</option>
           </select>
         </div>
         <div className="field" style={{ maxWidth: 260 }}>
