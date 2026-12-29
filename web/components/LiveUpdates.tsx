@@ -7,7 +7,7 @@
 // Changing project closes the old stream and opens a new one.
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { LIVE_EVENT_TYPES, decideAfterError, isNewEvent, streamUrl } from "@/lib/live-events";
+import { LIVE_EVENT_TYPES, decideAfterError, isNewEvent, rememberHandled, streamUrl } from "@/lib/live-events";
 import { selectedProjectId } from "@/lib/projects";
 
 type Status = "connecting" | "live" | "reconnecting";
@@ -31,8 +31,11 @@ export function LiveUpdates() {
 
   useEffect(() => {
     if (!slug) return;
-    let lastHandled = 0;
+    // The ids this page has handled (the last 200), and the highest of them, which is the cursor for a new stream.
+    const handled = new Set<number>();
+    let highest = 0;
     let attempt = 0;
+    let wasDisconnected = false;
     let closedByPage = false;
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     let reopenTimer: ReturnType<typeof setTimeout> | undefined;
@@ -50,21 +53,30 @@ export function LiveUpdates() {
     };
 
     const onEvent = (message: MessageEvent<string>) => {
-      if (!isNewEvent(lastHandled, message.lastEventId)) return; // a duplicate or an older id
-      lastHandled = Number(message.lastEventId);
+      if (!isNewEvent(handled, message.lastEventId)) return; // already handled (a re-read after a reconnect)
+      const id = Number(message.lastEventId);
+      rememberHandled(handled, id);
+      highest = Math.max(highest, id);
       attempt = 0;
       refreshSoon();
     };
 
     const open = () => {
-      const current = new EventSource(streamUrl(slug, lastHandled));
+      const current = new EventSource(streamUrl(slug, highest));
       source = current;
       current.onopen = () => {
         attempt = 0;
         report("live");
+        if (wasDisconnected) {
+          // Events written while the stream was down are not replayed to a page that has handled none of them
+          // yet (a fresh stream starts at the head). One refresh reads the database, so the page catches up.
+          wasDisconnected = false;
+          refreshSoon();
+        }
       };
       current.onerror = () => {
         if (closedByPage) return;
+        wasDisconnected = true;
         const decision = decideAfterError(current.readyState, attempt);
         if (decision.kind === "reopen") {
           // The browser gave up. Close it and open a new stream after the backoff delay.
