@@ -3,6 +3,9 @@
 // default: set E2E_BASE_URL to use it. Uses the installed Microsoft Edge. Screenshots go to work/screenshots (git-ignored).
 import { defineConfig } from "@playwright/test";
 
+// The stage E, F and K specs live in e2e/stages/<stage>/ (matched on the absolute path, either separator).
+const STAGES = /[\\/]stages[\\/].*\.spec\.ts$/;
+
 export default defineConfig({
   testDir: "./e2e",
   timeout: 60_000,
@@ -17,10 +20,14 @@ export default defineConfig({
     screenshot: "off",
   },
   projects: [
-    { name: "desktop", use: { viewport: { width: 1280, height: 900 } }, grepInvert: /@mobile/ },
+    // The stage specs (e2e/stages/e, f, k) run only in the "stages" project, so they are kept out of these runs.
+    { name: "desktop", use: { viewport: { width: 1280, height: 900 } }, grepInvert: /@mobile/, testIgnore: STAGES },
     // Existing mobile checks: the tests tagged @mobile.
-    { name: "mobile", use: { viewport: { width: 390, height: 844 } }, grep: /@mobile/ },
+    { name: "mobile", use: { viewport: { width: 390, height: 844 } }, grep: /@mobile/, testIgnore: STAGES },
     // The Stage C acceptance flows (e2e/acceptance) at the phone viewport. Desktop still runs them at 1280 px.
     { name: "mobile-acceptance", use: { viewport: { width: 390, height: 844 } }, testMatch: /acceptance\/.*\.spec\.ts$/ },
+    // Stage E, F and K browser specs (e2e/stages/e, f, k). Not part of the default run. Select a stage with a tag:
+    //   npx playwright test --project=stages --grep @stage-e
+    { name: "stages", use: { viewport: { width: 1280, height: 900 } }, testMatch: STAGES },
   ],
 });
