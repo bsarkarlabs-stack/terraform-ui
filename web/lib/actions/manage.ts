@@ -20,7 +20,10 @@ export type { ManageResult } from "./result";
 
 const REPO_REF = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const BRANCH = /^[A-Za-z0-9._/-]{1,100}$/;
-const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+// The same rule as LOGIN_PATTERN in api/app/routers/project_admin_api.py.
+const LOGIN = /^[A-Za-z0-9._-]{1,64}$/;
+// For a role change or a removal, a 404 means the member is missing from the project.
+const MEMBER_NOT_FOUND = "This member is not in this project.";
 
 export async function addAwsAccountAction(input: {
   slug: string;
@@ -88,10 +91,10 @@ export async function changeMemberRoleAction(input: { slug: string; login: strin
   const role = parseRole(input.role);
   if (!role) return fail("Choose a role.", { role: "Choose a role." });
   const saved = await changeMemberRole(input.slug, input.login, role);
-  return saved.ok ? { ok: true } : explainFailure(saved, "changing roles");
+  return saved.ok ? { ok: true } : explainFailure(saved, "changing roles", undefined, MEMBER_NOT_FOUND);
 }
 
 export async function removeMemberAction(input: { slug: string; login: string }): Promise<ManageResult> {
   const saved = await removeMember(input.slug, input.login);
-  return saved.ok ? { ok: true } : explainFailure(saved, "removing members");
+  return saved.ok ? { ok: true } : explainFailure(saved, "removing members", undefined, MEMBER_NOT_FOUND);
 }

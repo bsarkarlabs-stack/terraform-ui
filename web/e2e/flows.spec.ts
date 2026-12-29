@@ -1,25 +1,44 @@
 // T-C1, T-C3, T-C6 and the modify-reference rule, through the browser, against the live API.
 // Live updates (SSE) are checked by the dashboard test at the end: a request made through the API must appear on the
 // dashboard without a reload.
-import { expect, test } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { API_URL, PROJECT } from "./helpers";
 
 const RUN = Date.now().toString(36);
+const TARGET = "unified-uat";
 
 function newSubnetSummary(tag: string): string {
   return `E2E ${tag} ${RUN}${Math.floor(Math.random() * 1000)}`;
 }
 
-async function fillSubnetForm(page: import("@playwright/test").Page, summary: string) {
-  // The target is named: the VPC selector is per target, and the seeded managed VPC is in unified-uat.
-  await page.goto(`/requests/new?project=${PROJECT}&target=unified-uat&type=aws_subnet`);
+// The first VPC the API verifies for the target (the selector lists only verified items, DEF-10). Read from the API,
+// never typed: the seed decides which VPC exists. Null when the target has no verified VPC.
+async function firstVerifiedVpc(request: APIRequestContext): Promise<string | null> {
+  const response = await request.get(`${API_URL}/api/v1/projects/${PROJECT}/targets/${TARGET}/selectors/vpc`);
+  expect(response.ok(), "the VPC selector must be answered by the API").toBeTruthy();
+  const body = (await response.json()) as { options: { value: string }[] };
+  return body.options[0]?.value ?? null;
+}
+
+// Fills the subnet form with the verified VPC. With no verified VPC it asserts the empty state and returns false, so
+// the caller skips the steps that need a VPC. Nothing is typed in place of the VPC.
+async function fillSubnetForm(page: Page, request: APIRequestContext, summary: string): Promise<boolean> {
+  // The target is named: the VPC selector is per target.
+  await page.goto(`/requests/new?project=${PROJECT}&target=${TARGET}&type=aws_subnet`);
   await page.getByLabel("Summary (required)").fill(summary);
-  // The VPC comes from the inventory selector (D.10-3): the seeded managed VPC is chosen, never typed.
+  // The VPC comes from the inventory selector (D.10-3): the verified VPC is chosen, never typed.
   const vpc = page.locator("select#field-vpc_id");
+  const verifiedVpc = await firstVerifiedVpc(request);
+  if (verifiedVpc === null) {
+    await expect(vpc).toBeDisabled();
+    await expect(vpc.locator("option").first()).toHaveText("No values in the inventory for this target yet");
+    return false;
+  }
   await expect(vpc).toBeEnabled();
-  await vpc.selectOption("vpc-mock-01");
+  await vpc.selectOption(verifiedVpc);
   await page.locator("#field-cidr_block").fill(`10.${Math.floor(Math.random() * 200) + 20}.4.0/24`);
   await page.locator("#field-availability_zone").fill("mock-az-a");
+  return true;
 }
 
 test("T-C1: create a project, change its settings, reload: the values persist", async ({ page }) => {
@@ -40,9 +59,11 @@ test("T-C1: create a project, change its settings, reload: the values persist", 
   await expect(page.getByLabel("Description")).toHaveValue("changed description");
 });
 
-test("T-C3: submit a request from New change; it is in the list within 2 s, with no reload", async ({ page }) => {
+const NO_VPC_REASON = "no verified VPC for unified-uat in the seed: the empty state is asserted by fillSubnetForm";
+
+test("T-C3: submit a request from New change; it is in the list within 2 s, with no reload", async ({ page, request }) => {
   const summary = newSubnetSummary("list");
-  await fillSubnetForm(page, summary);
+  test.skip(!(await fillSubnetForm(page, request, summary)), NO_VPC_REASON);
   // The 2 s budget starts at submit, not at the fresh page load of the list.
   const submittedAt = Date.now();
   await page.getByRole("button", { name: "Create change request" }).click();
@@ -66,9 +87,9 @@ test("T-C3: a target with no VPC in its inventory offers none; the selector is d
   await expect(page.locator("input#field-vpc_id")).toHaveCount(0);
 });
 
-test("T-C6: a double click sends one request, not two", async ({ page }) => {
+test("T-C6: a double click sends one request, not two", async ({ page, request }) => {
   const summary = newSubnetSummary("double");
-  await fillSubnetForm(page, summary);
+  test.skip(!(await fillSubnetForm(page, request, summary)), NO_VPC_REASON);
   // Each submit is one browser POST to the form's server action on /requests/new. Count them, not only the rows.
   const submits: string[] = [];
   page.on("request", (req) => {
@@ -84,9 +105,10 @@ test("T-C6: a double click sends one request, not two", async ({ page }) => {
 
 test("C4-5: a modify request needs a typed reference of the right type, and a typed reference alone is refused (D7-1)", async ({
   page,
+  request,
 }) => {
   const summary = newSubnetSummary("modify");
-  await fillSubnetForm(page, summary);
+  test.skip(!(await fillSubnetForm(page, request, summary)), NO_VPC_REASON);
   await page.getByLabel("Modify an existing resource").check();
 
   // A typed reference alone is never enough (D.7). The form refuses it before the API is called, whatever its type.

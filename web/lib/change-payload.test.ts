@@ -7,7 +7,6 @@ import {
   ITEM_REFUSED,
   createRequestBody,
   itemRefusalMessage,
-  usesTypedReference,
   type ChangeDraft,
 } from "./change-payload";
 
@@ -43,15 +42,14 @@ describe("create request body (D.10-3)", () => {
 describe("modify request body (D.10-3)", () => {
   const MODIFY = { ...BASE, operation: "modify" as const };
 
-  it("has no existing_item_id when no inventory item was chosen (Stage C typed path)", () => {
-    const body = createRequestBody(MODIFY);
-    expect(body).not.toHaveProperty("existing_item_id");
-    expect(JSON.parse(JSON.stringify(body))).not.toHaveProperty("existing_item_id");
+  it("builds no body for a modify without an inventory item, so the API is never sent a typed-only modify", () => {
+    expect(createRequestBody(MODIFY)).toBeNull();
+    expect(createRequestBody({ ...MODIFY, existingItemId: null })).toBeNull();
   });
 
   it("sends existing_item_id when an inventory item was chosen", () => {
     const body = createRequestBody({ ...MODIFY, existingItemId: ITEM });
-    expect(body.existing_item_id).toBe(ITEM);
+    expect(body?.existing_item_id).toBe(ITEM);
     expect(JSON.parse(JSON.stringify(body))).toMatchObject({ operation: "modify", existing_item_id: ITEM });
   });
 
@@ -74,12 +72,6 @@ describe("modify request body (D.10-3)", () => {
     for (const message of [ITEM_NOT_AVAILABLE, ITEM_REFUSED]) {
       expect(message).not.toMatch(/inventory item|request's target|arn:|\d{12}/i);
     }
-  });
-
-  it("uses the typed reference only when no item was chosen", () => {
-    expect(usesTypedReference({ operation: "modify", existingItemId: null })).toBe(true);
-    expect(usesTypedReference({ operation: "modify", existingItemId: ITEM })).toBe(false);
-    expect(usesTypedReference({ operation: "create", existingItemId: null })).toBe(false);
   });
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { modifyItemId, referenceExample, referenceMatches } from "./change-reference";
+import { modifyItemId, referenceMatches } from "./change-reference";
 
 describe("referenceMatches (C4-5)", () => {
   it("accepts a Terraform address of the same resource type", () => {
@@ -18,10 +18,6 @@ describe("referenceMatches (C4-5)", () => {
 
   it("escapes the type so regex characters cannot change the rule", () => {
     expect(referenceMatches("aws.subnet", "awsXsubnet.app")).toBe(false);
-  });
-
-  it("gives an example for the hint", () => {
-    expect(referenceExample("aws_subnet")).toBe("aws_subnet.web");
   });
 });
 

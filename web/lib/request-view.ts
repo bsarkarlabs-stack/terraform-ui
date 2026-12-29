@@ -9,11 +9,9 @@ export function stateTone(state: string): "neutral" | "working" | "attention" | 
     case "Rejected":
       return "bad";
     case "NeedsCorrection":
-    case "AwaitingApproval":
       return "attention";
     case "Claimed":
     case "CodeReady":
-    case "Applying":
       return "working";
     default:
       return "neutral";

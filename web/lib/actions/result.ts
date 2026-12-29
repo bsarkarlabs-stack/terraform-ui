@@ -8,12 +8,22 @@ export function fail(message: string, fields: Record<string, string> = {}): Extr
   return { ok: false, message, fields };
 }
 
+// The API answers 409 for a project whose slug is already used (the API's duplicate check is on the slug, not the name).
+export const PROJECT_SLUG_TAKEN = "A project with this slug already exists.";
+
 // Maps an API failure to a fixed message. A business-rule refusal shows the API's own reason text (GAP-3), so the
 // form and the API say the same thing. Every other failure keeps the fixed wording. A form that has its own duplicate
 // wording (GAP-2 targets and stacks) passes it as `conflictText`; the general conflict wording is the default.
-export function explainFailure(failure: ApiFailure, what: string, conflictText?: string): ManageResult {
+// A 404 means the project is not visible to the caller, unless the action names the missing thing (`notFoundText`):
+// a role change or a removal answers 404 when the member is not in the project.
+export function explainFailure(
+  failure: ApiFailure,
+  what: string,
+  conflictText?: string,
+  notFoundText?: string,
+): ManageResult {
   if (failure.kind === "forbidden") return fail(`Your role in this project does not allow ${what}.`);
-  if (failure.kind === "not_found") return fail("This project is not available to you.");
+  if (failure.kind === "not_found") return fail(notFoundText ?? "This project is not available to you.");
   if (failure.kind === "conflict" && conflictText) return fail(conflictText);
   if (failure.kind === "conflict") {
     return fail(
