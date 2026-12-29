@@ -4,6 +4,8 @@ const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
   partialPrefetching: true,
+  // No "X-Powered-By: Next.js" header (web security review, low item 4). Next sends it by default.
+  poweredByHeader: false,
   // Minimal server bundle for the Docker image (no node_modules copy).
   output: "standalone",
   async redirects() {
