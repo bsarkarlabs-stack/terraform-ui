@@ -11,8 +11,28 @@ Applies to every stage from now on. The main Claude session is the **leader** an
   acceptance criteria. Reviews every developer diff. Resolves integration conflicts. Runs the full regression suite.
   Updates `status.md`. Only the leader merges into `main`, and only the leader pushes, and only when the owner
   authorises it.
-- **developer-01 / developer-02:** implement only the task they are given, in their own worktree and branch.
-  They add tests, commit locally, and report to the leader. They never merge, never push, never rewrite history.
+- **developer-01 (frontend):** Next.js UI. Stage D web closure, then Stage E frontend: Cursor connection status, agent
+  activity, request progress, diff views. Keeps the real API integration and responsive UI.
+- **developer-02 (backend):** FastAPI, PostgreSQL, MCP tools, Cursor agent lifecycle, workspaces, RBAC and audit.
+  Stage E credential-independent backend work, and the HashiCorp MCP preparation under the approved security rules.
+- **senior-reliability-developer** (`.claude/agents/senior-reliability-developer.md`): owns Stage C and D acceptance
+  closure, Stage C and D reliability bugs, root-cause analysis of intermittent failures, and the E2E stack when the
+  leader assigns it. It may take over a task only after the current owner hands it over.
+- **qa-tester** (on demand): verifies reviewable work as soon as it exists, not only at stage end. Reports defects
+  with evidence. Never changes application code.
+- **progress-auditor** (read-only): reviews the team when the monitor raises an alert or on the two-minute cycle the
+  owner requested. Reports findings only.
+- **developer-01 / developer-02 / senior-reliability-developer:** implement only the task they are given, in their
+  own worktree and branch. They add tests, commit locally, and report to the leader. They never merge, never push,
+  never rewrite history.
+
+### Parallel work rules (29 Dec 2026)
+
+- All three developers may work at the same time, on tasks with non-overlapping files.
+- A developer that is mid-task on the E2E stack keeps it until it reports. Others use their own compose project and
+  do not publish ports 13000 or 18000.
+- A stage closes only when its acceptance tests pass. Feature work for the next stage may continue meanwhile, but it
+  must not depend on an unverified integration.
 
 ## Worktrees and branches
 
