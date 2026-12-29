@@ -14,6 +14,7 @@ Each decision is recorded once, with the date and who decided. Changing one need
 | 2026-12-28 | Conflict check blocks and reports; it never overrides automatically (PLAN_REVIEW section 3, item 5) | Owner |
 | 2026-12-28 | Apply workflow lives in a separate automation repository; the apply role trusts only its `main` branch | Owner |
 | 2026-12-28 | Migrations use Alembic (SQLAlchemy 2.x), not hand-written SQL files | Owner |
+| 2026-12-29 | `.terraform.lock.hcl` is required in each applicable Terraform root stack. Cursor must never modify or delete it. Provider upgrades are never automatic (F7-3, F1-1) | Owner |
 
 ## Provisional (easy defaults, reversible, owner may change)
 
