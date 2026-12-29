@@ -31,8 +31,8 @@ from sqlalchemy import Connection, Engine, Row, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.auth.rbac import ProjectContext, target_allowed, visible_target_ids
-from app.db.inventory import discovery_runs, inventory_items
-from app.db.schema import aws_accounts, platform_events, targets
+from app.db.inventory import discovery_runs, inventory_items, request_inventory_refs
+from app.db.schema import aws_accounts, platform_events, requests, targets
 from app.discovery.reconcile import AwsObservation, AwsScan, ReconciledResource, ReconcileScope, reconcile
 from app.integrations.aws_discovery import (
     AwsDiscoveryResult,
@@ -585,3 +585,107 @@ def read_inventory_for_agent(
         detail={"permission": "read", "count": len(items)},
     )
     return items
+
+
+# D.7: a modify request names an existing resource by an inventory item of the same project and target. The request
+# keeps the item id and the run that observed it. Unverified and not-deployed items are refused.
+INVENTORY_TYPE_FOR_RESOURCE: Final[dict[str, str]] = {
+    "aws_vpc": "vpc",
+    "aws_subnet": "subnet",
+    "aws_security_group": "security_group",
+    "aws_route_table": "route_table",
+    "aws_instance": "instance",
+    "aws_iam_instance_profile": "instance_profile",
+}
+MODIFY_REFERENCE_MESSAGES: Final[dict[str, str]] = {
+    # Foreign-project, other-target and unknown items share one message, so a reference cannot probe other projects.
+    "not_found": "the inventory item was not found for this request's target",
+    "not_modify": "only a modify request can reference an existing resource",
+    "type_mismatch": "the inventory item is not of the request's resource type",
+    "not_deployed": "the inventory item is not deployed, so it cannot be modified",
+    "not_verified": "the inventory item is not verified; reference a verified item",
+    "already_referenced": "this request already references an inventory item",
+}
+
+
+class ModifyReferenceError(ValueError):
+    """A refused reference. `code` is one of MODIFY_REFERENCE_MESSAGES; the message never names other data."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(MODIFY_REFERENCE_MESSAGES[code])
+        self.code = code
+
+
+@dataclass(frozen=True)
+class ModifyReference:
+    request_id: uuid.UUID
+    target_id: uuid.UUID
+    item_id: uuid.UUID
+    observed_run_id: uuid.UUID
+
+
+def record_modify_reference(
+    conn: Connection, project_id: uuid.UUID, request_id: uuid.UUID, item_id: uuid.UUID
+) -> ModifyReference:
+    """Store the reference of a modify request to one inventory item, or refuse it (ModifyReferenceError).
+
+    The caller runs this in the same transaction as the request's creation, so a refused reference leaves no request
+    behind. Rules: the request is a modify request of this project; the item is of this project and the request's
+    target; the item's type matches the resource; the item is deployed and its ownership is managed or unmanaged.
+    """
+    request = conn.execute(
+        select(requests.c.operation, requests.c.target_id, requests.c.resource_type).where(
+            requests.c.id == request_id, requests.c.project_id == project_id
+        )
+    ).first()
+    if request is None:
+        raise ModifyReferenceError("not_found")
+    if request.operation != "modify":
+        raise ModifyReferenceError("not_modify")
+    if conn.execute(
+        select(request_inventory_refs.c.id).where(request_inventory_refs.c.request_id == request_id)
+    ).first():
+        raise ModifyReferenceError("already_referenced")
+    item = conn.execute(
+        select(
+            inventory_items.c.target_id,
+            inventory_items.c.resource_type,
+            inventory_items.c.deployment_status,
+            inventory_items.c.ownership_status,
+            inventory_items.c.observed_run_id,
+        ).where(inventory_items.c.id == item_id, inventory_items.c.project_id == project_id)
+    ).first()
+    if item is None or item.target_id != request.target_id:
+        raise ModifyReferenceError("not_found")
+    if INVENTORY_TYPE_FOR_RESOURCE.get(request.resource_type) != item.resource_type:
+        raise ModifyReferenceError("type_mismatch")
+    if item.deployment_status == "not_deployed":
+        raise ModifyReferenceError("not_deployed")
+    if item.deployment_status != "deployed" or item.ownership_status not in ("managed", "unmanaged"):
+        raise ModifyReferenceError("not_verified")
+    conn.execute(
+        insert(request_inventory_refs).values(
+            project_id=project_id,
+            request_id=request_id,
+            target_id=request.target_id,
+            item_id=item_id,
+            observed_run_id=item.observed_run_id,
+        )
+    )
+    return ModifyReference(
+        request_id=request_id,
+        target_id=uuid.UUID(str(request.target_id)),
+        item_id=item_id,
+        observed_run_id=uuid.UUID(str(item.observed_run_id)),
+    )
+
+
+def modify_reference_for_request(conn: Connection, project_id: uuid.UUID, request_id: uuid.UUID) -> Row[Any] | None:
+    return conn.execute(
+        select(
+            request_inventory_refs.c.item_id,
+            request_inventory_refs.c.observed_run_id,
+            request_inventory_refs.c.target_id,
+            request_inventory_refs.c.created_at,
+        ).where(request_inventory_refs.c.request_id == request_id, request_inventory_refs.c.project_id == project_id)
+    ).first()
