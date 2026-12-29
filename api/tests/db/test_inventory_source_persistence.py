@@ -144,7 +144,11 @@ def _git_rows(engine: Engine, target_id: uuid.UUID) -> dict[str, Any]:
 
 
 def _modify(client: Any, slug: str, item_id: uuid.UUID, key: str) -> Any:
-    return client.post(URL_TEMPLATE.format(slug=slug), json=_modify_body(item_id), headers=_headers(key))
+    # The item's stored Terraform address is the resource reference. The caller may omit it (approved modify rule),
+    # so the body names only the item. The typed mismatch case has its own test in test_modify_identity.py.
+    body = _modify_body(item_id)
+    body["configuration"].pop("resource_reference")
+    return client.post(URL_TEMPLATE.format(slug=slug), json=body, headers=_headers(key))
 
 
 # --- T-D3P-01: discovery stores the source identity ----------------------------------------------------------

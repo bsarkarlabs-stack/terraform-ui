@@ -41,7 +41,7 @@ from app.db.schema import (
 from app.domain.secret_check import contains_secret
 from app.registry.catalog_policy import BLOCKED_PREFIXES, ENABLED
 from app.services.audit import record
-from app.services.inventory import record_modify_reference
+from app.services.inventory import record_modify_reference, resolve_modify_item
 
 SCOPE = "request.create"
 MAX_CONFIG_BYTES = 16384
@@ -111,22 +111,52 @@ REFERENCE_KEY = "resource_reference"
 REFERENCE_NAME = r"[A-Za-z_][A-Za-z0-9_-]{0,62}"
 
 
-def prepare_configuration(operation: str, resource_type: str, configuration: dict[str, Any]) -> dict[str, Any]:
-    """Stage C modify rule (C4-5). A modify request names the existing resource by a typed reference such as
-    aws_instance.web. The reference cannot be verified until Stage D inventory exists, so it is stored with
-    reference_verified=false. Stage G must refuse to plan or apply any request whose reference is unverified."""
-    if operation == "create":
-        if REFERENCE_KEY in configuration:
-            raise HTTPException(status_code=400, detail="resource_reference is only used for modify requests")
-        return configuration
+# The message for a modify that names no inventory item (D.7). It names resource_reference too, because that value is
+# taken from the item, so a caller who sends only a typed reference is told where it comes from.
+MODIFY_NEEDS_ITEM = (
+    "a modify request must reference an inventory item of this target (existing_item_id); "
+    "its resource_reference is taken from that item"
+)
+
+
+def _check_typed_reference(resource_type: str, configuration: dict[str, Any]) -> None:
+    """Without an inventory item, a supplied resource_reference must at least look like <resource_type>.<name>.
+    A typed reference alone never makes a modify; this check only gives a malformed value its own message."""
     reference = configuration.get(REFERENCE_KEY)
-    if not isinstance(reference, str):
-        raise HTTPException(status_code=400, detail=f"modify needs {REFERENCE_KEY}, for example {resource_type}.web")
-    if re.fullmatch(re.escape(resource_type) + r"\." + REFERENCE_NAME, reference) is None:
+    if reference is None:
+        return
+    if (
+        not isinstance(reference, str)
+        or re.fullmatch(re.escape(resource_type) + r"\." + REFERENCE_NAME, reference) is None
+    ):
         raise HTTPException(status_code=400, detail=f"{REFERENCE_KEY} must look like {resource_type}.<name>")
-    stored = dict(configuration)
-    stored["reference_verified"] = False
-    return stored
+
+
+def _modify_configuration(
+    conn: Connection,
+    project_id: uuid.UUID,
+    target_uuid: uuid.UUID,
+    resource_type: str,
+    configuration: dict[str, Any],
+    item_id: uuid.UUID,
+) -> dict[str, Any]:
+    """The canonical configuration of a modify that names an inventory item. This is the one validation path for
+    the dashboard, the REST API and Cursor MCP.
+
+    The item is checked first (resolve_modify_item: membership, target, type, ownership, deployment and source identity,
+    as the D.7 and S4 rules). Only then is resource_reference taken from the item's stored Terraform address. A
+    caller's resource_reference is accepted only when it equals that address exactly; otherwise nothing is persisted.
+    """
+    resolved = resolve_modify_item(conn, project_id, target_uuid, resource_type, item_id)
+    supplied = configuration.get(REFERENCE_KEY)
+    if supplied is not None and supplied != resolved.terraform_address:
+        raise HTTPException(
+            status_code=400, detail=f"{REFERENCE_KEY} does not match the inventory item's Terraform address"
+        )
+    canonical = dict(configuration)
+    canonical[REFERENCE_KEY] = resolved.terraform_address
+    canonical["reference_verified"] = True  # the address comes from a verified inventory item
+    return canonical
 
 
 def _sqlstate(exc: BaseException) -> str | None:
@@ -164,14 +194,22 @@ def create_request(
     """
     check_resource_type(resource_type)
     check_configuration(configuration)
-    configuration = prepare_configuration(operation, resource_type, configuration)
-    target_uuid = target_id_for(conn, project_id, target_key)
+    if operation == "create" and REFERENCE_KEY in configuration:
+        raise HTTPException(status_code=400, detail="resource_reference is only used for modify requests")
     if existing_item_id is not None and operation != "modify":
         raise HTTPException(status_code=400, detail="only a modify request can reference an inventory item")
     if operation == "modify" and existing_item_id is None:
         # D7-1: a typed resource_reference alone is never enough. The modify must name an inventory item of this
-        # project and target, so the reference can be verified (the Stage C typed reference is stored in addition).
-        raise HTTPException(status_code=400, detail="a modify request must reference an inventory item of this target")
+        # project and target. Nothing is persisted and no job is created.
+        _check_typed_reference(resource_type, configuration)
+        raise HTTPException(status_code=400, detail=MODIFY_NEEDS_ITEM)
+    target_uuid = target_id_for(conn, project_id, target_key)
+    if existing_item_id is not None:
+        # The item is checked and resource_reference is derived before the idempotency hash, so the hash and the stored
+        # request both use the canonical identity, whatever the caller typed.
+        configuration = _modify_configuration(
+            conn, project_id, target_uuid, resource_type, configuration, existing_item_id
+        )
 
     payload: dict[str, Any] = {
         "target": target_key,

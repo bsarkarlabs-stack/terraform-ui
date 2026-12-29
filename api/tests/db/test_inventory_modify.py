@@ -125,7 +125,11 @@ def _item(
                 deployment_status=deployment,
                 ownership_status=ownership,
                 stack=stack,
-                terraform_address=terraform_address,
+                # A deployed, managed item is Terraform-declared, so it has a stored address (the approved modify rule
+                # takes resource_reference from it). The default matches the modify bodies in these tests.
+                # Configuration-only fixtures pass their address explicitly, including None, as before.
+                terraform_address=terraform_address
+                or (f"aws_{resource_type}.app_a" if deployment == "deployed" and ownership == "managed" else None),
                 source_revision=source_revision,
                 observed_run_id=run_id,
             )
