@@ -39,8 +39,7 @@ RESOURCE_TYPES = (
     "ami",
     "instance",
     "instance_profile",
-    "key_pair",  # GAP-6, migration 0004g
-    "instance_type",  # GAP-6, migration 0004g
+    "key_pair",  # GAP-6, migration 0004g. Instance types are a reference catalog (terraform_instance_types), not here.
 )
 SOURCE_STATUSES = ("ok", "partial", "failed", "not_run", "pending")
 DEPLOYMENT_STATUSES = ("deployed", "not_deployed", "unknown", "not_verified", "pending")
@@ -222,4 +221,35 @@ terraform_roots = Table(
         f"source_revision IS NULL OR source_revision ~ '{SOURCE_REVISION_PATTERN}'",
         name="ck_terraform_roots_source_revision",
     ),
+)
+
+# GAP-6 rework (owner approval): regional instance types are a reference catalog, not deployed inventory. The catalog
+# is not project data: DescribeInstanceTypes returns what a region offers, not what an account owns, so these tables
+# have no project_id and no link to inventory_items. Searches are paginated; a refresh is at most once per 24 hours
+# per region (instance_type_refresh_state); a failed refresh keeps the last good rows and marks them stale.
+instance_type_catalog = Table(
+    "instance_type_catalog",
+    metadata,
+    _id(),
+    Column("region", String(64), nullable=False),  # region label
+    Column("name", String(64), nullable=False),  # e.g. t3.micro
+    Column("family", String(32), nullable=False),  # the part before the first dot, e.g. t3
+    Column("current_generation", Boolean, nullable=False, server_default=text("true")),
+    Column("stale", Boolean, nullable=False, server_default=text("false")),
+    Column("observed_at", cast(Any, DateTime(timezone=True)), nullable=False, server_default=text("now()")),
+    _created(),
+    UniqueConstraint("region", "name", name="uq_instance_type_catalog_region_name"),
+    CheckConstraint("char_length(family) BETWEEN 1 AND 32", name="ck_instance_type_catalog_family_len"),
+    Index("ix_instance_type_catalog_region_family", "region", "family"),
+)
+
+instance_type_refresh_state = Table(
+    "instance_type_refresh_state",
+    metadata,
+    Column("region", String(64), primary_key=True),
+    Column("last_attempt_at", cast(Any, DateTime(timezone=True)), nullable=True),
+    Column("last_success_at", cast(Any, DateTime(timezone=True)), nullable=True),
+    Column("status", String(16), nullable=False, server_default=text("'never'")),
+    Column("error_code", String(64), nullable=True),  # short code only, never a message
+    CheckConstraint("status IN ('never', 'fresh', 'stale')", name="ck_instance_type_refresh_state_status"),
 )

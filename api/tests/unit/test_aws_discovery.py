@@ -354,7 +354,9 @@ def test_T_D2_08_a_discovery_run_calls_exactly_the_allowlisted_operations(sessio
     session.events.register("before-call.*.*", record)
     discover_aws_inventory(session, REGION, ami_name_pattern=AMI_PATTERN)
 
-    assert set(seen) == {(service, op) for service, ops in ALLOWED_OPERATIONS.items() for op in ops}
+    # The instance type catalog (DescribeInstanceTypes) is read by its own collector, never by a discovery run.
+    allowlisted = {(service, op) for service, ops in ALLOWED_OPERATIONS.items() for op in ops}
+    assert set(seen) == allowlisted - {("ec2", "DescribeInstanceTypes")}
 
 
 # ---------------------------------------------------------------------------------------------------------------------

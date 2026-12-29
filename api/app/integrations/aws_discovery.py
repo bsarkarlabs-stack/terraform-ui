@@ -89,7 +89,7 @@ _RTB_ID_RE: Final = re.compile(r"rtb-[0-9a-f]{8,32}")
 _AMI_ID_RE: Final = re.compile(r"ami-[0-9a-f]{8,32}")
 _INSTANCE_ID_RE: Final = re.compile(r"i-[0-9a-f]{8,32}")
 _KEY_PAIR_ID_RE: Final = re.compile(r"key-[0-9a-f]{8,32}")
-_INSTANCE_TYPE_RE: Final = re.compile(r"[a-z0-9][a-z0-9.-]{1,62}")
+_INSTANCE_TYPE_NAME_RE: Final = re.compile(r"[a-z0-9][a-z0-9.-]{1,62}")
 
 # The single source of truth for what may leave this module: resource type -> identifier rule and attribute rules.
 _IDENTIFIER_RULES: Final[dict[str, re.Pattern[str]]] = {
@@ -101,7 +101,6 @@ _IDENTIFIER_RULES: Final[dict[str, re.Pattern[str]]] = {
     "instance": _INSTANCE_ID_RE,
     "instance_profile": _PROFILE_NAME_RE,
     "key_pair": _KEY_PAIR_ID_RE,
-    "instance_type": _INSTANCE_TYPE_RE,
 }
 _ATTRIBUTE_RULES: Final[dict[str, dict[str, re.Pattern[str]]]] = {
     "vpc": {"cidr_block": _CIDR_RE},
@@ -112,7 +111,6 @@ _ATTRIBUTE_RULES: Final[dict[str, dict[str, re.Pattern[str]]]] = {
     "instance": {},
     "instance_profile": {"role_name": _ROLE_NAME_RE},
     "key_pair": {},
-    "instance_type": {},
 }
 ALLOWED_RESOURCE_TYPES: Final[frozenset[str]] = frozenset(_IDENTIFIER_RULES)
 
@@ -297,10 +295,6 @@ def _key_pair(raw: Mapping[str, Any]) -> DiscoveredItem | None:
     return _item("key_pair", raw.get("KeyPairId"), raw.get("KeyName"), {})
 
 
-def _instance_type(raw: Mapping[str, Any]) -> DiscoveredItem | None:
-    return _item("instance_type", raw.get("InstanceType"), None, {})
-
-
 def _instance_profile(raw: Mapping[str, Any]) -> DiscoveredItem | None:
     roles = raw.get("Roles")
     role_name = None
@@ -379,22 +373,67 @@ def _build_specs(ami_name_pattern: str) -> tuple[_Spec, ...]:
             _key_pair,
             paginated=False,
         ),
-        _Spec(
-            "instance_type",
-            "ec2",
-            "describe_instance_types",
-            "DescribeInstanceTypes",
-            "InstanceTypes",
-            _instance_type,
-            # Current generation only: the full list of every type in a region is mostly noise for this inventory.
-            kwargs={"Filters": [{"Name": "current-generation", "Values": ["true"]}]},
-        ),
     )
 
 
 def collector_operations(ami_name_pattern: str = "sbe-*") -> frozenset[tuple[str, str]]:
-    """The (service, AWS operation) pairs the collectors call. Used by T-D2-08 to keep the allowlist exact."""
-    return frozenset((spec.service, spec.api_operation) for spec in _build_specs(ami_name_pattern))
+    """The (service, AWS operation) pairs the collectors and the reference catalog call. Used by T-D2-08 to keep the
+    allowlist exact."""
+    inventory = {(spec.service, spec.api_operation) for spec in _build_specs(ami_name_pattern)}
+    return frozenset(inventory | {(CATALOG_SERVICE, CATALOG_OPERATION)})
+
+
+# GAP-6 rework (owner approval, docs/decisions.md): regional instance types are a reference catalog, not inventory.
+# The catalog is read by its own collector below, never by a discovery run, and it stores no inventory row.
+CATALOG_SERVICE: Final = "ec2"
+CATALOG_OPERATION: Final = "DescribeInstanceTypes"
+CATALOG_FILTERS: Final[list[dict[str, Any]]] = [{"Name": "current-generation", "Values": ["true"]}]
+
+
+@dataclass(frozen=True)
+class InstanceTypeEntry:
+    name: str
+    family: str
+
+
+@dataclass(frozen=True)
+class CatalogResult:
+    """One catalog read for one region. A failed read returns no entries, so the caller keeps its last good cache."""
+
+    status: str  # "succeeded" or "failed"
+    error_code: str | None
+    entries: tuple[InstanceTypeEntry, ...]
+
+
+def collect_instance_type_catalog(session: Any, region: str, *, page_size: int | None = None) -> CatalogResult:
+    """Current-generation instance type names of one region, read with the read-only client (DescribeInstanceTypes).
+    The family is the part before the first dot. Only the name and the family leave this function."""
+    validate_region(region)
+    if page_size is not None and not 5 <= page_size <= 1000:
+        raise DiscoveryConfigError("page size must be between 5 and 1000")
+    client = create_read_only_client(session, CATALOG_SERVICE, region)
+    pagination: dict[str, int] = {"PageSize": page_size} if page_size is not None else {}
+    names: set[str] = set()
+    try:
+        for page in client.get_paginator("describe_instance_types").paginate(
+            PaginationConfig=pagination, Filters=CATALOG_FILTERS
+        ):
+            for raw in page.get("InstanceTypes", []):
+                name = raw.get("InstanceType")
+                if isinstance(name, str) and _INSTANCE_TYPE_NAME_RE.fullmatch(name) is not None:
+                    names.add(name)
+    except ClientError as exc:
+        return CatalogResult("failed", _client_error_code(exc), ())
+    except NoCredentialsError:
+        return CatalogResult("failed", "NoCredentials", ())
+    except EndpointConnectionError:
+        return CatalogResult("failed", "EndpointConnection", ())
+    except BotoCoreError:
+        return CatalogResult("failed", "SdkError", ())
+    if not names:
+        return CatalogResult("failed", "EmptyCatalog", ())
+    entries = tuple(InstanceTypeEntry(name, name.split(".", 1)[0]) for name in sorted(names))
+    return CatalogResult("succeeded", None, entries)
 
 
 def _records(page: Mapping[str, Any], spec: _Spec) -> Iterator[Mapping[str, Any]]:

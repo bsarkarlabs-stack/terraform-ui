@@ -74,19 +74,20 @@ def _add_item(
         )
 
 
-def test_gap6_a_key_pair_and_an_instance_type_are_stored_as_inventory_items(app_engine: Engine) -> None:
+def test_gap6_a_key_pair_is_stored_as_an_inventory_item_and_an_instance_type_is_not(app_engine: Engine) -> None:
+    """Key pairs are inventory. Instance types are a reference catalog and are refused here (owner decision)."""
     project_id, target_id, run_id = _run_and_target(app_engine)
 
     _add_item(app_engine, project_id, target_id, run_id, "key_pair", f"key-{uuid.uuid4().hex[:17]}")
-    _add_item(app_engine, project_id, target_id, run_id, "instance_type", "t3.micro")
+    with pytest.raises(IntegrityError):
+        _add_item(app_engine, project_id, target_id, run_id, "instance_type", "t3.micro")
 
     with app_engine.connect() as conn:
         count = conn.exec_driver_sql(
-            "SELECT count(*) FROM inventory_items WHERE target_id = %s "
-            "AND resource_type IN ('key_pair', 'instance_type')",
+            "SELECT count(*) FROM inventory_items WHERE target_id = %s AND resource_type = 'key_pair'",
             (target_id,),
         ).scalar_one()
-    assert count == 2
+    assert count == 1
 
 
 def test_gap6_an_unknown_resource_type_is_still_refused(app_engine: Engine) -> None:

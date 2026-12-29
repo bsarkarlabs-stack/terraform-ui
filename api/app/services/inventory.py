@@ -24,6 +24,7 @@ Errors are stored as short codes (NotConfigured, InvalidConfig, InternalError, .
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import re
@@ -52,13 +53,16 @@ from app.discovery.reconcile import (
 )
 from app.integrations.aws_discovery import (
     AwsDiscoveryResult,
+    CatalogResult,
     DiscoveryConfigError,
     NotConfiguredRoleResolver,
+    collect_instance_type_catalog,
     create_session,
     discover_aws_inventory,
 )
 from app.integrations.interfaces import NotConfiguredError
 from app.services.audit import record
+from app.services.instance_type_catalog import CatalogCollector, refresh_catalog
 
 if TYPE_CHECKING:  # the HCL parser is loaded only when a source is read (see _source_facts)
     from app.discovery.terraform_source import RootMetadata
@@ -157,6 +161,14 @@ def collect_aws(read_role_ref: str | None, region: str) -> AwsDiscoveryResult:
         raise NotConfiguredError("AWS read role is not set on the account")
     session = create_session(NotConfiguredRoleResolver(), read_role_ref, region)
     return discover_aws_inventory(session, region, ami_name_pattern=AMI_NAME_PATTERN)
+
+
+def collect_catalog(read_role_ref: str | None, region: str) -> CatalogResult:
+    """The regional instance type catalog, read with the account's read role. Same resolver rules as collect_aws."""
+    if read_role_ref is None:
+        raise NotConfiguredError("AWS read role is not set on the account")
+    session = create_session(NotConfiguredRoleResolver(), read_role_ref, region)
+    return collect_instance_type_catalog(session, region)
 
 
 def _scan_states(result: AwsDiscoveryResult) -> dict[str, str]:
@@ -301,6 +313,7 @@ def execute_run(
     *,
     collect: Collector | None = None,
     source: SourceResolver = configured_source_root,
+    catalog_collect: CatalogCollector | None = None,
 ) -> None:
     """Background work for one accepted run. Every failure is recorded as a short code; nothing is logged.
 
@@ -347,6 +360,16 @@ def execute_run(
             scope=scope,
             facts=facts,
         )
+        if read_role is not None:
+            # GAP-6 rework: the regional instance type catalog rides on the run (at most once per 24 hours per region).
+            # It is reference data: its failure is recorded in its own state and never fails the inventory run.
+            with contextlib.suppress(Exception):
+                refresh_catalog(
+                    engine,
+                    scope.region,
+                    read_role_ref=read_role,
+                    collect=catalog_collect or collect_catalog,
+                )
 
 
 def _upsert_item(conn: Connection, values: dict[str, Any]) -> None:

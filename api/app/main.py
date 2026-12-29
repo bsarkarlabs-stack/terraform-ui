@@ -18,6 +18,7 @@ from app.mcp_server import build_mcp, mcp_lifespan, mount_mcp
 from app.routers import (
     catalog,
     events_api,
+    instance_types_api,
     inventory_api,
     me_api,
     platform_api,
@@ -133,6 +134,7 @@ def create_app(
     app.include_router(platform_api.router)
     app.include_router(events_api.router)
     app.include_router(inventory_api.router)
+    app.include_router(instance_types_api.router)
     mount_mcp(app, mcp, cfg.token)
 
     @app.get("/health", tags=["system"])

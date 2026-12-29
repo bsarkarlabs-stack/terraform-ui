@@ -17,6 +17,7 @@ from app.integrations.aws_discovery import (
     ALLOWED_OPERATIONS,
     AwsCredentials,
     ReadOnlyViolationError,
+    collect_instance_type_catalog,
     create_read_only_client,
     create_session,
     discover_aws_inventory,
@@ -90,16 +91,34 @@ def test_gap6_key_pair_collector_returns_the_id_and_the_name_only(session: Any) 
     assert created["KeyMaterial"] not in repr(items)
 
 
-def test_gap6_instance_type_collector_returns_current_generation_type_names(session: Any) -> None:
+def test_gap6_instance_types_are_a_catalog_and_never_an_inventory_item(session: Any) -> None:
     result = discover_aws_inventory(session, REGION, ami_name_pattern=AMI_PATTERN)
 
-    items = [item for item in result.items if item.resource_type == "instance_type"]
-    identifiers = {item.identifier for item in items}
-    assert "t3.micro" in identifiers
-    assert all(item.name is None and dict(item.attributes) == {} for item in items)
-    outcome = next(o for o in result.outcomes if o.resource_type == "instance_type")
-    assert outcome.complete is True
-    assert outcome.rejected == 0
+    assert not [item for item in result.items if item.resource_type == "instance_type"]
+    assert all(outcome.resource_type != "instance_type" for outcome in result.outcomes)
+
+
+def test_gap6_instance_type_catalog_reads_current_generation_names_and_families(session: Any) -> None:
+    catalog = collect_instance_type_catalog(session, REGION)
+
+    assert catalog.status == "succeeded"
+    assert catalog.error_code is None
+    names = {entry.name: entry.family for entry in catalog.entries}
+    assert names["t3.micro"] == "t3"
+    assert all("." in name for name in names)
+    assert len(names) == len(catalog.entries), "names are unique"
+
+
+def test_gap6_the_catalog_read_calls_only_describe_instance_types(session: Any) -> None:
+    seen: list[tuple[str, str]] = []
+
+    def record(model: Any, **_kwargs: Any) -> None:
+        seen.append((str(model.service_model.service_name), str(model.name)))
+
+    session.events.register("before-call.*.*", record)
+    collect_instance_type_catalog(session, REGION)
+
+    assert seen and set(seen) == {("ec2", "DescribeInstanceTypes")}
 
 
 @pytest.mark.parametrize(

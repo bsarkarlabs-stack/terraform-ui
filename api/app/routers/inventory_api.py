@@ -44,7 +44,6 @@ ResourceType = Literal[
     "instance",
     "instance_profile",
     "key_pair",
-    "instance_type",
 ]
 SourceStatus = Literal["ok", "partial", "failed", "not_run", "pending"]
 DeploymentStatus = Literal["deployed", "not_deployed", "unknown", "not_verified", "pending"]
