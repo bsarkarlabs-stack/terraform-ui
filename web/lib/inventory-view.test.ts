@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { DiscoveryRun, InventoryItem } from "./api/inventory";
 import {
   DEPLOYMENT_LABELS,
+  OWNERSHIP_LABELS,
+  RESOURCE_TYPE_LABELS,
+  RESOURCE_TYPES,
   displayState,
   inventoryQuery,
   isUnverified,
   labelOf,
-  OWNERSHIP_LABELS,
   parseInventoryFilters,
   stateTone,
   targetDiscovery,
@@ -249,5 +251,25 @@ describe("DEF-10: Deployed and Managed need verified identity evidence", () => {
     const stored = item({ deployment_status: "deployed" });
     verifiedItem(stored, runsFor("partial"));
     expect(stored.deployment_status).toBe("deployed");
+  });
+});
+
+describe("resource type labels", () => {
+  it("labels key_pair and instance_type so the table does not show the raw type", () => {
+    expect(labelOf(RESOURCE_TYPE_LABELS, "key_pair")).toBe("Key pair");
+    expect(labelOf(RESOURCE_TYPE_LABELS, "instance_type")).toBe("Instance type");
+  });
+
+  it("labels every resource type in the filter list", () => {
+    for (const type of RESOURCE_TYPES) {
+      expect(RESOURCE_TYPE_LABELS[type], type).toBeDefined();
+    }
+  });
+
+  it("keeps key_pair and instance_type out of the filter list, which matches the API enum", () => {
+    expect(RESOURCE_TYPES).not.toContain("key_pair");
+    expect(RESOURCE_TYPES).not.toContain("instance_type");
+    expect(parseInventoryFilters({ resource_type: "key_pair" }).resourceType).toBe("");
+    expect(parseInventoryFilters({ resource_type: "instance_type" }).resourceType).toBe("");
   });
 });

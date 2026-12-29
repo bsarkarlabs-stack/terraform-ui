@@ -303,9 +303,20 @@ agent_enrollments = Table(
     "agent_enrollments",
     metadata,
     _id(),
-    _project(),
+    # Named FKs: migration 0005 creates fk_agent_enrollments_project and fk_agent_enrollments_user.
+    Column(
+        "project_id",
+        Uuid,
+        ForeignKey("projects.id", ondelete="RESTRICT", name="fk_agent_enrollments_project"),
+        nullable=False,
+    ),
     Column("code_digest", _str(64), nullable=False, unique=True),
-    Column("created_by_user_id", Uuid, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False),
+    Column(
+        "created_by_user_id",
+        Uuid,
+        ForeignKey("users.id", ondelete="RESTRICT", name="fk_agent_enrollments_user"),
+        nullable=False,
+    ),
     _created(),
     Column("expires_at", DateTime(timezone=True), nullable=False),
     Column("used_at", DateTime(timezone=True), nullable=True),

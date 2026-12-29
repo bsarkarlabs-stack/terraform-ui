@@ -1,4 +1,4 @@
-// Error-state check (C1-3, C6-3, C8-3). TEST-ONLY. Runs against the sbe-e2e stack (web 127.0.0.1:13000, API
+// C1-3, C6-3, C8-3: error-state check. TEST-ONLY. Runs against the sbe-e2e stack (web 127.0.0.1:13000, API
 // 127.0.0.1:18000), as the test identity e2e-admin. Not run in this task.
 //
 // Mechanism: Playwright request interception forces a 500 from one connected route the browser calls itself, the
@@ -19,7 +19,7 @@ const isEventStream = (url: URL) => url.pathname === "/api/events";
 // The text the test route answers with. It must never reach the page.
 const RAW_TEST_TEXT = "TEST-ONLY internal error body";
 
-test("error state: a 500 from the live-update route shows the error state, keeps the page, and recovers", async ({
+test("C1-3, C6-3, C8-3: a 500 from the live-update route shows the error state, keeps the page, and recovers", async ({
   page,
   request,
 }) => {
