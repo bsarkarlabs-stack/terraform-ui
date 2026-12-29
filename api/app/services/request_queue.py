@@ -228,20 +228,26 @@ class RequestQueue:
         for record in self._store.list_all():
             if not _lease_must_close(record, now):
                 continue
-            try:
-                self._sweep(record, now)
-            except StoreConflict:
-                # Another sweeper or a new claim changed this request first. That writer owns it now.
-                continue
-            recovered += 1
+            # A lost write (another sweeper or a new claim got there first) is not counted as a recovery.
+            _, wrote = self._recover(record, now)
+            if wrote:
+                recovered += 1
         lost = self._store.mark_lost_sessions(now - self._heartbeat_timeout)
-        # Another API process may claim at the same time. A claim commits its lease before it creates the folder.
-        # Each folder is checked against a fresh read of its request just before removal, never against a snapshot
-        # taken earlier: a snapshot may show a claim that has since been recovered and claimed again.
         orphans = 0
         for name in self._workspaces.list_request_folders():
+            if self._remove_orphan(name, now):
+                orphans += 1
+        return {"recovered": recovered, "lost_sessions": lost, "orphans_removed": orphans}
+
+    def _remove_orphan(self, name: str, now: datetime) -> bool:
+        """Removes one clone folder that no live lease owns. Returns True when it was removed (B3).
+
+        The lease is read fresh and the folder is removed under the queue lock, so a claim in this process cannot
+        commit a lease and create the folder between the check and the removal. A snapshot from earlier in the pass
+        is never used: it may show a claim that has since been recovered and claimed again."""
+        with self._lock:
             if self._has_live_lease(name, now):
-                continue
+                return False
             try:
                 self._workspaces.remove(name)
             except OSError as exc:
@@ -252,10 +258,9 @@ class RequestQueue:
                     logger.warning(
                         "orphan workspace %s could not be removed and is skipped: %s", name, type(exc).__name__
                     )
-                continue
-            orphans += 1
-            logger.info("recovery pass removed orphan workspace %s (no live lease)", name)
-        return {"recovered": recovered, "lost_sessions": lost, "orphans_removed": orphans}
+                return False
+        logger.info("recovery pass removed orphan workspace %s (no live lease)", name)
+        return True
 
     # --- internals ---------------------------------------------------------
 
@@ -283,19 +288,39 @@ class RequestQueue:
         """A claim whose lease has run out goes back to Pending and its clone is removed (T2-02).
         After the last allowed attempt it becomes Failed instead, so no retry loop can start (B.6).
         A CodeReady request whose lease has run out keeps its state and revisions; only the lease closes."""
+        with self._lock:
+            current, _ = self._recover(record, now)
+        return current
+
+    def _recover(self, record: RequestRecord, now: datetime) -> tuple[RequestRecord, bool]:
+        """Closes an expired lease. Returns the current record, and True only when this call made the change.
+
+        A concurrent sweep or claim that writes first makes this write stale (StoreConflict). That is not an error:
+        the request is read again, the other writer owns it now, and nothing is removed here (B2)."""
         if not _lease_must_close(record, now):
-            return record
+            return record, False
         if record.state == RequestState.CODE_READY:
-            saved = self._store.put(record.with_changes(lease=None))
+            try:
+                saved = self._store.put(record.with_changes(lease=None))
+            except StoreConflict:
+                return self._reread(record), False
             self._discard_workspace(record.id)
-            return saved
+            return saved, True
         next_state = RequestState.FAILED if record.attempts >= self._max_attempts else RequestState.PENDING
         released = record.with_changes(state=next_state, lease=None, workspace=None)
         # Write the state first. The compare-and-set refuses a stale record (StoreConflict), so a sweeper that
         # lost the race never deletes a clone that belongs to someone else. Only the winner removes the clone.
-        saved = self._store.put(released)
+        try:
+            saved = self._store.put(released)
+        except StoreConflict:
+            return self._reread(record), False
         self._discard_workspace(record.id)
-        return saved
+        return saved, True
+
+    def _reread(self, record: RequestRecord) -> RequestRecord:
+        """The stored record after a lost write. It is the truth now; a missing record falls back to the one read."""
+        current = self._store.get(record.id)
+        return current if current is not None else record
 
     def _has_live_lease(self, request_id: str, now: datetime) -> bool:
         """True when the request's current record holds a lease that has not expired and is not released."""
