@@ -128,6 +128,42 @@ def to_inventory_rows(result: DiscoveryResult) -> list[dict[str, str | None]]:
     ]
 
 
+_COMMIT_RE = re.compile(r"[0-9a-f]{40}")
+
+
+def read_source_revision(root: Path) -> str | None:
+    """The commit (40-hex) that the source root's HEAD resolves to, read from the .git files.
+
+    No git process runs. None when the root is not a plain repository (a symbolic link or a .git file counts), or when
+    the ref cannot be read. Only the commit id is returned; no path or message is.
+    """
+    git_dir = root / ".git"
+    if git_dir.is_symlink() or not git_dir.is_dir():
+        return None
+    try:
+        head = (git_dir / "HEAD").read_text(encoding="utf-8").strip()
+        if _COMMIT_RE.fullmatch(head):
+            return head  # a detached HEAD holds the commit itself
+        if not head.startswith("ref: "):
+            return None
+        ref = head[len("ref: ") :].strip()
+        if not ref.startswith("refs/heads/") or ".." in ref:
+            return None
+        loose = git_dir / ref
+        if loose.is_file() and not loose.is_symlink():
+            value = loose.read_text(encoding="utf-8").strip()
+            return value if _COMMIT_RE.fullmatch(value) else None
+        packed = git_dir / "packed-refs"
+        if packed.is_file():
+            for line in packed.read_text(encoding="utf-8").splitlines():
+                parts = line.split(" ")
+                if len(parts) == 2 and parts[1] == ref and _COMMIT_RE.fullmatch(parts[0]):
+                    return parts[0]
+    except (OSError, UnicodeDecodeError):
+        return None
+    return None
+
+
 def _scan(root: Path, errors: list[DiscoveryError]) -> _SourceIndex:
     """Walk the root without following symbolic links and parse every .tf file once."""
     index = _SourceIndex()

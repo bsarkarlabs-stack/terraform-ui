@@ -6,8 +6,12 @@
 - execute_run: the background part, run by the process that accepted the request. One run at a time per process
   (RUN_LOCK). It reads AWS only through the read-only client in app/integrations/aws_discovery.py, turns the collector
   outcomes into per-type scan states, calls reconcile() (D.4) and stores the rows. The rules are not repeated here.
-- No Terraform source is read in this step (D.3 persistence is not wired), so every stack is `not_run`. AWS items
-  therefore get ownership `unknown`, never `unmanaged` (D.4 rule 4).
+- D.3 persistence: execute_run also reads the target's Terraform source (SBE_SOURCE_REPO, a local path, read-only,
+  no subprocess). Its declarations go to reconcile() with the source scan per stack, and the Terraform rows are stored
+  with stack, address, source revision (40-hex), the stack's repository connection (this project only) and the source
+  file as metadata. A declaration has no cloud identifier yet, so its row is ownership managed and deployment
+  not_verified (D.4 rule 2). Without a source every stack is `not_run`, so AWS items get ownership `unknown`, never
+  `unmanaged` (D.4 rule 4).
 - A resource that disappears from AWS is not deleted: sbe_app has no DELETE grant. Its row keeps the observed_run_id
   and observed_at of the last run that saw it, so a stale reference stays visible.
 
@@ -20,12 +24,15 @@ Errors are stored as short codes (NotConfigured, InvalidConfig, InternalError, .
 
 from __future__ import annotations
 
+import hashlib
+import os
 import re
 import threading
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Final
 
 from sqlalchemy import Connection, Engine, Row, and_, insert, select, update
@@ -34,7 +41,15 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from app.auth.rbac import ProjectContext, target_allowed, visible_target_ids
 from app.db.inventory import discovery_runs, inventory_items, request_inventory_refs
 from app.db.schema import aws_accounts, platform_events, repository_connections, requests, stacks, targets
-from app.discovery.reconcile import AwsObservation, AwsScan, ReconciledResource, ReconcileScope, reconcile
+from app.discovery.config import ConnectionDetailError, local_source_path
+from app.discovery.reconcile import (
+    AwsObservation,
+    AwsScan,
+    ReconciledResource,
+    ReconcileScope,
+    TerraformDeclaration,
+    reconcile,
+)
 from app.integrations.aws_discovery import (
     AwsDiscoveryResult,
     DiscoveryConfigError,
@@ -153,13 +168,91 @@ def _scan_states(result: AwsDiscoveryResult) -> dict[str, str]:
     return states
 
 
-def _reconcile_aws(scope: ReconcileScope, result: AwsDiscoveryResult) -> Sequence[ReconciledResource]:
+SourceResolver = Callable[[], Path | None]
+
+
+def configured_source_root() -> Path | None:
+    """SBE_SOURCE_REPO as a local path, or None when it is unset or not a local path (D1-2)."""
+    try:
+        return local_source_path(os.environ.get("SBE_SOURCE_REPO"))
+    except ConnectionDetailError:
+        return None
+
+
+@dataclass(frozen=True)
+class SourceFacts:
+    """What the Terraform source gave one run: declarations, the source scan per stack, the commit and metadata.
+
+    `metadata` maps (stack, address) to the source facts stored with the row (the relative file, the declared name).
+    """
+
+    declarations: tuple[TerraformDeclaration, ...] = ()
+    source_scan: dict[str, str] = field(default_factory=dict)
+    revision: str | None = None
+    metadata: dict[tuple[str, str], dict[str, str]] = field(default_factory=dict)
+
+
+def _source_facts(scope: ReconcileScope, source_root: Path | None) -> SourceFacts:
+    """Read the Terraform source once for the run. No source, or a source that fails, gives no declarations."""
+    if source_root is None:
+        return SourceFacts()
+    # Imported here, not at module level: the HCL parser is needed only when a source is read, so the app and the
+    # unit tests that import it do not load the parser.
+    from app.discovery.terraform_source import discover_terraform_source, read_source_revision
+
+    try:
+        discovered = discover_terraform_source(source_root)
+    except (ValueError, NotADirectoryError):
+        return SourceFacts()  # the stacks stay not_run (D.4 rule 4)
+    # Any problem in the source marks every stack partial: a finding in one file is not proof about another.
+    state = "partial" if discovered.errors else "ok"
+    declarations: list[TerraformDeclaration] = []
+    metadata: dict[tuple[str, str], dict[str, str]] = {}
+    for resource in discovered.resources:
+        resource_type = INVENTORY_TYPE_FOR_RESOURCE.get(resource.resource_type)
+        if resource_type is None:
+            continue  # a type outside the inventory catalogue is not stored
+        declarations.append(
+            TerraformDeclaration(
+                scope=scope,
+                stack=resource.stack,
+                resource_type=resource_type,
+                name=resource.name,
+                address=resource.address,
+                identifier=None,  # no verified cloud identifier from source: never a deployed claim
+            )
+        )
+        metadata[(resource.stack, resource.address)] = {"source_file": resource.file, "declared_name": resource.name}
+    return SourceFacts(
+        declarations=tuple(declarations),
+        source_scan={stack: state for stack in discovered.stacks},
+        revision=read_source_revision(source_root),
+        metadata=metadata,
+    )
+
+
+def declaration_identifier(stack: str, address: str) -> str:
+    """The stored key of a Terraform-defined row that has no cloud identifier. A hash of stack and address, so it is
+    stable across runs and never looks like a cloud identifier."""
+    return "tf-" + hashlib.sha256(f"{stack}\n{address}".encode()).hexdigest()[:40]
+
+
+def _reconcile_aws(
+    scope: ReconcileScope, result: AwsDiscoveryResult, facts: SourceFacts | None = None
+) -> Sequence[ReconciledResource]:
     observations = [
         AwsObservation(scope=scope, resource_type=item.resource_type, identifier=item.identifier, name=item.name)
         for item in result.items
     ]
-    # No Terraform declarations and no source scan in this step: every stack is not_run (D.4 rule 4).
-    return reconcile(scope, [], observations, AwsScan(scope=scope, states=_scan_states(result)), {})
+    declarations = facts.declarations if facts is not None else ()
+    source_scan = facts.source_scan if facts is not None else {}
+    return reconcile(
+        scope,
+        list(declarations),
+        observations,
+        AwsScan(scope=scope, states=_scan_states(result)),
+        source_scan,
+    )
 
 
 def _load_run(engine: Engine, run_id: uuid.UUID) -> tuple[Row[Any], str | None] | None:
@@ -183,8 +276,18 @@ def _load_run(engine: Engine, run_id: uuid.UUID) -> tuple[Row[Any], str | None] 
     return run, read_role
 
 
-def execute_run(engine: Engine, run_id: uuid.UUID, *, collect: Collector | None = None) -> None:
-    """Background work for one accepted run. Every failure is recorded as a short code; nothing is logged."""
+def execute_run(
+    engine: Engine,
+    run_id: uuid.UUID,
+    *,
+    collect: Collector | None = None,
+    source: SourceResolver = configured_source_root,
+) -> None:
+    """Background work for one accepted run. Every failure is recorded as a short code; nothing is logged.
+
+    `source` gives the Terraform source root (default: SBE_SOURCE_REPO). Tests pass a fixture root or a resolver that
+    returns None.
+    """
     collector = collect or collect_aws
     with RUN_LOCK:
         loaded = _load_run(engine, run_id)
@@ -208,10 +311,14 @@ def execute_run(engine: Engine, run_id: uuid.UUID, *, collect: Collector | None 
         except Exception:  # any other failure is recorded by code only, never by message
             error_code = "InternalError"
 
+        try:
+            facts = _source_facts(scope, source())
+        except Exception:  # the source failing must not fail the AWS part; the stacks stay not_run
+            facts = SourceFacts()
         if result is None:
             _finish(engine, run_id, status="failed", error_code=error_code, items=None)
             return
-        rows = _reconcile_aws(scope, result)
+        rows = _reconcile_aws(scope, result, facts)
         _finish(
             engine,
             run_id,
@@ -219,7 +326,37 @@ def execute_run(engine: Engine, run_id: uuid.UUID, *, collect: Collector | None 
             error_code=result.error_code,
             items=(result, rows),
             scope=scope,
+            facts=facts,
         )
+
+
+def _upsert_item(conn: Connection, values: dict[str, Any]) -> None:
+    insert_stmt = pg_insert(inventory_items).values(**values)
+    conn.execute(
+        insert_stmt.on_conflict_do_update(
+            constraint="uq_inventory_items_target_identifier",
+            set_={
+                key: insert_stmt.excluded[key]
+                for key in values
+                if key not in ("project_id", "target_id", "resource_type", "identifier")
+            },
+        )
+    )
+
+
+def _repository_ids(conn: Connection, scope: ReconcileScope, stack_names: set[str]) -> dict[str, uuid.UUID | None]:
+    """The repository connection of each stack of this target, in this project. A stack without one maps to None."""
+    if not stack_names:
+        return {}
+    rows = conn.execute(
+        select(stacks.c.source_dir, stacks.c.repository_connection_id).where(
+            stacks.c.project_id == uuid.UUID(scope.project_id),
+            stacks.c.target_id == uuid.UUID(scope.target_id),
+            stacks.c.source_dir.in_(sorted(stack_names)),
+        )
+    ).all()
+    found = {str(row.source_dir): row.repository_connection_id for row in rows}
+    return {stack: found.get(stack) for stack in stack_names}
 
 
 def _finish(
@@ -230,6 +367,7 @@ def _finish(
     error_code: str | None,
     items: tuple[AwsDiscoveryResult, Sequence[ReconciledResource]] | None,
     scope: ReconcileScope | None = None,
+    facts: SourceFacts | None = None,
 ) -> None:
     now = datetime.now(UTC)
     with engine.begin() as conn:
@@ -237,9 +375,38 @@ def _finish(
         if items is not None and scope is not None:
             result, rows = items
             discovered = {(item.resource_type, item.identifier): item for item in result.items}
+            stack_names = {row.stack for row in rows if row.origin == "terraform" and row.stack}
+            repository_ids = _repository_ids(conn, scope, stack_names)
             for row in rows:
-                if row.origin != "aws":
-                    continue  # Terraform declarations are not persisted in this step
+                if row.origin == "terraform":
+                    # D.3: a Terraform-defined row. Its key is a hash of stack and address (no cloud identifier yet).
+                    stack = row.stack or ""
+                    address = row.address or ""
+                    meta = facts.metadata.get((stack, address), {}) if facts is not None else {}
+                    _upsert_item(
+                        conn,
+                        {
+                            "project_id": uuid.UUID(scope.project_id) if scope is not None else None,
+                            "target_id": uuid.UUID(scope.target_id) if scope is not None else None,
+                            "account_ref": scope.account_ref if scope is not None else "",
+                            "region": scope.region if scope is not None else "",
+                            "stack": stack,
+                            "terraform_address": address,
+                            "resource_type": row.resource_type,
+                            "identifier": declaration_identifier(stack, address),
+                            "name": meta.get("declared_name"),
+                            "source_status": row.source_status,
+                            "deployment_status": row.deployment_status,
+                            "ownership_status": row.ownership_status,
+                            "attributes": dict(meta),
+                            "source_revision": facts.revision if facts is not None else None,
+                            "repository_connection_id": repository_ids.get(stack),
+                            "observed_run_id": run_id,
+                            "observed_at": now,
+                        },
+                    )
+                    item_count += 1
+                    continue
                 item = discovered[(row.resource_type, row.identifier or "")]
                 values = {
                     "project_id": uuid.UUID(scope.project_id),
@@ -258,17 +425,7 @@ def _finish(
                     "observed_run_id": run_id,
                     "observed_at": now,
                 }
-                insert_stmt = pg_insert(inventory_items).values(**values)
-                conn.execute(
-                    insert_stmt.on_conflict_do_update(
-                        constraint="uq_inventory_items_target_identifier",
-                        set_={
-                            key: insert_stmt.excluded[key]
-                            for key in values
-                            if key not in ("project_id", "target_id", "resource_type", "identifier")
-                        },
-                    )
-                )
+                _upsert_item(conn, values)
                 item_count += 1
         conn.execute(
             update(discovery_runs)
