@@ -2,62 +2,11 @@
 
 // Connections by reference and member management forms (C3-1, C7-2, C7-4). Each one calls a server action.
 // The API checks every permission. These forms only show the result.
-import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import {
-  addAwsAccountAction,
-  addMemberAction,
-  addRepositoryAction,
-  changeMemberRoleAction,
-  removeMemberAction,
-  type ManageResult,
-} from "@/lib/actions/manage";
+import { addAwsAccountAction, addMemberAction, addRepositoryAction, changeMemberRoleAction, removeMemberAction } from "@/lib/actions/manage";
 import { PROJECT_ROLES } from "@/lib/api/references";
-
-function useSubmit() {
-  const router = useRouter();
-  const [pending, setPending] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
-  const [fields, setFields] = useState<Record<string, string>>({});
-
-  async function run(task: () => Promise<ManageResult>, done: string, after?: () => void) {
-    if (pending) return;
-    setPending(true);
-    setMessage(null);
-    setSuccess(null);
-    const result = await task();
-    setPending(false);
-    if (result.ok) {
-      setFields({});
-      setSuccess(done);
-      after?.();
-      router.refresh();
-      return;
-    }
-    setFields(result.fields);
-    setMessage(result.message);
-  }
-
-  return { pending, message, success, fields, run };
-}
-
-function Notice({ message, success }: { message: string | null; success: string | null }) {
-  return (
-    <>
-      {message && (
-        <p role="alert" className="alert warn">
-          {message}
-        </p>
-      )}
-      {success && (
-        <p role="status" className="alert success">
-          {success}
-        </p>
-      )}
-    </>
-  );
-}
+import { roleRefRefusal } from "@/lib/reference-rules";
+import { Notice, useSubmit } from "./FormState";
 
 export function AwsAccountForm({ slug }: { slug: string }) {
   const [label, setLabel] = useState("");
@@ -65,6 +14,8 @@ export function AwsAccountForm({ slug }: { slug: string }) {
   const [accountRef, setAccountRef] = useState("");
   const [readRoleRef, setReadRoleRef] = useState("");
   const { pending, message, success, fields, run } = useSubmit();
+  // The same rule the action and the API apply, shown while typing. The API's own reason wins after a refusal.
+  const roleError = roleRefRefusal(readRoleRef) ?? fields.read_role_ref ?? null;
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -105,9 +56,19 @@ export function AwsAccountForm({ slug }: { slug: string }) {
         </div>
         <div className="field">
           <label htmlFor="aa-role">Read role reference (optional)</label>
-          <input id="aa-role" value={readRoleRef} onChange={(e) => setReadRoleRef(e.target.value)} aria-invalid={!!fields.read_role_ref} />
+          <input
+            id="aa-role"
+            value={readRoleRef}
+            onChange={(e) => setReadRoleRef(e.target.value)}
+            aria-invalid={!!roleError}
+            aria-describedby={roleError ? "aa-role-error" : undefined}
+          />
           <div className="hint">A name only, never an ARN.</div>
-          {fields.read_role_ref && <div className="error">{fields.read_role_ref}</div>}
+          {roleError && (
+            <div className="error" id="aa-role-error">
+              {roleError}
+            </div>
+          )}
         </div>
       </div>
       <p>

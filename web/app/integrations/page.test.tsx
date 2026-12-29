@@ -16,6 +16,7 @@ vi.mock("@/components/Streamed", () => ({ Streamed: ({ children }: { children: R
 vi.mock("@/components/ApiStates", () => ({ UnknownOrForbidden: () => null }));
 vi.mock("@/components/ui", async () => await import("../../components/ui"));
 vi.mock("@/components/agent-status-table", async () => await import("../../components/agent-status-table"));
+vi.mock("@/components/agent-status", async () => await import("../../components/agent-status"));
 vi.mock("@/lib/agent-sessions", async () => await import("../../lib/agent-sessions"));
 vi.mock("@/lib/project-session", () => ({
   resolveProject: async () => ({ kind: "ok", project: { slug: "alpha" } }),

@@ -48,8 +48,8 @@ export default async function RequestDetailPage({ params, searchParams }: { para
   const listHref = `/requests?project=${encodeURIComponent(slug)}`;
   const onPath = (PROGRESS_PATH as readonly string[]).includes(request.state);
   const configEntries = Object.entries(request.configuration);
-  // The claiming agent's connection, from the agents list. A holder that is not in the list shows no badge.
-  const holder = agentList.ok ? agentList.data.find((a) => a.name === request.lease_holder) : undefined;
+  // The claiming agent's connection, from the agents list. A holder not in the list keeps the default (Busy, live lease).
+  const holder = agentList.ok ? agentList.data.items.find((a) => a.name === request.lease_holder) : undefined;
 
   return (
     <>
@@ -80,7 +80,7 @@ export default async function RequestDetailPage({ params, searchParams }: { para
         {request.lease_holder ? (
           <>
             Claimed by the agent{" "}
-            {holder ? <AgentLeaseHolder name={request.lease_holder} agent={holder} /> : <strong>{request.lease_holder}</strong>}.
+            <AgentLeaseHolder name={request.lease_holder} agent={holder} />.
           </>
         ) : (
           <>No agent holds this request right now.</>

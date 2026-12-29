@@ -81,12 +81,19 @@ export default async function ProjectOverviewPage({ params }: { params: Params }
       <h2>Cursor agents</h2>
       {!agents.ok ? (
         <ErrorState title="Agent status could not be loaded. Try again in a moment." />
-      ) : agents.data.length === 0 ? (
+      ) : agents.data.total === 0 ? (
         <EmptyState title="No agent has registered yet">
           Manual Cursor IDE work registers an agent when it first calls the platform.
         </EmptyState>
       ) : (
-        <AgentStatusTable caption="Cursor agents for this project" projectSlug={project.data.slug} agents={agents.data} />
+        <>
+          <AgentStatusTable caption="Cursor agents for this project" projectSlug={project.data.slug} agents={agents.data.items} />
+          {agents.data.total > agents.data.items.length && (
+            <p className="hint">
+              Showing {agents.data.items.length} of {agents.data.total} agents. <Link href={`/integrations?project=${slug}`}>See all agents on Integrations</Link>.
+            </p>
+          )}
+        </>
       )}
       <p className="hint">Background execution: {BACKGROUND_NOT_CONFIGURED}. Background agents are a later stage.</p>
     </>

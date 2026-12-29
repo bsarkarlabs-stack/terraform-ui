@@ -2,6 +2,8 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 
 const state: { leaseHolder: string | null } = { leaseHolder: null };
+// The project's agents list (GET /agents), paged. A holder whose session is lost must not show Busy.
+const agentsState: { items: Array<Record<string, unknown>> } = { items: [] };
 
 vi.mock("next/navigation", () => ({
   notFound: () => {
@@ -28,6 +30,10 @@ vi.mock("@/components/ui", () => ({
 
 vi.mock("@/lib/project-session", () => ({
   resolveProject: async () => ({ kind: "ok", project: { slug: "alpha" } }),
+}));
+
+vi.mock("@/lib/api/audit-and-connections", () => ({
+  listAgents: async () => ({ ok: true, data: { items: agentsState.items, total: agentsState.items.length } }),
 }));
 
 vi.mock("@/lib/api/requests", () => ({
@@ -63,6 +69,29 @@ async function render(leaseHolder: string | null) {
 describe("request detail lease holder (E.2, E.3)", () => {
   beforeEach(() => {
     state.leaseHolder = null;
+    agentsState.items = [];
+  });
+
+  it("shows Disconnected, not Busy, when the holder's session is lost", async () => {
+    agentsState.items = [
+      {
+        name: "cursor-alpha",
+        session_id: "s-1",
+        execution_mode: "manual_ide",
+        session_status: "lost",
+        status_label: "disconnected",
+        source: "cursor_manual",
+        last_heartbeat_at: "2026-12-29T10:00:00Z",
+        heartbeat_fresh: false,
+        busy: true,
+        active_request_code: "req-0303",
+        last_attempt_failed: false,
+      },
+    ];
+    const html = await render("cursor-alpha");
+    expect(html).toContain("cursor-alpha");
+    expect(html).toContain("Disconnected");
+    expect(html).not.toContain("Busy");
   });
 
   it("shows the lease holder with a Busy badge when an agent holds the lease", async () => {
