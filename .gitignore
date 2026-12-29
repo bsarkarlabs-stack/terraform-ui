@@ -19,9 +19,6 @@ crash.log
 # Platform work areas (disposable clones, artifacts)
 work/
 artifacts/
-# Local MOCK Terraform source repo for the test loop (scripts/make-mock-source.sh)
-.mock-source/
-
 # Tooling
 node_modules/
 # Agent worktrees (isolated developer checkouts; each is its own git worktree, never committed)

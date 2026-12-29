@@ -71,8 +71,8 @@ services:
     volumes:
       # Disposable clones appear in ./work/<request-id> on the laptop, so Cursor can open them.
       - ./work:/var/lib/sbe/work
-      # Local MOCK Terraform source, read-only. Built by scripts/make-mock-source.sh.
-      - ./.mock-source:/srv/source:ro
+      # Terraform source mount: to be provided by the owner later. The local mock source was removed, so
+      # SBE_SOURCE_REPO (/srv/source) has no mount until then.
     ports:
       # Host port is 8000 for the laptop stack; the acceptance driver sets API_HOST_PORT=18000.
       - "127.0.0.1:${API_HOST_PORT:-8000}:8000"

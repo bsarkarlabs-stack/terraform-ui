@@ -205,8 +205,9 @@ def _load_e2e_sql(command: str, sql_path: Path) -> None:
 
 
 def expected_api_mounts(work: Path | None = None) -> dict[str, Path]:
-    """The host folders this worktree expects the API container to mount (work/ and .mock-source/)."""
-    return {API_WORK_DEST: work or REPO_ROOT / "work", API_SOURCE_DEST: REPO_ROOT / ".mock-source"}
+    """The host folders this worktree expects the API container to mount (work/). The Terraform source mount is
+    not expected yet: the owner provides it later (the local mock source was removed)."""
+    return {API_WORK_DEST: work or REPO_ROOT / "work"}
 
 
 def _same_host_path(actual: str, expected: Path) -> bool:
@@ -242,7 +243,7 @@ def api_container_mounts() -> list[dict[str, str]]:
 
 
 def check_api_mounts(work: Path | None = None) -> None:
-    """Refuse when the running API mounts work/ or .mock-source from another worktree (the stack is not this one)."""
+    """Refuse when the running API mounts work/ from another worktree (the stack is not this one)."""
     problems = mount_mismatches(api_container_mounts(), expected_api_mounts(work))
     if problems:
         detail = "; ".join(problems)

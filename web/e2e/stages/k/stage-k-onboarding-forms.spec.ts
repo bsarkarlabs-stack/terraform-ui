@@ -204,7 +204,7 @@ test.describe("K-stage: onboarding wizard, environment and stack forms, AWS refe
   );
 
   test.fixme(
-    "GAP-2 error state (live): AWS account references that cannot be loaded show the error and the page still renders [fixme: needs a fault on the accounts read in the e2e stack; the mock spec gap2-target-stack-forms covers it today]",
+    "GAP-2 error state (live): AWS account references that cannot be loaded show the error and the page still renders [fixme: needs a fault on the accounts read in the e2e stack; no mock spec covers it since the gap2 mock API was removed]",
     async ({ page, request }) => {
       await expectIdentity(request, "e2e-admin");
       await page.goto(`/environments?project=${PROJECT}`);

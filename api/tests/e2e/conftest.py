@@ -22,7 +22,7 @@ STACK_REASON = "acceptance stack not running: set SBE_E2E=1 after `python -m tes
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     if os.environ.get("SBE_E2E") == "1":
-        # Refuse the run when the running API mounts work/ or .mock-source from another worktree. Otherwise the
+        # Refuse the run when the running API mounts work/ from another worktree. Otherwise the
         # workspace files written by the tests would be invisible to the API (the failure seen on 29 Dec).
         if any("tests/e2e/" in str(item.fspath).replace("\\", "/") for item in items):
             try:
