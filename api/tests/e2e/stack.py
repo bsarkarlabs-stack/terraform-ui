@@ -154,9 +154,23 @@ def cmd_seed_inventory() -> None:
         raise SystemExit("seed-inventory: set E2E_COMPOSE_PROJECT to the Compose project of the stack to seed")
     env = compose_env()
     cmd = [
-        "docker", "compose", "-p", project, "-f", "docker-compose.yml",
-        "exec", "-T", "db", "psql", "-v", "ON_ERROR_STOP=1", "-q",
-        "-U", env["POSTGRES_USER"], "-d", env["POSTGRES_DB"],
+        "docker",
+        "compose",
+        "-p",
+        project,
+        "-f",
+        "docker-compose.yml",
+        "exec",
+        "-T",
+        "db",
+        "psql",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-q",
+        "-U",
+        env["POSTGRES_USER"],
+        "-d",
+        env["POSTGRES_DB"],
     ]
     done = subprocess.run(  # noqa: S603 - fixed argument list, no shell
         cmd,

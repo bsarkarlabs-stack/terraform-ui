@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  HANDLED_ID_LIMIT,
   LIVE_EVENT_TYPES,
   READY_STATE_CLOSED,
   READY_STATE_CONNECTING,
@@ -10,6 +11,7 @@ import {
   decideAfterError,
   isNewEvent,
   reconnectDelayMs,
+  rememberHandled,
   streamUrl,
 } from "./live-events";
 
@@ -27,30 +29,36 @@ describe("live event contract (C.6)", () => {
   });
 });
 
-// The inventory page refreshes in the background when a discovery run finishes. LiveUpdates calls router.refresh() for
-// every type in this list, so inventory.updated must stay listed. It is not a full page reload.
-describe("inventory live refresh (D.10-4)", () => {
-  it("listens for inventory.updated on the existing event stream", () => {
-    expect(LIVE_EVENT_TYPES).toContain("inventory.updated");
-  });
-});
-
-describe("isNewEvent", () => {
-  it("accepts ids greater than the last handled one", () => {
-    expect(isNewEvent(5, "6")).toBe(true);
-    expect(isNewEvent(0, "1")).toBe(true);
+describe("isNewEvent (C6-5: the page keeps the last 200 handled ids)", () => {
+  it("accepts an id that was never handled, including a late one below the newest", () => {
+    const handled = new Set([3, 4, 6]);
+    expect(isNewEvent(handled, "5")).toBe(true); // committed late: lower than 6, but not handled yet
+    expect(isNewEvent(handled, "7")).toBe(true);
+    expect(isNewEvent(new Set(), "1")).toBe(true);
   });
 
-  it("drops duplicates and older ids", () => {
-    expect(isNewEvent(5, "5")).toBe(false);
-    expect(isNewEvent(5, "3")).toBe(false);
+  it("drops an id already handled, whatever its position", () => {
+    const handled = new Set([3, 4, 6]);
+    expect(isNewEvent(handled, "6")).toBe(false); // the newest, re-read by a reconnect
+    expect(isNewEvent(handled, "4")).toBe(false); // an older one re-read from the window
   });
 
   it("drops anything that is not a plain integer", () => {
-    expect(isNewEvent(0, "")).toBe(false);
-    expect(isNewEvent(0, "1e3")).toBe(false);
-    expect(isNewEvent(0, "-1")).toBe(false);
-    expect(isNewEvent(0, "12345678901234567890")).toBe(false);
+    expect(isNewEvent(new Set(), "")).toBe(false);
+    expect(isNewEvent(new Set(), "1e3")).toBe(false);
+    expect(isNewEvent(new Set(), "-1")).toBe(false);
+    expect(isNewEvent(new Set(), "12345678901234567890")).toBe(false);
+  });
+});
+
+describe("rememberHandled (bounded to the last 200 ids)", () => {
+  it("keeps at most 200 ids and forgets the oldest first", () => {
+    const handled = new Set<number>();
+    for (let id = 1; id <= HANDLED_ID_LIMIT + 1; id += 1) rememberHandled(handled, id);
+    expect(handled.size).toBe(HANDLED_ID_LIMIT);
+    expect(handled.has(1)).toBe(false);
+    expect(handled.has(HANDLED_ID_LIMIT + 1)).toBe(true);
+    expect(isNewEvent(handled, String(HANDLED_ID_LIMIT + 1))).toBe(false);
   });
 });
 
@@ -90,5 +98,13 @@ describe("SLUG_PATTERN", () => {
     expect(SLUG_PATTERN.test("../x")).toBe(false);
     expect(SLUG_PATTERN.test("Proj")).toBe(false);
     expect(SLUG_PATTERN.test("a/b")).toBe(false);
+  });
+});
+
+// The inventory page refreshes in the background when a discovery run finishes. LiveUpdates calls router.refresh() for
+// every type in this list, so inventory.updated must stay listed. It is not a full page reload.
+describe("inventory live refresh (D.10-4)", () => {
+  it("listens for inventory.updated on the existing event stream", () => {
+    expect(LIVE_EVENT_TYPES).toContain("inventory.updated");
   });
 });
