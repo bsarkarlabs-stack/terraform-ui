@@ -9,23 +9,18 @@ from __future__ import annotations
 import os
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from app.services.workspace import _make_writable_and_retry
 
 
-def test_retry_for_os_open_raises_the_original_error_not_a_type_error(tmp_path: Path) -> None:
+@pytest.mark.parametrize("func", [os.open, os.scandir], ids=["os.open", "os.scandir"])
+def test_retry_for_os_open_or_scandir_raises_the_original_error_not_a_type_error(tmp_path: Path, func: Any) -> None:
     denied = PermissionError(13, "Permission denied", str(tmp_path))
     with pytest.raises(PermissionError) as raised:
-        _make_writable_and_retry(os.open, str(tmp_path), denied)
-    assert raised.value is denied
-
-
-def test_retry_for_scandir_raises_the_original_error(tmp_path: Path) -> None:
-    denied = PermissionError(13, "Permission denied", str(tmp_path))
-    with pytest.raises(PermissionError) as raised:
-        _make_writable_and_retry(os.scandir, str(tmp_path), denied)
+        _make_writable_and_retry(func, str(tmp_path), denied)
     assert raised.value is denied
 
 
