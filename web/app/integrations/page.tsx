@@ -3,17 +3,9 @@ import { Streamed } from "@/components/Streamed";
 import { UnknownOrForbidden } from "@/components/ApiStates";
 import { EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
 import { getConnections, listAgentHistory, listAgents } from "@/lib/api/audit-and-connections";
-import type { AgentOut } from "@/lib/api/types";
-import {
-  DEFAULT_PAGE_SIZE,
-  executionLabel,
-  pageCount,
-  parsePage,
-  sessionBadgeClass,
-  sessionLabel,
-} from "@/lib/agent-sessions";
+import { DEFAULT_PAGE_SIZE, pageCount, parsePage } from "@/lib/agent-sessions";
 import { resolveProject } from "@/lib/project-session";
-import { AgentName } from "./agent-name";
+import { SessionTable } from "./session-table";
 
 type SearchParams = Promise<{ project?: string; active_page?: string; history_page?: string }>;
 
@@ -46,42 +38,6 @@ function Pager({
       {page > 1 && <Link href={href(page - 1)}>Previous page</Link>} Page {page} of {pages}.{" "}
       {page < pages && <Link href={href(page + 1)}>Next page</Link>}
     </nav>
-  );
-}
-
-function SessionTable({ caption, rows }: { caption: string; rows: AgentOut[] }) {
-  return (
-    <TableWrap caption={caption}>
-      <table>
-        <thead>
-          <tr>
-            <th>Agent</th>
-            <th>Execution</th>
-            <th>Status</th>
-            <th>Last heartbeat</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((a) => {
-            const label = sessionLabel(a);
-            return (
-              <tr key={a.session_id}>
-                <td>
-                  <AgentName agent={a} />
-                </td>
-                <td>{executionLabel(a.execution_mode)}</td>
-                <td>
-                  <span className={sessionBadgeClass(label)}>{label}</span>
-                </td>
-                <td>
-                  <time dateTime={a.last_heartbeat_at}>{a.last_heartbeat_at}</time>
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </TableWrap>
   );
 }
 
