@@ -1,13 +1,13 @@
 """D.7 through the request-creation API: POST /api/v1/projects/{slug}/requests with existing_item_id.
 
+The four eligibility cases, as the API answers them (the fixed messages are the ones the frontend shows):
+(a) T-D7-03: deployed and managed, direct modify, 201 with the reference stored (item id and observed run id).
+(b) T-D7-05: not deployed and managed, configuration-only change, 201 with no observed run needed.
+(c) T-D7-04: unmanaged, 400 with the not_managed message (route to the Import workflow).
+(d) T-D7-02: unverified, 400 with the not_verified message.
 T-D7-01: an item of another project (and an unknown id) is refused with 404 and writes no request.
-T-D7-02: an unverified item is refused with 400 and writes no request; a bad resource type is refused.
-T-D7-03: a valid managed, deployed item on a modify request is created with the reference stored (item id and observed
-run id); an existing_item_id on a create request is refused.
-T-D7-04: an unmanaged item is refused with 400 and writes no request.
-T-D7-05: a managed, not-deployed item is accepted for a configuration-only change (201, reference stored).
-T-D7-06: an item without an observed run is refused with 409 and the fixed message, never 500.
-Requires PostgreSQL (the `tests` Compose service).
+T-D7-06: a deployed item without an observed run is refused with 409 and the fixed message, never 500.
+An existing_item_id on a create request is refused. Requires PostgreSQL (the `tests` Compose service).
 """
 
 from __future__ import annotations
@@ -22,7 +22,16 @@ from sqlalchemy import Engine, select
 from app.db.schema import requests, targets
 from app.services.inventory import MODIFY_REFERENCE_MESSAGES
 from tests.db.helpers import uid
-from tests.db.test_inventory_modify import _item, _null_run_item, _refs_for, _without_observed_run_column
+from tests.db.test_inventory_modify import (
+    REPOSITORY,
+    REVISION,
+    STACK,
+    _item,
+    _null_run_item,
+    _refs_for,
+    _stack,
+    _without_observed_run_column,
+)
 from tests.db.test_requests_api import GOOD_BODY, _client, _headers, _project
 
 URL_TEMPLATE = "/api/v1/projects/{slug}/requests"
@@ -51,6 +60,12 @@ def _request_count(engine: Engine, project: dict[str, Any]) -> int:
         return len(conn.execute(select(requests.c.id).where(requests.c.project_id == project["project_id"])).all())
 
 
+def _stored_for(app_engine: Engine, created: Any) -> list[Any]:
+    with app_engine.connect() as conn:
+        request_id = conn.execute(select(requests.c.id).where(requests.c.code == created.json()["code"])).scalar_one()
+    return _refs_for(app_engine, request_id)
+
+
 # --- T-D7-01: another project's item, or an unknown id -------------------------------------------------------------
 
 
@@ -73,7 +88,7 @@ def test_T_D7_01_http_foreign_item_is_refused_and_writes_nothing(tmp_path: Path,
     assert _request_count(app_engine, project) == before
 
 
-# --- T-D7-02: unverified and wrong resource type -------------------------------------------------------------------
+# --- T-D7-02 (case d): unverified items are refused with 400 and the not_verified message ---------------------------
 
 
 @pytest.mark.parametrize(
@@ -98,6 +113,7 @@ def test_T_D7_02_http_unverified_item_is_refused(
             URL_TEMPLATE.format(slug=project["slug"]), json=_modify_body(item), headers=_headers("d7v")
         )
     assert response.status_code == 400
+    assert response.json()["detail"] == MODIFY_REFERENCE_MESSAGES["not_verified"]
     assert _request_count(app_engine, project) == before
 
 
@@ -113,13 +129,7 @@ def test_T_D7_02_http_bad_resource_type_is_refused(tmp_path: Path, app_engine: E
     assert _request_count(app_engine, project) == before
 
 
-# --- T-D7-03: a valid item is stored with its item id and observed run id -----------------------------------------
-
-
-def _stored_for(app_engine: Engine, created: Any) -> list[Any]:
-    with app_engine.connect() as conn:
-        request_id = conn.execute(select(requests.c.id).where(requests.c.code == created.json()["code"])).scalar_one()
-    return _refs_for(app_engine, request_id)
+# --- T-D7-03 (case a): a managed, deployed item is stored for a direct modify --------------------------------
 
 
 def test_T_D7_03_http_valid_item_is_stored_on_the_request(tmp_path: Path, app_engine: Engine) -> None:
@@ -138,10 +148,10 @@ def test_T_D7_03_http_valid_item_is_stored_on_the_request(tmp_path: Path, app_en
         )
     assert created.status_code == 201, created.text
     stored = _stored_for(app_engine, created)
-    assert [(r.item_id, r.observed_run_id) for r in stored] == [(item, run_id)]
+    assert [(r.item_id, r.reference_mode, r.observed_run_id) for r in stored] == [(item, "direct", run_id)]
 
 
-# --- T-D7-04: an unmanaged item is refused -------------------------------------------------------------------------
+# --- T-D7-04 (case c): an unmanaged item is refused with the not_managed message ----------------------------------
 
 
 def test_T_D7_04_http_unmanaged_item_is_refused_and_writes_nothing(tmp_path: Path, app_engine: Engine) -> None:
@@ -164,19 +174,24 @@ def test_T_D7_04_http_unmanaged_item_is_refused_and_writes_nothing(tmp_path: Pat
     assert _request_count(app_engine, project) == before
 
 
-# --- T-D7-05: a managed, not-deployed item is accepted for a configuration-only change ------------------------------
+# --- T-D7-05 (case b): a managed, not-deployed item is accepted for a configuration-only change ---------------------
 
 
 def test_T_D7_05_http_managed_not_deployed_item_is_accepted_for_a_config_only_change(
     tmp_path: Path, app_engine: Engine
 ) -> None:
     project = _project(app_engine, "requester")
-    item, run_id = _item(
+    target = _target(app_engine, project)
+    _stack(app_engine, {"id": project["project_id"]}, target)
+    item, _ = _item(
         app_engine,
         {"id": project["project_id"]},
-        _target(app_engine, project),
+        target,
         deployment="not_deployed",
         ownership="managed",
+        stack=STACK,
+        terraform_address="aws_subnet.app_a",
+        source_revision=REVISION,
     )
 
     with _client(tmp_path, app_engine, project["login"]) as client:
@@ -185,10 +200,36 @@ def test_T_D7_05_http_managed_not_deployed_item_is_accepted_for_a_config_only_ch
         )
     assert created.status_code == 201, created.text
     stored = _stored_for(app_engine, created)
-    assert [(r.item_id, r.observed_run_id) for r in stored] == [(item, run_id)]
+    assert [(r.item_id, r.reference_mode, r.observed_run_id, r.repository_ref) for r in stored] == [
+        (item, "config_only", None, REPOSITORY)
+    ]
 
 
-# --- T-D7-06: an item without an observed run is a 409, never a 500 --------------------------------------------------
+def test_T_D7_05_http_config_only_without_a_source_revision_is_refused(tmp_path: Path, app_engine: Engine) -> None:
+    project = _project(app_engine, "requester")
+    target = _target(app_engine, project)
+    _stack(app_engine, {"id": project["project_id"]}, target)
+    item, _ = _item(
+        app_engine,
+        {"id": project["project_id"]},
+        target,
+        deployment="not_deployed",
+        ownership="managed",
+        stack=STACK,
+        terraform_address="aws_subnet.app_a",
+    )
+    before = _request_count(app_engine, project)
+
+    with _client(tmp_path, app_engine, project["login"]) as client:
+        response = client.post(
+            URL_TEMPLATE.format(slug=project["slug"]), json=_modify_body(item), headers=_headers("d7nr")
+        )
+    assert response.status_code == 400
+    assert response.json()["detail"] == MODIFY_REFERENCE_MESSAGES["not_verified"]
+    assert _request_count(app_engine, project) == before
+
+
+# --- T-D7-06: a deployed item without an observed run is a 409, never a 500 ------------------------------------------
 
 
 def test_T_D7_06_http_item_without_an_observed_run_is_a_conflict(

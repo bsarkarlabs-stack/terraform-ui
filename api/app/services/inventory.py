@@ -20,6 +20,7 @@ Errors are stored as short codes (NotConfigured, InvalidConfig, InternalError, .
 
 from __future__ import annotations
 
+import re
 import threading
 import uuid
 from collections.abc import Callable, Sequence
@@ -27,12 +28,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Final
 
-from sqlalchemy import Connection, Engine, Row, insert, select, update
+from sqlalchemy import Connection, Engine, Row, and_, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.auth.rbac import ProjectContext, target_allowed, visible_target_ids
 from app.db.inventory import discovery_runs, inventory_items, request_inventory_refs
-from app.db.schema import aws_accounts, platform_events, requests, targets
+from app.db.schema import aws_accounts, platform_events, repository_connections, requests, stacks, targets
 from app.discovery.reconcile import AwsObservation, AwsScan, ReconciledResource, ReconcileScope, reconcile
 from app.integrations.aws_discovery import (
     AwsDiscoveryResult,
@@ -603,7 +604,7 @@ MODIFY_REFERENCE_MESSAGES: Final[dict[str, str]] = {
     "not_found": "the inventory item was not found for this request's target",
     "not_modify": "only a modify request can reference an existing resource",
     "type_mismatch": "the inventory item is not of the request's resource type",
-    "not_managed": "the inventory item is not managed by Terraform, so it cannot be modified",
+    "not_managed": "the inventory item is not managed by Terraform; bring it under Terraform with the Import workflow",
     "not_verified": "the inventory item is not verified; reference a verified item",
     "no_observed_run": "the inventory item has no observed discovery run; run discovery again before referencing it",
     "already_referenced": "this request already references an inventory item",
@@ -618,12 +619,46 @@ class ModifyReferenceError(ValueError):
         self.code = code
 
 
+_SOURCE_REVISION_RE: Final = re.compile(r"[0-9a-f]{40}")
+
+
 @dataclass(frozen=True)
 class ModifyReference:
     request_id: uuid.UUID
     target_id: uuid.UUID
     item_id: uuid.UUID
-    observed_run_id: uuid.UUID
+    reference_mode: str  # "direct" or "config_only"
+    observed_run_id: uuid.UUID | None  # direct only
+    repository_ref: str | None = None  # config_only only
+    stack: str | None = None
+    terraform_address: str | None = None
+    source_revision: str | None = None
+
+
+def _verified_repository(conn: Connection, project_id: uuid.UUID, target_id: Any, stack: str | None) -> str | None:
+    """The repository (owner/name) of an active stack of this target whose repository connection is active."""
+    if not stack:
+        return None
+    row = conn.execute(
+        select(repository_connections.c.repo_ref)
+        .select_from(
+            stacks.join(
+                repository_connections,
+                and_(
+                    stacks.c.repository_connection_id == repository_connections.c.id,
+                    stacks.c.project_id == repository_connections.c.project_id,
+                ),
+            )
+        )
+        .where(
+            stacks.c.project_id == project_id,
+            stacks.c.target_id == target_id,
+            stacks.c.source_dir == stack,
+            stacks.c.status == "active",
+            repository_connections.c.status == "active",
+        )
+    ).first()
+    return None if row is None else str(row.repo_ref)
 
 
 def record_modify_reference(
@@ -633,9 +668,14 @@ def record_modify_reference(
 
     The caller runs this in the same transaction as the request's creation, so a refused reference leaves no request
     behind. Rules: the request is a modify request of this project; the item is of this project and the request's
-    target; the item's type matches the resource; the item is Terraform-managed (ownership managed) and either deployed
-    (direct modify) or not_deployed (configuration-only change); the item has an observed run. Unmanaged items are
-    refused in all cases, and not_verified or unknown items are refused.
+    target; the item's type matches the resource. Then:
+    - unmanaged items are refused in every case (not_managed; the item belongs to the Import workflow, D.12);
+    - only Terraform-managed items (ownership managed) are referenced, otherwise not_verified;
+    - deployed item: direct modify, needs an observed run (NULL is no_observed_run, 409);
+    - not_deployed item: configuration-only change, no observed run. The repository (active stack of this target with
+      an active repository connection), stack, Terraform address and source revision (40-hex commit) must be verified
+      and are stored on the reference row. Otherwise not_verified;
+    - any other deployment status is not_verified.
     """
     request = conn.execute(
         select(requests.c.operation, requests.c.target_id, requests.c.resource_type).where(
@@ -657,6 +697,9 @@ def record_modify_reference(
             inventory_items.c.deployment_status,
             inventory_items.c.ownership_status,
             inventory_items.c.observed_run_id,
+            inventory_items.c.stack,
+            inventory_items.c.terraform_address,
+            inventory_items.c.source_revision,
         ).where(inventory_items.c.id == item_id, inventory_items.c.project_id == project_id)
     ).first()
     if item is None or item.target_id != request.target_id:
@@ -665,24 +708,54 @@ def record_modify_reference(
         raise ModifyReferenceError("type_mismatch")
     if item.ownership_status == "unmanaged":
         raise ModifyReferenceError("not_managed")
-    if item.ownership_status != "managed" or item.deployment_status not in ("deployed", "not_deployed"):
+    if item.ownership_status != "managed":
         raise ModifyReferenceError("not_verified")
-    if item.observed_run_id is None:  # the column is NOT NULL; the check keeps a future gap a 409, not a 500
-        raise ModifyReferenceError("no_observed_run")
+
+    if item.deployment_status == "deployed":
+        if item.observed_run_id is None:  # the column is NOT NULL; the check keeps a future gap a 409, not a 500
+            raise ModifyReferenceError("no_observed_run")
+        mode, run_id, repository = "direct", item.observed_run_id, None
+        stack, address, revision = None, None, None
+    elif item.deployment_status == "not_deployed":
+        repository = _verified_repository(conn, project_id, request.target_id, item.stack)
+        revision = item.source_revision
+        if (
+            repository is None
+            or not item.stack
+            or not item.terraform_address
+            or not revision
+            or _SOURCE_REVISION_RE.fullmatch(revision) is None
+        ):
+            raise ModifyReferenceError("not_verified")
+        mode, run_id = "config_only", None
+        stack, address = item.stack, item.terraform_address
+    else:
+        raise ModifyReferenceError("not_verified")
+
     conn.execute(
         insert(request_inventory_refs).values(
             project_id=project_id,
             request_id=request_id,
             target_id=request.target_id,
             item_id=item_id,
-            observed_run_id=item.observed_run_id,
+            reference_mode=mode,
+            observed_run_id=run_id,
+            repository_ref=repository,
+            stack=stack,
+            terraform_address=address,
+            source_revision=revision if mode == "config_only" else None,
         )
     )
     return ModifyReference(
         request_id=request_id,
         target_id=uuid.UUID(str(request.target_id)),
         item_id=item_id,
-        observed_run_id=uuid.UUID(str(item.observed_run_id)),
+        reference_mode=mode,
+        observed_run_id=None if run_id is None else uuid.UUID(str(run_id)),
+        repository_ref=repository,
+        stack=stack,
+        terraform_address=address,
+        source_revision=revision if mode == "config_only" else None,
     )
 
 
@@ -693,5 +766,10 @@ def modify_reference_for_request(conn: Connection, project_id: uuid.UUID, reques
             request_inventory_refs.c.observed_run_id,
             request_inventory_refs.c.target_id,
             request_inventory_refs.c.created_at,
+            request_inventory_refs.c.reference_mode,
+            request_inventory_refs.c.repository_ref,
+            request_inventory_refs.c.stack,
+            request_inventory_refs.c.terraform_address,
+            request_inventory_refs.c.source_revision,
         ).where(request_inventory_refs.c.request_id == request_id, request_inventory_refs.c.project_id == project_id)
     ).first()

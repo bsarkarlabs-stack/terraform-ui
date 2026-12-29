@@ -35,6 +35,9 @@ SOURCE_STATUSES = ("ok", "partial", "failed", "not_run", "pending")
 DEPLOYMENT_STATUSES = ("deployed", "not_deployed", "unknown", "not_verified", "pending")
 OWNERSHIP_STATUSES = ("managed", "unmanaged", "unknown", "not_verified", "pending")
 ATTRIBUTES_LIMIT_BYTES = 4096
+# D.7: a Terraform source revision is the 40-hex commit of the source that defines the item. Checked before storing.
+SOURCE_REVISION_PATTERN = "^[0-9a-f]{40}$"
+REFERENCE_MODES = ("direct", "config_only")
 
 
 def _in(table: str, column: str, values: tuple[str, ...]) -> CheckConstraint:
@@ -105,6 +108,9 @@ inventory_items = Table(
     Column("attributes", cast(Any, JSONB), nullable=False, server_default=text("'{}'::jsonb")),
     Column("observed_run_id", cast(Any, Uuid), nullable=False),
     Column("observed_at", cast(Any, DateTime(timezone=True)), nullable=False, server_default=text("now()")),
+    Column(
+        "source_revision", String(40), nullable=True
+    ),  # D.7: commit of the Terraform source (D.3 persistence not wired)
     _created(),
     ForeignKeyConstraint(
         ["target_id", "project_id"], ["targets.id", "targets.project_id"], name="fk_inventory_items_target"
@@ -123,6 +129,10 @@ inventory_items = Table(
     _in("inventory_items", "source_status", SOURCE_STATUSES),
     _in("inventory_items", "deployment_status", DEPLOYMENT_STATUSES),
     _in("inventory_items", "ownership_status", OWNERSHIP_STATUSES),
+    CheckConstraint(
+        f"source_revision IS NULL OR source_revision ~ '{SOURCE_REVISION_PATTERN}'",
+        name="ck_inventory_items_source_revision",
+    ),
     Index("ix_inventory_items_project_target", "project_id", "target_id"),
 )
 
@@ -137,8 +147,22 @@ request_inventory_refs = Table(
     Column("request_id", cast(Any, Uuid), nullable=False),
     Column("target_id", cast(Any, Uuid), nullable=False),
     Column("item_id", cast(Any, Uuid), nullable=False),
-    Column("observed_run_id", cast(Any, Uuid), nullable=False),
+    # direct: the run that observed the deployed item. config_only: NULL, the source identity below is stored instead.
+    Column("observed_run_id", cast(Any, Uuid), nullable=True),
+    Column("reference_mode", String(16), nullable=False, server_default=text("'direct'")),
+    Column("repository_ref", String(200), nullable=True),  # owner/name, config_only only
+    Column("stack", String(200), nullable=True),  # config_only only
+    Column("terraform_address", String(300), nullable=True),  # config_only only
+    Column("source_revision", String(40), nullable=True),  # config_only only
     _created(),
+    CheckConstraint("reference_mode IN ('direct', 'config_only')", name="ck_request_inventory_refs_reference_mode"),
+    CheckConstraint(
+        "(reference_mode = 'direct' AND observed_run_id IS NOT NULL) OR "
+        "(reference_mode = 'config_only' AND observed_run_id IS NULL AND repository_ref IS NOT NULL "
+        "AND stack IS NOT NULL AND terraform_address IS NOT NULL "
+        f"AND source_revision IS NOT NULL AND source_revision ~ '{SOURCE_REVISION_PATTERN}')",
+        name="ck_request_inventory_refs_shape",
+    ),
     ForeignKeyConstraint(
         ["request_id", "project_id"], ["requests.id", "requests.project_id"], name="fk_request_inventory_refs_request"
     ),

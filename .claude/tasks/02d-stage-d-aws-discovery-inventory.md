@@ -86,11 +86,13 @@ Also: `platform_events` gains `inventory.updated`, `discovery.started`, `discove
 ## D.7 Existing resource selection for modify requests
 
 - [ ] D7-1 A request with `operation = modify` must reference an inventory item of the same project and target (`existing_item_id`). Owner rules (decisions.md, 29 Dec 2026, item 6):
-  - Direct modify: the item is Terraform-managed (`ownership_status = managed`) and `deployed`.
-  - Configuration-only change: the item is Terraform-managed and `not_deployed` (defined in Terraform, not yet deployed).
-  - Refused: unmanaged items in every case (`not_managed`); items with `deployment_status` or `ownership_status` `not_verified`, `unknown` or `pending` (`not_verified`); a missing `observed_run_id` (`no_observed_run`, HTTP 409, never 500). Foreign-project, other-target and unknown items share one `not_found` message.
-- [ ] D7-2 The request stores the item id and the observed run id, so a stale reference is visible. One reference row per request.
-- [ ] D7-3 Tests (`api/tests/db/test_inventory_modify.py`, `test_inventory_modify_api.py`): T-D7-01 modify with an item from another project refused; T-D7-02 modify with an unverified item refused; T-D7-03 modify with a valid managed, deployed item stored with the observed run id; T-D7-04 unmanaged item refused whatever its deployment status; T-D7-05 managed, not-deployed item allowed for a configuration-only request; T-D7-06 NULL observed run gives 409, not 500; migration 0004b round trip.
+  - Direct modify (case a): the item is Terraform-managed (`ownership_status = managed`) and `deployed`. It needs an observed run; a NULL run is `no_observed_run` (HTTP 409, never 500).
+  - Configuration-only change (case b): the item is Terraform-managed and `not_deployed`. It needs no AWS `observed_run_id`. The repository (an active stack of this target whose repository connection is active), stack, Terraform address and source revision (40-hex commit of the Terraform source) are verified and stored on the reference row. Missing or unverified identity is `not_verified`.
+  - Unmanaged items (case c) are refused in every case with `not_managed`; the message routes the user to the controlled Import workflow (D.12). Unmanaged AWS resources never enter modify.
+  - Unverified items (case d) are refused with `not_verified`: deployment or ownership `not_verified`, `unknown` or `pending`.
+  - Foreign-project, other-target and unknown items share one `not_found` message (HTTP 404). Each refusal returns the fixed message from `MODIFY_REFERENCE_MESSAGES`, which the frontend shows.
+- [ ] D7-2 The request stores the item id and the reference mode. A direct reference stores the observed run id, so a stale reference is visible. A configuration-only reference stores the repository, stack, Terraform address and source revision instead. One reference row per request, append-only (migration 0004c adds the columns and the shape check).
+- [ ] D7-3 Tests (`api/tests/db/test_inventory_modify.py`, `test_inventory_modify_api.py`): T-D7-01 modify with an item from another project refused (404, one message); T-D7-02 modify with an unverified item refused; T-D7-03 modify with a valid managed, deployed item stored with the observed run id (case a); T-D7-04 unmanaged item refused whatever its deployment status (case c); T-D7-05 managed, not-deployed item allowed for a configuration-only request without an observed run, with the source identity stored, and refused when any identity part is missing or unverified (case b); T-D7-06 deployed item with NULL observed run gives 409, not 500; migration round trip through 0004c.
 
 ## D.8 Background synchronization and live updates
 
