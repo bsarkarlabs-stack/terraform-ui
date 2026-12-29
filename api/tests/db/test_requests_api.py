@@ -20,7 +20,6 @@ from app.db.schema import (
     projects,
     repository_connections,
     targets,
-    users,
 )
 from app.integrations.interfaces import (
     NotConfiguredApprovalGate,
@@ -31,7 +30,7 @@ from app.integrations.interfaces import (
 )
 from app.main import create_app
 from app.settings import McpSettings
-from tests.db.helpers import uid
+from tests.db.helpers import insert_user, uid
 
 GOOD_BODY: dict[str, Any] = {
     "target_key": "unified-uat",
@@ -69,12 +68,10 @@ def _project(engine: Engine, role: str | None) -> dict[str, Any]:
     """A fresh project with an active target. When role is given, one member with that role."""
     slug = f"proj-{uid()}"
     login = f"user-{uid()}"
+    user_id = insert_user(login, "B3 user")
     with engine.begin() as conn:
         project_id = conn.execute(
             insert(projects).values(slug=slug, name="B3 test").returning(projects.c.id)
-        ).scalar_one()
-        user_id = conn.execute(
-            insert(users).values(login=login, display_name="B3 user").returning(users.c.id)
         ).scalar_one()
         if role is not None:
             conn.execute(insert(project_memberships).values(project_id=project_id, user_id=user_id, role=role))

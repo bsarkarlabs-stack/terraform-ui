@@ -13,11 +13,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, insert, select
 
 from app.config import AppSettings, ConfigError
-from app.db.schema import audit_events, project_memberships, projects, users
+from app.db.schema import audit_events, project_memberships, projects
 from app.main import create_app
 from app.services.audit import clean_detail
 from app.settings import McpSettings
-from tests.db.helpers import new_target, uid
+from tests.db.helpers import insert_user, new_target, uid
 
 LOCAL = "local"
 
@@ -53,12 +53,10 @@ def _project_with_member(engine: Engine, role: str) -> dict[str, Any]:
     """A fresh project with one member (role) and one target. Returns slug, ids and login."""
     slug = f"proj-{uid()}"
     login = f"user-{uid()}"
+    user_id = insert_user(login, "RBAC test user")
     with engine.begin() as conn:
         project_id = conn.execute(
             insert(projects).values(slug=slug, name="RBAC test project").returning(projects.c.id)
-        ).scalar_one()
-        user_id = conn.execute(
-            insert(users).values(login=login, display_name="RBAC test user").returning(users.c.id)
         ).scalar_one()
         conn.execute(insert(project_memberships).values(project_id=project_id, user_id=user_id, role=role))
         new_target(conn, project_id)
@@ -146,10 +144,8 @@ def test_t_b2_07_viewer_cannot_read_audit_but_auditor_can(tmp_path: Path, app_en
 
     # Give the same project an auditor as well.
     auditor_login = f"auditor-{uid()}"
+    user_id = insert_user(auditor_login, "Auditor")
     with app_engine.begin() as conn:
-        user_id = conn.execute(
-            insert(users).values(login=auditor_login, display_name="Auditor").returning(users.c.id)
-        ).scalar_one()
         conn.execute(
             insert(project_memberships).values(project_id=viewer["project_id"], user_id=user_id, role="auditor")
         )

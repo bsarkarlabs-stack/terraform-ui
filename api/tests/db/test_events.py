@@ -16,11 +16,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, insert
 
 from app.config import AppSettings
-from app.db.schema import platform_events, project_memberships, projects, users
+from app.db.schema import platform_events, project_memberships, projects
 from app.main import create_app
 from app.routers.events_api import fetch_events, format_frame, parse_last_event_id, stream_events
 from app.settings import McpSettings
-from tests.db.helpers import admin_context, uid
+from tests.db.helpers import admin_context, insert_user, uid
 
 
 def _project(engine: Engine, role: str | None = None) -> dict[str, Any]:
@@ -30,9 +30,7 @@ def _project(engine: Engine, role: str | None = None) -> dict[str, Any]:
     with engine.begin() as conn:
         project_id = conn.execute(insert(projects).values(slug=slug, name="B7").returning(projects.c.id)).scalar_one()
         if role is not None:
-            user_id = conn.execute(
-                insert(users).values(login=login, display_name="B7").returning(users.c.id)
-            ).scalar_one()
+            user_id = insert_user(login, "B7")
             conn.execute(insert(project_memberships).values(project_id=project_id, user_id=user_id, role=role))
     return {"id": project_id, "slug": slug, "login": login}
 

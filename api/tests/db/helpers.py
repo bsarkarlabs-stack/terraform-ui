@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import uuid
+from functools import lru_cache
 from typing import Any
 
-from sqlalchemy import Connection, Engine, insert, text
+from sqlalchemy import Connection, Engine, create_engine, insert, text
 
 from app.auth.identity import Identity
 from app.auth.rbac import ProjectContext
@@ -18,6 +20,27 @@ def uid() -> str:
     return uuid.uuid4().hex[:12]
 
 
+@lru_cache(maxsize=1)
+def users_owner_engine() -> Engine:
+    """The owner role's engine, built from TEST_OWNER_DATABASE_URL (the URL the owner_engine fixture uses).
+
+    Migration 0007 revokes INSERT on users from the runtime role sbe_app, so every user row is written here. A helper
+    cannot take the owner_engine fixture as an argument, so it reads the same URL itself."""
+    url = os.environ.get("TEST_OWNER_DATABASE_URL")
+    if not url:
+        raise RuntimeError("TEST_OWNER_DATABASE_URL is not set (run the `tests` Compose service)")
+    return create_engine(url, pool_pre_ping=True)
+
+
+def insert_user(login: str, display_name: str) -> uuid.UUID:
+    """Insert one users row through the owner role, in its own committed transaction."""
+    with users_owner_engine().begin() as conn:
+        user_id = conn.execute(
+            insert(users).values(login=login, display_name=display_name).returning(users.c.id)
+        ).scalar_one()
+    return uuid.UUID(str(user_id))
+
+
 def new_project(conn: Connection) -> uuid.UUID:
     row = conn.execute(
         insert(projects).values(slug=f"proj-{uid()}", name="Test project").returning(projects.c.id)
@@ -26,10 +49,10 @@ def new_project(conn: Connection) -> uuid.UUID:
 
 
 def new_user(conn: Connection) -> uuid.UUID:
-    row = conn.execute(
-        insert(users).values(login=f"user-{uid()}", display_name="Test user").returning(users.c.id)
-    ).one()
-    return row.id
+    """A new user. The conn argument is kept so the callers do not change. The owner role commits the row in its own
+    transaction, so both runtime and owner transactions can reference it."""
+    del conn
+    return insert_user(f"user-{uid()}", "Test user")
 
 
 def new_target(conn: Connection, project_id: uuid.UUID) -> uuid.UUID:
@@ -117,10 +140,8 @@ def admin_context(engine: Engine, project_id: uuid.UUID) -> ProjectContext:
     membership in the project, because the stream re-reads the membership on every poll (a context with no membership
     is refused). Admins see every target, so the stream applies no target filter."""
     login = f"admin-{uid()}"
+    user_id = insert_user(login, "Stream test admin")
     with engine.begin() as conn:
-        user_id = conn.execute(
-            insert(users).values(login=login, display_name="Stream test admin").returning(users.c.id)
-        ).scalar_one()
         conn.execute(insert(project_memberships).values(project_id=project_id, user_id=user_id, role="admin"))
     return ProjectContext(
         project_id=project_id,

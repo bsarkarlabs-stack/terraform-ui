@@ -25,7 +25,6 @@ from app.db.schema import (
     projects,
     request_events,
     targets,
-    users,
 )
 from app.domain.leases import LeaseError
 from app.domain.request_state import RequestState
@@ -33,7 +32,7 @@ from app.services.request_queue import RequestQueue, ScopeError
 from app.services.requests_db import create_request, dashboard_actor
 from app.services.workspace import Workspaces
 from app.store.postgres_requests import PostgresRequestStore
-from tests.db.helpers import uid
+from tests.db.helpers import insert_user, uid
 
 TTL = timedelta(minutes=15)
 STACK_FILE = "stack/main.tf"
@@ -75,9 +74,9 @@ class Clock:
 def _project_with_request(engine: Engine) -> dict[str, Any]:
     slug = f"proj-{uid()}"
     login = f"user-{uid()}"
+    user_id = insert_user(login, "B4")
     with engine.begin() as conn:
         project_id = conn.execute(insert(projects).values(slug=slug, name="B4").returning(projects.c.id)).scalar_one()
-        user_id = conn.execute(insert(users).values(login=login, display_name="B4").returning(users.c.id)).scalar_one()
         conn.execute(insert(project_memberships).values(project_id=project_id, user_id=user_id, role="requester"))
         target_id = conn.execute(
             insert(targets)
