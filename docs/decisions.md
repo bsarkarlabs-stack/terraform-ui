@@ -198,3 +198,16 @@ These decisions come from the owner's direction of 29 Dec 2026. They supersede t
    - Unmanaged AWS resources remain eligible only for the controlled Import workflow (D.12).
    - A configuration-only request creates a Cursor coding request. It does not bypass Stage F validation or the Stage G plan, approval and apply controls.
    - Stage G may use authorized, sanitized Terraform state metadata for stronger deployment and ownership reconciliation. Raw state is never exposed to the Cursor Agent and never stored in the application database.
+## Owner confirmation: resource modification and source discovery policies (29 Dec 2026)
+
+1. **Modification and plan impact.** A modification request follows Cursor → Validation → GitHub → Terraform Plan → Approval Policy → Apply. Cursor inspects the existing configuration and its dependencies, and lists the Terraform files it adds, changes or removes. The actual code diff is shown before deployment. Validation and a real plan run through the approved pipeline. The plan shows creates, in-place updates, destroys, replacements, affected dependents and unchanged resources. Replacements, destructive operations and possible service disruption are highlighted. Before and after values are shown with sensitive values redacted.
+   - Stage mapping: the Cursor inspection, file list and diff are Stage E and F. Validation is Stage F. The plan impact view, the approval gate and apply are Stage G.
+2. **Destructive changes need explicit approval, even in UAT.** Automatic apply applies only to non-destructive changes. Any destroy or unexpected replacement needs explicit approval. This tightens the UAT auto-apply rule in decision 3 of the Stage G notes. It does not change the client and production approval rule.
+3. **Apply the exact reviewed plan only.** Approval is invalidated when the code, the plan, the target or the relevant state changes. Plan history, code revisions, approval records and deployment results are kept.
+4. **Source discovery, pilot rules.**
+   - A modification needs a verified repository, branch, source revision (40-hex), Terraform stack and resource address. The branch is not stored yet, so it is a Stage E or F gap to close.
+   - The conservative `source_status = ok` requirement stays for the pilot. This confirms the partial-scan refusal that was raised in QA and open in decision 8, which the owner now accepts for the pilot.
+   - A modification is blocked when the relevant source files or dependencies cannot be verified.
+   - Deployment status and Terraform ownership are never inferred from names or tags alone.
+5. **After the pilot.** Resource-level and dependency-level verification, so that an unrelated partial discovery failure does not block a valid request. Not in scope now.
+6. **Open.** The owner's message ended at "Keep deployment status". The last rule is incomplete and is not recorded. The owner should resend it.
