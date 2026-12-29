@@ -22,6 +22,7 @@ from app.main import create_app
 from app.routers.events_api import stream_events
 from app.services.request_queue import RequestQueue
 from app.settings import McpSettings
+from tests.db.helpers import admin_context
 from tests.db.test_events import _event, _project
 
 
@@ -61,7 +62,9 @@ def test_t_b7_06_a_higher_id_is_held_until_the_lower_id_commits(app_engine: Engi
         async def scenario() -> tuple[list[str], list[str]]:
             # keepalive_seconds is tiny, so each empty poll yields a keep-alive comment and the test can observe the
             # stream while the lower id is still uncommitted.
-            stream = stream_events(app_engine, project, 0, poll_seconds=0.001, keepalive_seconds=0.001, max_polls=60)
+            stream = stream_events(
+                app_engine, admin_context(project), 0, poll_seconds=0.001, keepalive_seconds=0.001, max_polls=60
+            )
             before = [await stream.__anext__() for _ in range(3)]
             transaction.commit()  # the lower id becomes visible
             after = [frame async for frame in stream]
