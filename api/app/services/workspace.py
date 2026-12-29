@@ -20,6 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from app.discovery.config import ConnectionDetailError, local_source_path
+from app.domain.secret_check import secret_rules_in
 
 logger = logging.getLogger("sbe.workspace")
 
@@ -108,7 +109,11 @@ class Workspaces:
             shutil.rmtree(path, onexc=_make_writable_and_retry)
 
     def collect_diff(self, request_id: str) -> tuple[tuple[str, ...], str]:
-        """Stage everything in the clone and read the file list and patch. Nothing is committed."""
+        """Stage everything in the clone and read the file list and patch. Nothing is committed.
+
+        The patch is scanned for secrets before it is returned, so a refused patch never leaves this function.
+        The caller stores exactly this returned string (save_diff), so the scanned text is the stored text.
+        """
         path = self.path_for(request_id)
         if not path.is_dir():
             raise WorkspaceError("Workspace for this request does not exist.")
@@ -120,14 +125,21 @@ class Workspaces:
         for name in files:
             _check_relative(name)
         patch = _run_git(["diff", "--cached", "--no-color", "--binary"], cwd=path)
+        _refuse_secret_patch(patch)
         return files, patch
 
     def save_diff(self, request_id: str, patch: str) -> str:
-        """Write the patch under _diffs/ and return its file name (the diff reference)."""
+        """Write the patch under _diffs/ and return its file name (the diff reference).
+
+        Second check at the storage point: a patch with a secret is refused here too, and nothing is written.
+        """
+        _refuse_secret_patch(patch)
         folder = self._root / DIFFS_FOLDER
         folder.mkdir(parents=True, exist_ok=True)
         name = f"{_check_id(request_id)}.patch"
-        (folder / name).write_text(patch, encoding="utf-8")
+        # write_bytes, not write_text: text mode turns "\n" into "\r\n" on Windows, and the stored bytes must be
+        # the scanned and hashed text (diff_sha256 is computed over patch.encode("utf-8")).
+        (folder / name).write_bytes(patch.encode("utf-8"))
         return f"{DIFFS_FOLDER}/{name}"
 
 
@@ -149,3 +161,16 @@ def _check_relative(name: str) -> None:
         raise WorkspaceError("A changed file path points outside the workspace. Submission refused.")
     if parts and parts[0] == ".git":
         raise WorkspaceError("Changes inside .git are not allowed. Submission refused.")
+
+
+def _refuse_secret_patch(patch: str) -> None:
+    """H4: a patch that matches a secret rule is refused before it is stored or returned (B.8).
+
+    The message names the rule only. It never quotes the patch or the matched text, and nothing is stored.
+    """
+    rules = secret_rules_in(patch)
+    if rules:
+        raise WorkspaceError(
+            f"Submission refused: the change contains a secret (rule: {', '.join(rules)}). "
+            "Nothing was stored. Remove the value and submit again."
+        )
