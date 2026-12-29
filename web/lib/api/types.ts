@@ -109,9 +109,9 @@ export type AgentOut = {
   source: AgentSource;
   last_heartbeat_at: string;
   heartbeat_fresh: boolean;
-  busy: boolean;
-  active_request_code: string | null;
-  last_attempt_failed: boolean;
+  busy?: boolean;
+  active_request_code?: string | null;
+  last_attempt_failed?: boolean;
 };
 
 export type AwsAccountOut = { label: string; environment: string; connection_status: string; status: string };

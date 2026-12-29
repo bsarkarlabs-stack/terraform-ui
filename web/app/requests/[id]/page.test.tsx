@@ -66,6 +66,22 @@ async function render(leaseHolder: string | null) {
   return renderToStaticMarkup(element);
 }
 
+function activeAgent(name: string): Record<string, unknown> {
+  return {
+    name,
+    session_id: "s-1",
+    execution_mode: "manual_ide",
+    session_status: "active",
+    status_label: "active",
+    source: "cursor_manual",
+    last_heartbeat_at: "2026-12-29T10:00:00Z",
+    heartbeat_fresh: true,
+    busy: false,
+    active_request_code: null,
+    last_attempt_failed: false,
+  };
+}
+
 describe("request detail lease holder (E.2, E.3)", () => {
   beforeEach(() => {
     state.leaseHolder = null;
@@ -74,19 +90,7 @@ describe("request detail lease holder (E.2, E.3)", () => {
 
   it("shows Disconnected, not Busy, when the holder's session is lost", async () => {
     agentsState.items = [
-      {
-        name: "cursor-alpha",
-        session_id: "s-1",
-        execution_mode: "manual_ide",
-        session_status: "lost",
-        status_label: "disconnected",
-        source: "cursor_manual",
-        last_heartbeat_at: "2026-12-29T10:00:00Z",
-        heartbeat_fresh: false,
-        busy: true,
-        active_request_code: "req-0303",
-        last_attempt_failed: false,
-      },
+      { ...activeAgent("cursor-alpha"), session_status: "lost", status_label: "disconnected", heartbeat_fresh: false },
     ];
     const html = await render("cursor-alpha");
     expect(html).toContain("cursor-alpha");
@@ -94,7 +98,16 @@ describe("request detail lease holder (E.2, E.3)", () => {
     expect(html).not.toContain("Busy");
   });
 
+  it("shows the holder's name with no status badge when the holder is not on the agents page", async () => {
+    agentsState.items = [];
+    const html = await render("cursor-alpha");
+    expect(html).toContain("Claimed by the agent");
+    expect(html).toContain("<strong>cursor-alpha</strong>");
+    expect(html).not.toContain("badge");
+  });
+
   it("shows the lease holder with a Busy badge when an agent holds the lease", async () => {
+    agentsState.items = [activeAgent("cursor-alpha")];
     const html = await render("cursor-alpha");
     expect(html).toContain("Claimed by the agent");
     expect(html).toContain("cursor-alpha");

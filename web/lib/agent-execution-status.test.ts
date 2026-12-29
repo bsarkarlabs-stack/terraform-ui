@@ -100,9 +100,6 @@ describe("agentExecutionStatus: labels produced from the fields the API returns"
       source: "cursor_manual",
       last_heartbeat_at: "2026-12-29T10:00:00Z",
       heartbeat_fresh: true,
-      busy: false,
-      active_request_code: null,
-      last_attempt_failed: false,
     };
     expect(agentExecutionStatus(agent)).toBe("Connected");
   });
