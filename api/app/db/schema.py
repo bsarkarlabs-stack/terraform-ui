@@ -32,6 +32,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 
+from app.domain.agent_source import AGENT_SOURCES, DEFAULT_SOURCE
 from app.domain.request_state import RequestState
 
 metadata = MetaData()
@@ -262,6 +263,7 @@ agent_sessions = Table(
     _project(),
     Column("agent_id", Uuid, nullable=False),
     Column("execution_mode", _str(24), nullable=False),
+    Column("source", _str(24), nullable=False, server_default=DEFAULT_SOURCE),
     Column("status", _str(16), nullable=False, server_default="active"),
     Column("last_heartbeat_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
     Column("ended_at", DateTime(timezone=True), nullable=True),
@@ -272,6 +274,7 @@ agent_sessions = Table(
     ),
     CheckConstraint("(status = 'closed') = (ended_at IS NOT NULL)", name="ck_agent_sessions_ended_matches_status"),
     _in("agent_sessions", "execution_mode", EXECUTION_MODES),
+    _in("agent_sessions", "source", AGENT_SOURCES),
     _in("agent_sessions", "status", SESSION_STATUS),
     Index("ix_agent_sessions_project_status", "project_id", "status", "last_heartbeat_at"),
 )

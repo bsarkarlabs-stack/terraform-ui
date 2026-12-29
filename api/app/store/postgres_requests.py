@@ -282,6 +282,7 @@ class PostgresRequestStore:
                 agent_id=agent_id,
                 execution_mode="manual_ide",
                 status="active",
+                source=lease.source,
                 last_heartbeat_at=now,
             )
             .returning(agent_sessions.c.id)

@@ -32,6 +32,7 @@ class AgentOut(BaseModel):
     heartbeat_fresh: bool
     session_id: str  # the session's id (not a credential)
     status_label: str  # active, disconnected or ended: what the page shows
+    source: str  # dashboard, cursor_manual or simulated_agent: set at registration, never from the name (A9, C9-4)
 
 
 class AwsAccountOut(BaseModel):
@@ -86,6 +87,7 @@ def _session_page(
                 agents.c.name,
                 agent_sessions.c.id.label("session_id"),
                 agent_sessions.c.execution_mode,
+                agent_sessions.c.source,
                 agent_sessions.c.status.label("session_status"),
                 agent_sessions.c.last_heartbeat_at,
             )
@@ -104,6 +106,7 @@ def _session_page(
                 "name": row.name,
                 "session_id": str(row.session_id),
                 "execution_mode": row.execution_mode,
+                "source": row.source,
                 "session_status": row.session_status,
                 "status_label": _status_label(row.session_status, fresh),
                 "last_heartbeat_at": row.last_heartbeat_at.isoformat(),

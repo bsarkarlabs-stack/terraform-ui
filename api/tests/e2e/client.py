@@ -27,6 +27,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 from mcp.types import TextContent
 
+from app.domain.agent_source import SIMULATED_SOURCE, SOURCE_HEADER
 from tests.e2e.stack import LOCAL_DEFAULTS
 
 PROJECT = "proj-demo"
@@ -126,7 +127,8 @@ def _first_text(content: list[Any]) -> str:
 
 
 async def _call_tool(name: str, arguments: dict[str, Any]) -> Any:
-    headers = {"Authorization": f"Bearer {mcp_token()}"}
+    # The declared source (A9): this client is the simulated test client, so every session it opens is labelled so.
+    headers = {"Authorization": f"Bearer {mcp_token()}", SOURCE_HEADER: SIMULATED_SOURCE}
     async with streamablehttp_client(f"{api_url()}/mcp/", headers=headers) as (read, write, _session_id):
         async with ClientSession(read, write) as session:
             await session.initialize()

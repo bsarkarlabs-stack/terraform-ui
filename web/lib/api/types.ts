@@ -95,12 +95,16 @@ export type AuditOut = {
 // a credential. session_status is the stored status (active, lost, closed). status_label is what the page shows.
 export type AgentStatusLabel = "active" | "disconnected" | "ended";
 
+// Where a session came from, set by the API at registration (A9, C9-4). Only simulated_agent is labelled on the page.
+export type AgentSource = "dashboard" | "cursor_manual" | "simulated_agent";
+
 export type AgentOut = {
   name: string;
   session_id: string;
   execution_mode: string;
   session_status: string;
   status_label: AgentStatusLabel;
+  source: AgentSource;
   last_heartbeat_at: string;
   heartbeat_fresh: boolean;
 };

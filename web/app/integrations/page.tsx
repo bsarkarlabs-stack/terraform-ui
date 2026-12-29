@@ -13,6 +13,7 @@ import {
   sessionLabel,
 } from "@/lib/agent-sessions";
 import { resolveProject } from "@/lib/project-session";
+import { AgentName } from "./agent-name";
 
 type SearchParams = Promise<{ project?: string; active_page?: string; history_page?: string }>;
 
@@ -65,7 +66,9 @@ function SessionTable({ caption, rows }: { caption: string; rows: AgentOut[] }) 
             const label = sessionLabel(a);
             return (
               <tr key={a.session_id}>
-                <td>{a.name}</td>
+                <td>
+                  <AgentName agent={a} />
+                </td>
                 <td>{executionLabel(a.execution_mode)}</td>
                 <td>
                   <span className={sessionBadgeClass(label)}>{label}</span>
