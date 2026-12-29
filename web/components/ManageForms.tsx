@@ -13,6 +13,7 @@ import {
   type ManageResult,
 } from "@/lib/actions/manage";
 import { PROJECT_ROLES } from "@/lib/api/references";
+import { roleRefRefusal } from "@/lib/reference-rules";
 
 function useSubmit() {
   const router = useRouter();
@@ -65,6 +66,8 @@ export function AwsAccountForm({ slug }: { slug: string }) {
   const [accountRef, setAccountRef] = useState("");
   const [readRoleRef, setReadRoleRef] = useState("");
   const { pending, message, success, fields, run } = useSubmit();
+  // The same rule the action and the API apply, shown while typing. The API's own reason wins after a refusal.
+  const roleError = roleRefRefusal(readRoleRef) ?? fields.read_role_ref ?? null;
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -105,9 +108,19 @@ export function AwsAccountForm({ slug }: { slug: string }) {
         </div>
         <div className="field">
           <label htmlFor="aa-role">Read role reference (optional)</label>
-          <input id="aa-role" value={readRoleRef} onChange={(e) => setReadRoleRef(e.target.value)} aria-invalid={!!fields.read_role_ref} />
+          <input
+            id="aa-role"
+            value={readRoleRef}
+            onChange={(e) => setReadRoleRef(e.target.value)}
+            aria-invalid={!!roleError}
+            aria-describedby={roleError ? "aa-role-error" : undefined}
+          />
           <div className="hint">A name only, never an ARN.</div>
-          {fields.read_role_ref && <div className="error">{fields.read_role_ref}</div>}
+          {roleError && (
+            <div className="error" id="aa-role-error">
+              {roleError}
+            </div>
+          )}
         </div>
       </div>
       <p>

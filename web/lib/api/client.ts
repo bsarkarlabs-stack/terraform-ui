@@ -10,12 +10,15 @@
 export const API_BASE = process.env.API_BASE_URL ?? "http://127.0.0.1:8000";
 export const API_TIMEOUT_MS = 8000;
 
+// A business-rule refusal from the API: the field it names and the fixed reason the API wrote for it.
+export type Refusal = { field: string; reason: string };
+
 export type ApiFailure =
   | { kind: "not_found" } // 404: also used for projects the user cannot see (same answer as the API)
   | { kind: "forbidden" } // 403
   | { kind: "unauthorized" } // 401
   | { kind: "conflict" } // 409
-  | { kind: "invalid"; fields: Record<string, string> | null } // 400 or 422
+  | { kind: "invalid"; fields: Record<string, string> | null; refusal?: Refusal } // 400 or 422
   | { kind: "unavailable" }; // 5xx, network error or timeout
 
 export type ApiResult<T> = { ok: true; data: T } | ({ ok: false } & ApiFailure);
@@ -60,12 +63,27 @@ export function fieldErrors(body: unknown): Record<string, string> | null {
   return Object.keys(fields).length > 0 ? fields : null;
 }
 
+// The single-field refusal ({"field", "reason"}) as the API wrote it. Only a string reason is kept, capped in length.
+// It is shown as it is, so the form and the API give the same message (GAP-3). Other 400 texts stay hidden.
+export function refusalFrom(body: unknown): Refusal | null {
+  if (!body || typeof body !== "object" || !("detail" in body)) return null;
+  const detail = (body as { detail: unknown }).detail;
+  if (!detail || typeof detail !== "object" || Array.isArray(detail)) return null;
+  const { field, reason } = detail as { field?: unknown; reason?: unknown };
+  if (typeof field !== "string" || typeof reason !== "string" || reason === "") return null;
+  return { field, reason: reason.slice(0, 200) };
+}
+
 export function failureFor(status: number, body: unknown): ApiFailure {
   if (status === 404) return { kind: "not_found" };
   if (status === 403) return { kind: "forbidden" };
   if (status === 401) return { kind: "unauthorized" };
   if (status === 409) return { kind: "conflict" };
-  if (status === 400 || status === 422) return { kind: "invalid", fields: fieldErrors(body) };
+  if (status === 400 || status === 422) {
+    const refusal = refusalFrom(body);
+    const fields = fieldErrors(body);
+    return refusal ? { kind: "invalid", fields, refusal } : { kind: "invalid", fields };
+  }
   return { kind: "unavailable" };
 }
 
