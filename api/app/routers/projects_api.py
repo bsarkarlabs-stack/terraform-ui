@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 
 from app.auth.identity import Identity, current_identity, runtime_engine
-from app.auth.rbac import ProjectContext, require_project
+from app.auth.rbac import ProjectContext, require_project, visible_target_ids
 from app.db.schema import audit_events, project_memberships, projects, targets
 
 router = APIRouter(prefix="/api/v1/projects", tags=["projects"])
@@ -100,10 +100,20 @@ def list_targets(
     request: Request,
     ctx: ProjectContext = Depends(require_project("read")),
 ) -> list[TargetOut]:
+    """Targets the caller may read (the same rule as the request routes): restricted targets only for their members.
+    A project admin sees every target."""
     engine = runtime_engine(request)
     with engine.connect() as conn:
+        visible = visible_target_ids(conn, ctx, "read")
         rows = conn.execute(
-            select(targets.c.key, targets.c.label, targets.c.environment, targets.c.region_label, targets.c.status)
+            select(
+                targets.c.id,
+                targets.c.key,
+                targets.c.label,
+                targets.c.environment,
+                targets.c.region_label,
+                targets.c.status,
+            )
             .where(targets.c.project_id == ctx.project_id)
             .order_by(targets.c.key)
         ).all()
@@ -116,6 +126,7 @@ def list_targets(
             status=row.status,
         )
         for row in rows
+        if visible is None or row.id in visible
     ]
 
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks the reference HCL fixtures with terraform fmt and validate.
 # No AWS calls, no backend, no credentials. Safe to run locally and in CI.
+# Note: `terraform init` downloads the AWS provider from the public registry (provider metadata only).
 #
 # Usage: bash scripts/check-hcl.sh
 # Set TERRAFORM=/path/to/terraform if it is not on PATH.

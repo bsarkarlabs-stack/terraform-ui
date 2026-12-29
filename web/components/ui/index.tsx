@@ -26,14 +26,6 @@ export function PageHeader({
   );
 }
 
-export function MockNotice({ children }: { children: ReactNode }) {
-  return (
-    <div className="alert warn" role="note">
-      <strong>Mock data.</strong> {children}
-    </div>
-  );
-}
-
 export function Alert({
   tone,
   children,
@@ -127,15 +119,5 @@ export function TableWrap({ children, caption }: { children: ReactNode; caption:
         {children}
       </div>
     </>
-  );
-}
-
-export function UnknownProject({ id }: { id: string }) {
-  return (
-    <ErrorState title="Unknown project">
-      <p>
-        No project called <code>{id}</code> exists. <Link href="/projects">Choose a project from the list</Link>.
-      </p>
-    </ErrorState>
   );
 }
