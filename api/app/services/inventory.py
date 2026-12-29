@@ -3,10 +3,18 @@
 - start_run: one run per (project, Idempotency-Key). The same key with the same target is a replay and returns the
   existing run. The same key with another target is a conflict. Only admins and requesters may start a run. The run
   row and its audit event (`discovery.run.start`) are written in the same transaction.
-- execute_run: the background part, run by the process that accepted the request. One run at a time per process
-  (RUN_LOCK). It reads AWS only through the read-only client in app/integrations/aws_discovery.py, turns the collector
-  outcomes into per-type scan states, calls reconcile() (D.4) and stores the rows. The rules are not repeated here.
-- D.3 persistence: execute_run also reads the target's Terraform source (SBE_SOURCE_REPO, a local path, read-only,
+- execute_run: the background part, run by the process that accepted the request. One run at a time per target
+  (_target_lock, R1): a hung collector blocks only its own target, and the collector call has a timeout
+  (COLLECT_TIMEOUT_SECONDS, recorded as `Timeout`). It reads AWS only through the read-only client in
+  app/integrations/aws_discovery.py, turns the collector outcomes into per-type scan states, calls reconcile() (D.4)
+  and stores the rows. The rules are not repeated here.
+- B6: the Terraform source is the project's own, resolved per run by resolve_project_source (H5, project_source_root).
+  SBE_SOURCE_REPO is never read for a project that has a repository connection.
+- B7: after a succeeded scan of a type, an AWS-only row of that type that the run did not see is stored as
+  not_deployed (its observed_run_id stays, so the last sighting remains visible).
+- R6: sweep_stale_runs moves runs that are still `running` after STALE_RUN_MINUTES to failed with error_code
+  `Interrupted`. The scheduler calls it on every tick.
+- D.3 persistence: execute_run also reads the target's Terraform source (a local path, read-only,
   no subprocess). Its declarations go to reconcile() with the source scan per stack, and the Terraform rows are stored
   with stack, address, source revision (40-hex) and the source file as metadata (the repository is read from the stack
   when a modify request is checked, S4). A declaration has no cloud identifier yet, so its row is ownership managed
@@ -30,9 +38,9 @@ import os
 import re
 import threading
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -42,7 +50,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from app.auth.rbac import ProjectContext, target_allowed, visible_target_ids
 from app.db.inventory import discovery_runs, inventory_items, request_inventory_refs, terraform_roots
 from app.db.schema import aws_accounts, platform_events, repository_connections, requests, stacks, targets
-from app.discovery.config import ConnectionDetailError, local_source_path
+from app.discovery.config import ConnectionDetailError, local_source_path, resolve_project_source
 from app.discovery.reconcile import (
     AwsObservation,
     AwsScan,
@@ -70,9 +78,26 @@ if TYPE_CHECKING:  # the HCL parser is loaded only when a source is read (see _s
 
 AMI_NAME_PATTERN: Final = "sbe-*"
 RUN_ROLES: Final[frozenset[str]] = frozenset({"admin", "requester"})
-RUN_LOCK = threading.Lock()
+# R5: the idempotency keys of scheduled slots start with this prefix. A caller key must not, so the API refuses it.
+SCHEDULER_KEY_PREFIX: Final = "slot:"
+# R1: one lock per target, so a hung collector blocks only its own target (the old single RUN_LOCK blocked every
+# project). The map is guarded by _TARGET_LOCKS_GUARD; a lock is created on first use and kept for the process.
+_TARGET_LOCKS: dict[uuid.UUID, threading.Lock] = {}
+_TARGET_LOCKS_GUARD = threading.Lock()
+# R1: the longest the AWS collector may take before the run is failed with error_code `Timeout`. The boto3 client has
+# its own read timeout and retries; this bound stops a call that never returns from holding the target.
+COLLECT_TIMEOUT_SECONDS: Final = 300.0
+# R6: a run still `running` after this many minutes was interrupted (the process died). It is well above the collector
+# timeout, so a live run is never swept.
+STALE_RUN_MINUTES: Final = 60
 
 Collector = Callable[[str | None, str], AwsDiscoveryResult]
+
+
+def _target_lock(target_id: Any) -> threading.Lock:
+    key = uuid.UUID(str(target_id))
+    with _TARGET_LOCKS_GUARD:
+        return _TARGET_LOCKS.setdefault(key, threading.Lock())
 
 
 @dataclass(frozen=True)
@@ -217,11 +242,31 @@ SourceResolver = Callable[[], Path | None]
 
 
 def configured_source_root() -> Path | None:
-    """SBE_SOURCE_REPO as a local path, or None when it is unset or not a local path (D1-2)."""
+    """SBE_SOURCE_REPO as a local path, or None when it is unset or not a local path (D1-2). Used for stack validation
+    (project_admin_api); a discovery run uses project_source_root instead (B6)."""
     try:
         return local_source_path(os.environ.get("SBE_SOURCE_REPO"))
     except ConnectionDetailError:
         return None
+
+
+def source_root_for_project(has_connection: bool, environ: Mapping[str, str]) -> Path | None:
+    """B6 / H5: the Terraform source root of one project, through resolve_project_source. A project with a repository
+    connection never gets SBE_SOURCE_REPO. The schema stores no source reference on a connection yet (decision D6,
+    open), so a connected project resolves to not configured: its AWS items get ownership unknown, never unmanaged."""
+    return resolve_project_source(has_connection=has_connection, connection_source=None, environ=environ).path
+
+
+def project_source_root(engine: Engine, project_id: uuid.UUID) -> Path | None:
+    """The per-run source of a project (B6). Reads only whether the project has a repository connection."""
+    with engine.connect() as conn:
+        has_connection = (
+            conn.execute(
+                select(repository_connections.c.id).where(repository_connections.c.project_id == project_id).limit(1)
+            ).first()
+            is not None
+        )
+    return source_root_for_project(has_connection, os.environ)
 
 
 @dataclass(frozen=True)
@@ -337,69 +382,113 @@ def _load_run(engine: Engine, run_id: uuid.UUID) -> tuple[Row[Any], str | None] 
     return run, read_role
 
 
+def _collect_bounded(collector: Collector, read_role: str | None, region: str, timeout: float) -> AwsDiscoveryResult:
+    """Run the collector in a daemon thread and wait at most `timeout` seconds (R1). A call still running after that
+    raises TimeoutError; the thread is abandoned (the boto3 client has its own read timeout), so it cannot hold the
+    target's lock. A collector exception is re-raised unchanged."""
+    outcome: dict[str, Any] = {}
+
+    def work() -> None:
+        try:
+            outcome["result"] = collector(read_role, region)
+        except Exception as exc:  # re-raised in the caller's thread below, with its own type
+            outcome["error"] = exc
+
+    worker = threading.Thread(target=work, name="sbe-discovery-collect", daemon=True)
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        raise TimeoutError("the AWS collector did not finish in time")
+    if "error" in outcome:
+        raise outcome["error"]
+    result: AwsDiscoveryResult = outcome["result"]
+    return result
+
+
 def execute_run(
     engine: Engine,
     run_id: uuid.UUID,
     *,
     collect: Collector | None = None,
-    source: SourceResolver = configured_source_root,
+    source: SourceResolver | None = None,
     catalog_collect: CatalogCollector | None = None,
+    collect_timeout: float = COLLECT_TIMEOUT_SECONDS,
 ) -> None:
     """Background work for one accepted run. Every failure is recorded as a short code; nothing is logged.
 
-    `source` gives the Terraform source root (default: SBE_SOURCE_REPO). Tests pass a fixture root or a resolver that
-    returns None.
+    `source` is an optional override of the Terraform source root (tests pass a fixture root or a resolver that returns
+    None). Without it the run reads its own project's source (B6, project_source_root). The run is serialised per
+    target (R1), and the collector call is bounded by `collect_timeout`.
     """
     collector = collect or collect_aws
-    with RUN_LOCK:
-        loaded = _load_run(engine, run_id)
-        if loaded is None or loaded[0].status != "running":
+    loaded = _load_run(engine, run_id)
+    if loaded is None or loaded[0].status != "running":
+        return
+    with _target_lock(loaded[0].target_id):
+        # Re-read under the lock: the run may have been finished or swept while this one waited for the target.
+        current = _load_run(engine, run_id)
+        if current is None or current[0].status != "running":
             return
-        run, read_role = loaded
-        scope = ReconcileScope(
-            project_id=str(run.project_id),
-            target_id=str(run.target_id),
-            account_ref=str(run.account_ref),
-            region=str(run.region),
-        )
-        result: AwsDiscoveryResult | None = None
-        error_code: str | None = None
-        try:
-            result = collector(read_role, scope.region)
-        except NotConfiguredError:
-            error_code = "NotConfigured"
-        except DiscoveryConfigError:
-            error_code = "InvalidConfig"
-        except Exception:  # any other failure is recorded by code only, never by message
-            error_code = "InternalError"
+        _execute_locked(engine, run_id, current, collector, source, catalog_collect, collect_timeout)
 
-        try:
-            facts = _source_facts(scope, source())
-        except Exception:  # the source failing must not fail the AWS part; the stacks stay not_run
-            facts = SourceFacts()
-        if result is None:
-            _finish(engine, run_id, status="failed", error_code=error_code, items=None)
-            return
-        rows = _reconcile_aws(scope, result, facts)
-        _finish(
-            engine,
-            run_id,
-            status=result.status,
-            error_code=result.error_code,
-            items=(result, rows),
-            scope=scope,
-            facts=facts,
-        )
-        if read_role is not None:
-            # GAP-6 rework: the regional instance type catalog rides on the run (at most once per 24 hours per region).
-            # It is reference data: its failure is recorded in its own state and never fails the inventory run.
-            with contextlib.suppress(Exception):
-                refresh_catalog(
-                    engine,
-                    scope.region,
-                    read_role_ref=read_role,
-                    collect=catalog_collect or collect_catalog,
-                )
+
+def _execute_locked(
+    engine: Engine,
+    run_id: uuid.UUID,
+    loaded: tuple[Row[Any], str | None],
+    collector: Collector,
+    source: SourceResolver | None,
+    catalog_collect: CatalogCollector | None,
+    collect_timeout: float,
+) -> None:
+    run, read_role = loaded
+    scope = ReconcileScope(
+        project_id=str(run.project_id),
+        target_id=str(run.target_id),
+        account_ref=str(run.account_ref),
+        region=str(run.region),
+    )
+    result: AwsDiscoveryResult | None = None
+    error_code: str | None = None
+    try:
+        result = _collect_bounded(collector, read_role, scope.region, collect_timeout)
+    except NotConfiguredError:
+        error_code = "NotConfigured"
+    except DiscoveryConfigError:
+        error_code = "InvalidConfig"
+    except TimeoutError:
+        error_code = "Timeout"
+    except Exception:  # any other failure is recorded by code only, never by message
+        error_code = "InternalError"
+
+    try:
+        source_root = source() if source is not None else project_source_root(engine, run.project_id)
+        facts = _source_facts(scope, source_root)
+    except Exception:  # the source failing must not fail the AWS part; the stacks stay not_run
+        facts = SourceFacts()
+    if result is None:
+        _finish(engine, run_id, status="failed", error_code=error_code, items=None, scope=scope)
+        return
+    rows = _reconcile_aws(scope, result, facts)
+    _finish(
+        engine,
+        run_id,
+        status=result.status,
+        error_code=result.error_code,
+        items=(result, rows),
+        scope=scope,
+        facts=facts,
+    )
+    if read_role is not None:
+        # GAP-6 rework: the regional instance type catalog rides on the run (at most once per 24 hours per region).
+        # It is reference data: its failure is recorded in its own state and never fails the inventory run.
+        with contextlib.suppress(Exception):
+            refresh_catalog(
+                engine,
+                scope.region,
+                read_role_ref=read_role,
+                collect=catalog_collect or collect_catalog,
+            )
 
 
 def _upsert_item(conn: Connection, values: dict[str, Any]) -> None:
@@ -438,6 +527,45 @@ def _upsert_root(
             set_={key: insert_stmt.excluded[key] for key in row if key not in ("project_id", "target_id", "stack")},
         )
     )
+
+
+def unseen_aws_rows_to_retire(
+    existing: Sequence[tuple[uuid.UUID, str, str]],
+    covered_types: frozenset[str],
+    seen: set[tuple[str, str]],
+) -> list[uuid.UUID]:
+    """B7: the ids of stored AWS-only rows (id, resource type, identifier) of a covered type that this run did not see.
+    Pure: no database. Rows of other types are left as they are (their scan was not complete)."""
+    return [
+        row_id
+        for row_id, resource_type, identifier in existing
+        if resource_type in covered_types and (resource_type, identifier) not in seen
+    ]
+
+
+def _retire_unseen_aws_rows(conn: Connection, scope: ReconcileScope, result: AwsDiscoveryResult) -> None:
+    """B7: after a succeeded scan of a type, its AWS-only rows that the run did not see become not_deployed. The row
+    keeps its observed_run_id and observed_at (the last run that saw it), so the stale reference stays visible."""
+    covered = frozenset(resource_type for resource_type, state in _scan_states(result).items() if state == "succeeded")
+    if not covered:
+        return
+    existing = conn.execute(
+        select(inventory_items.c.id, inventory_items.c.resource_type, inventory_items.c.identifier).where(
+            inventory_items.c.project_id == uuid.UUID(scope.project_id),
+            inventory_items.c.target_id == uuid.UUID(scope.target_id),
+            inventory_items.c.stack.is_(None),
+            inventory_items.c.resource_type.in_(sorted(covered)),
+            inventory_items.c.deployment_status != "not_deployed",
+        )
+    ).all()
+    seen = {(item.resource_type, item.identifier) for item in result.items}
+    retire = unseen_aws_rows_to_retire(
+        [(row.id, str(row.resource_type), str(row.identifier)) for row in existing], covered, seen
+    )
+    if retire:
+        conn.execute(
+            update(inventory_items).where(inventory_items.c.id.in_(retire)).values(deployment_status="not_deployed")
+        )
 
 
 def _finish(
@@ -505,6 +633,9 @@ def _finish(
                 }
                 _upsert_item(conn, values)
                 item_count += 1
+        if items is not None and scope is not None:
+            # B7: an AWS-only row that a succeeded scan of its type did not see is no longer deployed.
+            _retire_unseen_aws_rows(conn, scope, items[0])
         if items is not None and scope is not None and facts is not None:
             # GAP-5: the root metadata of this run, in the same transaction as the items and the run row.
             root_values = {"source_revision": facts.revision, "observed_at": now}
@@ -522,6 +653,22 @@ def _finish(
             .join(targets, targets.c.id == discovery_runs.c.target_id)
             .where(discovery_runs.c.id == run_id)
         ).one()
+        # B12: the run's outcome is audited in the same transaction as the run update and the items (no change without a
+        # row). Only the short state and code are recorded, never a message or an AWS value.
+        audit_detail: dict[str, Any] = {"state": status, "count": item_count}
+        if error_code is not None:
+            audit_detail["code"] = error_code
+        record(
+            conn,
+            project_id=owner.project_id,
+            actor_type="system",
+            actor_id="discovery",
+            action="discovery.run.finish",
+            outcome="error" if status == "failed" else "allowed",
+            target_type="target",
+            target_id=owner.key,
+            detail=audit_detail,
+        )
         payload: dict[str, Any] = {
             "target": owner.key,
             "run_id": str(run_id),
@@ -583,7 +730,7 @@ def start_scheduled_runs(engine: Engine, now: datetime, minutes: int) -> list[uu
                     region=row.region_label,
                     kind="aws",
                     status="running",
-                    idempotency_key=f"slot:{row.id}:{slot}",
+                    idempotency_key=f"{SCHEDULER_KEY_PREFIX}{row.id}:{slot}",
                     requested_by="scheduler",
                 )
                 .on_conflict_do_nothing(constraint="uq_discovery_runs_project_key")
@@ -604,6 +751,46 @@ def start_scheduled_runs(engine: Engine, now: datetime, minutes: int) -> list[uu
             )
             created.append(uuid.UUID(str(run_id)))
     return created
+
+
+def stale_before(now: datetime, minutes: int) -> datetime:
+    """The start time before which a run still `running` counts as interrupted (R6). Pure."""
+    return now - timedelta(minutes=minutes)
+
+
+def sweep_stale_runs(engine: Engine, now: datetime, minutes: int = STALE_RUN_MINUTES) -> list[uuid.UUID]:
+    """R6: move runs that have been `running` since before `stale_before(now, minutes)` to failed with error_code
+    `Interrupted` (the process that held them died). Each move is audited in the same transaction. The update repeats
+    the `running` condition, so a run that finishes at the same moment is never overwritten. Returns the swept runs."""
+    cutoff = stale_before(now, minutes)
+    swept: list[uuid.UUID] = []
+    with engine.begin() as conn:
+        stale = conn.execute(
+            select(discovery_runs.c.id, discovery_runs.c.project_id, targets.c.key)
+            .join(targets, targets.c.id == discovery_runs.c.target_id)
+            .where(discovery_runs.c.status == "running", discovery_runs.c.started_at < cutoff)
+        ).all()
+        for row in stale:
+            moved = conn.execute(
+                update(discovery_runs)
+                .where(discovery_runs.c.id == row.id, discovery_runs.c.status == "running")
+                .values(status="failed", error_code="Interrupted", finished_at=now)
+            ).rowcount
+            if moved != 1:
+                continue
+            record(
+                conn,
+                project_id=row.project_id,
+                actor_type="system",
+                actor_id="discovery",
+                action="discovery.run.interrupted",
+                outcome="error",
+                target_type="target",
+                target_id=row.key,
+                detail={"state": "failed", "code": "Interrupted"},
+            )
+            swept.append(uuid.UUID(str(row.id)))
+    return swept
 
 
 _RUN_COLUMNS: Final = (

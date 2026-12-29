@@ -21,6 +21,7 @@ from app.auth.identity import runtime_engine
 from app.auth.rbac import ProjectContext, require_project
 from app.services.inventory import (
     IMPORT_REASON_MESSAGES,
+    SCHEDULER_KEY_PREFIX,
     execute_run,
     get_item,
     get_run,
@@ -209,6 +210,10 @@ def start_discovery_run(
     idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=128)],
     ctx: ProjectContext = Depends(require_project("create_request")),
 ) -> dict[str, Any]:
+    # R5: the `slot:` prefix belongs to the scheduler's slot keys. A caller key with that prefix would pre-empt a
+    # scheduled slot, so it is refused before anything is written.
+    if idempotency_key.startswith(SCHEDULER_KEY_PREFIX):
+        raise HTTPException(status_code=400, detail="this Idempotency-Key is reserved")
     engine = runtime_engine(request)
     with engine.begin() as conn:
         started = start_run(conn, ctx, body.target, idempotency_key)
