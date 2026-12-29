@@ -169,7 +169,7 @@ Task IDs use the `G<n>-<m>` form. Mapping to the existing items in `06-approval-
 
 ### G2 Approval model and endpoints
 
-- [ ] **G2-1** (T-5.1) Table `approvals` (migration number and name: **PENDING P-13**, proposed `0007_stage_g_approval`,
+- [ ] **G2-1** (T-5.1) Table `approvals` (migration number and name: **PENDING P-13**, proposed `0011_stage_g_approval`,
   down revision verified at start). Columns: request ID, target, commit SHA, plan hash (SHA-256), approver identity,
   decision, created at, expires at. Write-once: a decision is a new row, never an update. Enforcement method: **PENDING P-7**.
 - [ ] **G2-2** (T-5.3) Approve and reject endpoints. An approval is bound to one plan hash, one commit and one target.
@@ -394,7 +394,7 @@ Every item below is **PENDING**. No item is decided. The leader's notes are sugg
 | P-10 | **PENDING.** Method for "affected dependents" in the impact view: plan graph only, or also the Stage D inventory. | The plan JSON alone may not show every dependent. | G4-1 |
 | P-11 | **PENDING.** Post-apply verification scope beyond the subnet (EC2, EKS, security group). | Owner input. | G8-1 |
 | P-12 | **PENDING.** GitHub connection for Stage G: GitHub App (O-5 recommended in the secrets design) or a fine-grained token. Key store for the pilot (O-7: Compose file secret, owner-placed). | Recorded recommendation only. | G12-1 |
-| P-13 | **PENDING.** Migration number and name for Stage G (proposed `0007_stage_g_approval`, down revision to be verified), and whether the Stage G event types need an event-type migration. | Technical choice, reversible. | G2-1, G10-1 |
+| P-13 | **PENDING.** Migration number and name for Stage G (proposed `0011_stage_g_approval`, down revision to be verified), and whether the Stage G event types need an event-type migration. | Technical choice, reversible. | G2-1, G10-1 |
 | P-14 | **PENDING.** Pinned Terraform CLI version for plan and apply, and the Terraform version that supports configuration-driven import. | Owner input (the version pin is an owner decision, as with O-2 for the provider). | G3-3, G5 |
 | P-15 | **PENDING.** Activation of the GitHub push of request commits to the source repository (Stage F keeps it inactive), and the commit identity (open item Q-D). | Needed before the first plan. | DEP-F4, G3-1 |
 | P-16 | **PENDING.** State metadata adapter: which read-only role, where it runs (verification step or backend), and the exact sanitized fields. | Must keep raw state out of the application database and out of the AI path. | G6-1 |
