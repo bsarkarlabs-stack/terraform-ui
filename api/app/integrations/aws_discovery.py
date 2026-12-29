@@ -292,7 +292,11 @@ def _instance(raw: Mapping[str, Any]) -> DiscoveredItem | None:
 
 def _key_pair(raw: Mapping[str, Any]) -> DiscoveredItem | None:
     # Only the key pair id and its name. The fingerprint and any key material are never read into an item.
-    return _item("key_pair", raw.get("KeyPairId"), raw.get("KeyName"), {})
+    # The name is user-chosen: a name that carries a 12-digit account ID is dropped, so no row holds one.
+    key_name = raw.get("KeyName")
+    if isinstance(key_name, str) and _ACCOUNT_ID_RE.search(key_name) is not None:
+        key_name = None
+    return _item("key_pair", raw.get("KeyPairId"), key_name, {})
 
 
 def _instance_profile(raw: Mapping[str, Any]) -> DiscoveredItem | None:
