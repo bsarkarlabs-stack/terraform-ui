@@ -325,6 +325,8 @@ class PostgresRequestStore:
                 fencing_epoch=epoch,
                 token_digest=lease.token_digest,
                 expires_at=lease.expires_at,
+                # The claim time, from the same clock as expires_at. The lease cap (SBE_LEASE_MAX_HOURS) counts from it.
+                created_at=now,
             )
         )
         for event_type in ("request.claimed", "attempt.started"):
