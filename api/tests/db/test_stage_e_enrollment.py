@@ -24,7 +24,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from sqlalchemy import Engine, select, text, update
 
 from app.db.schema import agent_enrollments, agent_sessions, audit_events, job_attempts, leases
-from app.domain.leases import LeaseError
+from app.domain.leases import LeaseError, digest
 from app.mcp_server import build_mcp
 from app.services.activity import ActivityLog
 from app.services.agent_enrollment import (
@@ -426,9 +426,9 @@ def test_m1_heartbeat_on_a_closed_session_is_refused_and_the_session_is_not_revi
 
     store = PostgresRequestStore(app_engine, clock=clock, session_ttl=SESSION_TTL)
     with pytest.raises(LeaseError, match="revoked"):
-        store.touch_session(code, "cursor-owner")
+        store.touch_session(code, digest(token))
     with pytest.raises(LeaseError, match="revoked"):
-        store.append_event(code, "request.progress", "cursor-owner", {"message": "still working"})
+        store.append_event(code, "request.progress", "cursor-owner", {"message": "still working"}, digest(token))
     with app_engine.connect() as conn:
         status = conn.execute(select(agent_sessions.c.status).where(agent_sessions.c.id == session_id)).scalar_one()
     assert status == "closed"
