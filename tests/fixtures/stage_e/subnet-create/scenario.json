@@ -1,0 +1,27 @@
+{
+  "schema": "sbe.stage-e.scenario.v1",
+  "phase": "E.19",
+  "scenario_id": "subnet-create",
+  "description": "Agent creates one aws_subnet in an existing stack",
+  "tests": ["T-E19-01"],
+  "change_kind": "create",
+  "steps": ["claim", "edit_fixture_to_after", "submit"],
+  "before_dir": "before",
+  "after_dir": "after",
+  "files": ["main.tf", "terraform.tfvars.example"],
+  "expected_changed_files": ["main.tf"],
+  "forbidden_changed_paths": [".terraform.lock.hcl"],
+  "deployed_state_required": false,
+  "expected_resource_changes": [
+    {"action": "create", "type": "aws_subnet", "address": "aws_subnet.this"}
+  ],
+  "expected_validation": {
+    "fmt": "pass",
+    "validate": "pass",
+    "terraform_plan": "not_run",
+    "refusals": [],
+    "outcome": "CodeReady"
+  },
+  "aws_calls": "none",
+  "placeholders_only": true
+}

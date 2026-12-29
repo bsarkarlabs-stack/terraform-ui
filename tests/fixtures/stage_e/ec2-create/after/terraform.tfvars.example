@@ -1,0 +1,6 @@
+# Placeholders only. Real values come from the project registry, never committed.
+region        = "us-east-1"
+instance_name = "pt-test-app-a"
+instance_type = "t3.micro"
+ami_id        = "ami-0000test"
+subnet_id     = "subnet-0000test"
