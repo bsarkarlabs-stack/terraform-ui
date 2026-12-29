@@ -1,6 +1,7 @@
 # Phase 02e: Stage E Cursor IDE integration (plan)
 
 Status: **planned, not started.** Starts after Stage D passes.
+E.0 status: E.0 design drafted, awaiting Tech Lead and owner review; no code started. Design: [docs/design/cursor-integration.md](../../docs/design/cursor-integration.md).
 Source: architecture section 17.13 (revised roadmap), phases [03-queue-mcp.md](03-queue-mcp.md) and the MCP rules in `.claude/skills/mcp-cursor-tools/`.
 Owner direction (28 Dec 2026): Stage E is the real Cursor connection. Connection-dependent tasks stay **pending** until the owner has set up Cursor and confirmed it. Simulation is never reported as completed Cursor integration.
 
@@ -22,9 +23,9 @@ Owner direction (28 Dec 2026): Stage E is the real Cursor connection. Connection
 ## Tasks
 
 ### E.0 Documentation
-- [ ] E0-1 `docs/design/cursor-integration.md`: agent registration, session credential, project scope per tool, claim and lease flow, progress, diff submission, manual and background modes.
-- [ ] E0-2 Tool list (final) and input and output limits per tool, with the existing seven tools marked as reused.
-- [ ] E0-3 Migration `0005_stage_e_cursor` (Stage D uses `0004_discovery`, so E uses `0005` and F uses `0006`; the head at the time is verified first): table `agent_enrollments`; `agent_sessions` gets `expires_at`, `revoked_at`, `revoked_reason`; `job_attempts` gets `base_ref` and `base_commit_sha`. Event types unchanged in this stage except `agent.revoked`, `lease.renewed`.
+- [x] E0-1 `docs/design/cursor-integration.md`: agent registration, session credential, project scope per tool, claim and lease flow, progress, diff submission, manual and background modes.
+- [x] E0-2 Tool list (final) and input and output limits per tool, with the existing seven tools marked as reused.
+- [x] E0-3 Migration `0005_stage_e_cursor` (Stage D uses `0004_discovery`, so E uses `0005` and F uses `0006`; the head at the time is verified first): table `agent_enrollments`; `agent_sessions` gets `expires_at`, `revoked_at`, `revoked_reason`, and `credential_digest` (needed by E1-1; added at design review); `job_attempts` gets `base_ref` and `base_commit_sha`. Design: [cursor-integration.md](../../docs/design/cursor-integration.md) section 7. Event types unchanged in this stage except `agent.revoked`, `lease.renewed`.
 
 ### E.1 Agent registration and authentication
 - [ ] E1-1 `register_agent` tool: creates or reuses an `agents` row for the project and an `agent_sessions` row (execution mode `manual_ide`). Returns a session credential once. Only its SHA-256 digest is stored.
