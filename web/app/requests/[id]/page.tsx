@@ -1,6 +1,7 @@
 ﻿import Link from "next/link";
 import { notFound } from "next/navigation";
 import { UnknownOrForbidden } from "@/components/ApiStates";
+import { AgentLeaseHolder } from "@/components/agent-lease-holder";
 import { RequestSubnav } from "@/components/RequestSubnav";
 import { StateBadge } from "@/components/StateBadge";
 import { DefinitionList, EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
@@ -75,7 +76,7 @@ export default async function RequestDetailPage({ params, searchParams }: { para
       <p>
         {request.lease_holder ? (
           <>
-            Claimed by the agent <strong>{request.lease_holder}</strong>.
+            Claimed by the agent <AgentLeaseHolder name={request.lease_holder} />.
           </>
         ) : (
           <>No agent holds this request right now.</>
