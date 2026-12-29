@@ -220,7 +220,13 @@ terraform_roots = Table(
     "terraform_roots",
     metadata,
     _id(),
-    _project(),
+    # Named FK: migration 0004f creates fk_terraform_roots_project (the constraint name must match the migration).
+    Column(
+        "project_id",
+        cast(Any, Uuid),
+        ForeignKey("projects.id", ondelete="RESTRICT", name="fk_terraform_roots_project"),
+        nullable=False,
+    ),
     Column("target_id", cast(Any, Uuid), nullable=False),
     Column("stack", String(200), nullable=False),  # the root folder relative to the source ("." for the root)
     Column("required_version", String(64), nullable=True),  # a literal constraint only, never an expression
