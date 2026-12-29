@@ -1,6 +1,9 @@
 ﻿import Link from "next/link";
 import { notFound } from "next/navigation";
+import { AgentStatusTable } from "@/components/agent-status-table";
+import { BACKGROUND_NOT_CONFIGURED } from "@/components/agent-status";
 import { DefinitionList, EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
+import { listAgents } from "@/lib/api/audit-and-connections";
 import { getProject, listTargets } from "@/lib/api/projects";
 
 type Params = Promise<{ id: string }>;
@@ -15,7 +18,7 @@ export default async function ProjectOverviewPage({ params }: { params: Params }
     if (project.kind === "not_found" || project.kind === "forbidden") notFound();
     return <ErrorState title="This project could not be loaded. Try again in a moment." />;
   }
-  const targets = await listTargets(id);
+  const [targets, agents] = await Promise.all([listTargets(id), listAgents(project.data.slug)]);
   const slug = encodeURIComponent(project.data.slug);
 
   return (
@@ -74,6 +77,25 @@ export default async function ProjectOverviewPage({ params }: { params: Params }
           </table>
         </TableWrap>
       )}
+
+      <h2>Cursor agents</h2>
+      {!agents.ok ? (
+        <ErrorState title="Agent status could not be loaded. Try again in a moment." />
+      ) : agents.data.total === 0 ? (
+        <EmptyState title="No agent has registered yet">
+          Manual Cursor IDE work registers an agent when it first calls the platform.
+        </EmptyState>
+      ) : (
+        <>
+          <AgentStatusTable caption="Cursor agents for this project" projectSlug={project.data.slug} agents={agents.data.items} />
+          {agents.data.total > agents.data.items.length && (
+            <p className="hint">
+              Showing {agents.data.items.length} of {agents.data.total} agents. <Link href={`/integrations?project=${slug}`}>See all agents on Integrations</Link>.
+            </p>
+          )}
+        </>
+      )}
+      <p className="hint">Background execution: {BACKGROUND_NOT_CONFIGURED}. Background agents are a later stage.</p>
     </>
   );
 }

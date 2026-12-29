@@ -1,10 +1,11 @@
-﻿import Link from "next/link";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { UnknownOrForbidden } from "@/components/ApiStates";
 import { AgentLeaseHolder } from "@/components/agent-lease-holder";
 import { RequestSubnav } from "@/components/RequestSubnav";
 import { StateBadge } from "@/components/StateBadge";
 import { DefinitionList, EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
+import { listAgents } from "@/lib/api/audit-and-connections";
 import { getRequest } from "@/lib/api/requests";
 import { resolveProject } from "@/lib/project-session";
 
@@ -37,7 +38,7 @@ export default async function RequestDetailPage({ params, searchParams }: { para
   }
 
   const slug = resolved.project.slug;
-  const found = await getRequest(slug, id);
+  const [found, agentList] = await Promise.all([getRequest(slug, id), listAgents(slug)]);
   if (!found.ok) {
     if (found.kind === "not_found") notFound();
     if (found.kind === "forbidden") return <UnknownOrForbidden id={slug} />;
@@ -47,6 +48,9 @@ export default async function RequestDetailPage({ params, searchParams }: { para
   const listHref = `/requests?project=${encodeURIComponent(slug)}`;
   const onPath = (PROGRESS_PATH as readonly string[]).includes(request.state);
   const configEntries = Object.entries(request.configuration);
+  // The claiming agent's connection, from the first page of the agents list (25 per page). A holder not on that page
+  // is shown by name only, with no status badge.
+  const holder = agentList.ok ? agentList.data.items.find((a) => a.name === request.lease_holder) : undefined;
 
   return (
     <>
@@ -76,7 +80,8 @@ export default async function RequestDetailPage({ params, searchParams }: { para
       <p>
         {request.lease_holder ? (
           <>
-            Claimed by the agent <AgentLeaseHolder name={request.lease_holder} />.
+            Claimed by the agent{" "}
+            {holder ? <AgentLeaseHolder name={request.lease_holder} agent={holder} /> : <strong>{request.lease_holder}</strong>}.
           </>
         ) : (
           <>No agent holds this request right now.</>

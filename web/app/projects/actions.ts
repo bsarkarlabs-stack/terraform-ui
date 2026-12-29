@@ -2,6 +2,7 @@
 
 // Project create and settings (C2-3, C2-4). Server-only. The API makes the decision (platform admin to create,
 // project admin to change settings). These checks only give the person early, clear messages.
+import { fail } from "@/lib/actions/result";
 import { createProject, updateProject } from "@/lib/api/projects";
 import { projectQuery } from "@/lib/project-session";
 
@@ -11,10 +12,6 @@ export type ProjectResult =
 
 const SLUG = /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/;
 const POLICY = /^[a-z0-9][a-z0-9_-]{0,63}$/;
-
-function fail(message: string, fields: Record<string, string> = {}): ProjectResult {
-  return { ok: false, message, fields };
-}
 
 export async function createProjectAction(input: { slug: string; name: string; description: string }): Promise<ProjectResult> {
   const slug = input.slug.trim();

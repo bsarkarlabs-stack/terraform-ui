@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { apiCall, apiGet, apiPost, failureFor, fieldErrors, segment } from "./client";
+import { apiCall, apiGet, apiPost, failureFor, fieldErrors, refusalFrom, segment } from "./client";
 import { createRequest } from "./requests";
 import { getProject } from "./projects";
 
@@ -52,6 +52,34 @@ describe("field errors (C2-3, C8-3)", () => {
 
   it("returns null for a plain string detail", () => {
     expect(fieldErrors({ detail: "not found" })).toBeNull();
+  });
+});
+
+describe("business-rule refusal text (GAP-3, UI part)", () => {
+  it("keeps the single-field reason the API wrote, for the form to show", () => {
+    const body = { detail: { field: "read_role_ref", reason: "Use a reference name, not an ID or ARN." } };
+    expect(failureFor(400, body)).toEqual({
+      kind: "invalid",
+      fields: { read_role_ref: "Check this value." },
+      refusal: { field: "read_role_ref", reason: "Use a reference name, not an ID or ARN." },
+    });
+  });
+
+  it("does not add a refusal for a validation list or a plain string", () => {
+    expect(failureFor(422, { detail: [{ loc: ["body", "label"], msg: "x" }] })).not.toHaveProperty("refusal");
+    // A plain string detail is kept only for the caller's own fixed-copy match (DEF-R1), never shown as a refusal.
+    expect(failureFor(400, { detail: "plain text" })).toEqual({ kind: "invalid", fields: null, detail: "plain text" });
+    expect(failureFor(400, { detail: "plain text" })).not.toHaveProperty("refusal");
+  });
+
+  it("ignores a reason that is not a string or is empty", () => {
+    expect(failureFor(400, { detail: { field: "label", reason: 7 } })).not.toHaveProperty("refusal");
+    expect(refusalFrom({ detail: { field: "label", reason: "" } })).toBeNull();
+  });
+
+  it("caps a long reason at 200 characters", () => {
+    const refusal = refusalFrom({ detail: { field: "label", reason: "x".repeat(500) } });
+    expect(refusal?.reason).toHaveLength(200);
   });
 });
 

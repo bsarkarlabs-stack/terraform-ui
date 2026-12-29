@@ -1,12 +1,15 @@
 import { Streamed } from "@/components/Streamed";
 import { UnknownOrForbidden } from "@/components/ApiStates";
+import { EnvironmentTargetForm, StackForm } from "@/components/TargetForms";
 import { EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
+import { getConnections } from "@/lib/api/audit-and-connections";
 import { listTargets } from "@/lib/api/projects";
 import { resolveProject } from "@/lib/project-session";
 
 type SearchParams = Promise<{ project?: string }>;
 
-// Targets are the environments a project can change (C3-2). Read-only here; they come from the registry.
+// Targets are the environments a project can change (C3-2). They come from the registry. Project admins add
+// environment targets and stacks below the table (GAP-2). Other roles see the table only.
 export default function EnvironmentsPage(props: Parameters<typeof EnvironmentsContent>[0]) {
   return (
     <Streamed>
@@ -22,11 +25,15 @@ async function EnvironmentsContent({ searchParams }: { searchParams: SearchParam
   if (resolved.kind === "unknown") return <UnknownOrForbidden id={resolved.id} />;
   if (resolved.kind === "none") return <EmptyState title="You are not in any project yet">Ask a project admin to add you.</EmptyState>;
 
-  const targets = await listTargets(resolved.project.slug);
+  const slug = resolved.project.slug;
+  const targets = await listTargets(slug);
   if (!targets.ok) {
-    if (targets.kind === "not_found" || targets.kind === "forbidden") return <UnknownOrForbidden id={resolved.project.slug} />;
+    if (targets.kind === "not_found" || targets.kind === "forbidden") return <UnknownOrForbidden id={slug} />;
     return <ErrorState title="Environments could not be loaded. Try again in a moment." />;
   }
+  const canManage = resolved.project.role === "admin";
+  // The AWS account references feed the target form. Loaded only for admins, who are the only ones who see the form.
+  const connections = canManage ? await getConnections(slug) : null;
 
   return (
     <>
@@ -34,8 +41,11 @@ async function EnvironmentsContent({ searchParams }: { searchParams: SearchParam
         title="Environments"
         subtitle="A target is one environment of one AWS account. Only targets you may see are listed."
       />
+      <h2>Environment targets</h2>
       {targets.data.length === 0 ? (
-        <EmptyState title="No environments yet">An environment appears once an AWS account is referenced.</EmptyState>
+        <EmptyState title="No environments yet">
+          {canManage ? "Add the first one below." : "An environment appears once an AWS account is referenced."}
+        </EmptyState>
       ) : (
         <TableWrap caption="Targets">
           <table>
@@ -59,6 +69,33 @@ async function EnvironmentsContent({ searchParams }: { searchParams: SearchParam
             </tbody>
           </table>
         </TableWrap>
+      )}
+
+      {canManage && connections && (
+        <section aria-labelledby="add-target">
+          <h2 id="add-target">Add an environment target</h2>
+          <div className="panel">
+            {connections.ok ? (
+              <EnvironmentTargetForm slug={slug} accounts={connections.data.aws_accounts} />
+            ) : (
+              <ErrorState title="AWS account references could not be loaded. Try again in a moment." />
+            )}
+          </div>
+        </section>
+      )}
+
+      {canManage && (
+        <section aria-labelledby="add-stack">
+          <h2 id="add-stack">Stacks</h2>
+          <p className="hint">A stack is one Terraform folder in the verified source, for one environment target.</p>
+          <div className="panel">
+            <StackForm
+              slug={slug}
+              targets={targets.data}
+              repositories={connections?.ok ? connections.data.repositories : []}
+            />
+          </div>
+        </section>
       )}
     </>
   );

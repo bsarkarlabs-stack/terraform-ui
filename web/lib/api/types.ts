@@ -98,6 +98,8 @@ export type AgentStatusLabel = "active" | "disconnected" | "ended";
 // Where a session came from, set by the API at registration (A9, C9-4). Only simulated_agent is labelled on the page.
 export type AgentSource = "dashboard" | "cursor_manual" | "simulated_agent";
 
+// GET /agents (developer-02, aefbef5). busy and active_request_code come from the agent's active lease; the lease
+// token is never sent. last_attempt_failed is true when the agent's most recent job attempt ended with status failed.
 export type AgentOut = {
   name: string;
   session_id: string;
@@ -107,6 +109,9 @@ export type AgentOut = {
   source: AgentSource;
   last_heartbeat_at: string;
   heartbeat_fresh: boolean;
+  busy?: boolean;
+  active_request_code?: string | null;
+  last_attempt_failed?: boolean;
 };
 
 export type AwsAccountOut = { label: string; environment: string; connection_status: string; status: string };

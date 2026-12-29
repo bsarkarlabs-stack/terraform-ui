@@ -1,8 +1,8 @@
 "use server";
 
 // Server actions for connections by reference and project members (C3-1, C7-2, C7-4). Server-only.
-// The API decides every permission and every refusal. Each action returns a fixed message and field names only.
-import type { ApiFailure } from "@/lib/api/client";
+// The API decides every permission and every refusal. Each action returns a fixed message, or the API's own
+// refusal reason for a single field (GAP-3), and field names. Local checks use the same rules as the API.
 import {
   addMember,
   changeMemberRole,
@@ -11,30 +11,16 @@ import {
   removeMember,
   PROJECT_ROLES,
   type ProjectRoleName,
-} from "@/lib/api/references";
+} from "../api/references";
+import { roleRefRefusal } from "../reference-rules";
+import { ENVIRONMENTS } from "../target-stack-form";
+import { explainFailure, fail, type ManageResult } from "./result";
 
-export type ManageResult = { ok: true } | { ok: false; message: string; fields: Record<string, string> };
+export type { ManageResult } from "./result";
 
-const ENVIRONMENTS = ["uat", "staging", "production", "other"] as const;
 const REPO_REF = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const BRANCH = /^[A-Za-z0-9._/-]{1,100}$/;
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
-
-function fail(message: string, fields: Record<string, string> = {}): ManageResult {
-  return { ok: false, message, fields };
-}
-
-function explain(failure: ApiFailure, what: string): ManageResult {
-  if (failure.kind === "forbidden") return fail(`Your role in this project does not allow ${what}.`);
-  if (failure.kind === "not_found") return fail("This project is not available to you.");
-  if (failure.kind === "conflict") {
-    return fail(
-      "The platform refused this change: it conflicts with the current state (the last project admin cannot be removed or demoted, or the name is already used).",
-    );
-  }
-  if (failure.kind === "invalid") return fail("The platform did not accept these values.", failure.fields ?? {});
-  return fail("The change could not be saved. Try again in a moment.");
-}
 
 export async function addAwsAccountAction(input: {
   slug: string;
@@ -50,7 +36,8 @@ export async function addAwsAccountAction(input: {
   if (label === "" || label.length > 120) fields.label = "Enter a label of up to 120 characters.";
   if (!(ENVIRONMENTS as readonly string[]).includes(input.environment)) fields.environment = "Choose an environment.";
   if (accountRef === "" || accountRef.length > 120) fields.account_ref = "Enter a reference name, not an account number.";
-  if (readRoleRef.length > 120) fields.read_role_ref = "Keep the reference name under 120 characters.";
+  const roleRefusal = roleRefRefusal(readRoleRef);
+  if (roleRefusal) fields.read_role_ref = roleRefusal;
   if (Object.keys(fields).length > 0) return fail("Fix the highlighted fields.", fields);
 
   const saved = await postAwsAccount(input.slug, {
@@ -59,7 +46,7 @@ export async function addAwsAccountAction(input: {
     account_ref: accountRef,
     read_role_ref: readRoleRef === "" ? null : readRoleRef,
   });
-  return saved.ok ? { ok: true } : explain(saved, "adding an AWS account");
+  return saved.ok ? { ok: true } : explainFailure(saved, "adding an AWS account");
 }
 
 export async function addRepositoryAction(input: {
@@ -78,7 +65,7 @@ export async function addRepositoryAction(input: {
   if (Object.keys(fields).length > 0) return fail("Fix the highlighted fields.", fields);
 
   const saved = await postRepository(input.slug, { label, repo_ref: repoRef, default_branch: branch });
-  return saved.ok ? { ok: true } : explain(saved, "adding a repository");
+  return saved.ok ? { ok: true } : explainFailure(saved, "adding a repository");
 }
 
 function parseRole(role: string): ProjectRoleName | null {
@@ -94,17 +81,17 @@ export async function addMemberAction(input: { slug: string; login: string; role
   if (Object.keys(fields).length > 0) return fail("Fix the highlighted fields.", fields);
 
   const saved = await addMember(input.slug, login, role as ProjectRoleName);
-  return saved.ok ? { ok: true } : explain(saved, "adding members");
+  return saved.ok ? { ok: true } : explainFailure(saved, "adding members");
 }
 
 export async function changeMemberRoleAction(input: { slug: string; login: string; role: string }): Promise<ManageResult> {
   const role = parseRole(input.role);
   if (!role) return fail("Choose a role.", { role: "Choose a role." });
   const saved = await changeMemberRole(input.slug, input.login, role);
-  return saved.ok ? { ok: true } : explain(saved, "changing roles");
+  return saved.ok ? { ok: true } : explainFailure(saved, "changing roles");
 }
 
 export async function removeMemberAction(input: { slug: string; login: string }): Promise<ManageResult> {
   const saved = await removeMember(input.slug, input.login);
-  return saved.ok ? { ok: true } : explain(saved, "removing members");
+  return saved.ok ? { ok: true } : explainFailure(saved, "removing members");
 }
