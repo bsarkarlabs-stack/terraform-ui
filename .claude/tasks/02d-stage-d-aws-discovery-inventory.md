@@ -122,11 +122,11 @@ Also: `platform_events` gains `inventory.updated`, `discovery.started`, `discove
 
 Scope here is eligibility, inventory status and the request interface only. No import is executed in Stage D.
 
-- [ ] D12-1 Each inventory item gets an import eligibility: eligible, locked (with a fixed reason) or unknown. An item is eligible only when its identity is verified, its target's Terraform source is scanned, and its state ownership is not ambiguous. Names and tags are hints only.
-- [ ] D12-2 Interface: GET /api/v1/projects/{slug}/inventory/{item_id}/import-eligibility (read permission, project scoped). Creating an import request is declared here and enabled in Stage E, after Cursor can generate the configuration.
-- [ ] D12-3 The dashboard shows import status from the request state only. Ownership changes to managed happen in Stage G, after verification.
-- [ ] D12-5 Unmanaged items stay import-only. A Git-defined configuration-only modify (decisions item 8) is not an import path and does not make an item eligible for import.
-- [ ] D12-4 Tests: T-D12-01 unmanaged item with verified identity is eligible; T-D12-02 an item already managed in any state is locked (no duplicate import); T-D12-03 two matching identities give unknown; T-D12-04 an item of another project is refused as not found; T-D12-05 the endpoint makes no AWS call and writes no state.
+- [x] D12-1 (checked on main 1990caf; T-D12-01 to 03) Each inventory item gets an import eligibility: eligible, locked (with a fixed reason) or unknown. An item is eligible only when its identity is verified, its target's Terraform source is scanned, and its state ownership is not ambiguous. Names and tags are hints only.
+- [x] D12-2 (endpoint done; T-D12-04, T-D12-05. Creating import requests is Stage E) Interface: GET /api/v1/projects/{slug}/inventory/{item_id}/import-eligibility (read permission, project scoped). Creating an import request is declared here and enabled in Stage E, after Cursor can generate the configuration.
+- [ ] D12-3 MOVED TO STAGE E (no import requests exist in Stage D, so there is no request state to show). The dashboard shows import status from the request state only. Ownership changes to managed happen in Stage G, after verification.
+- [x] D12-5 (T-D12-01 unmanaged, T-D12-02 Git-defined) Unmanaged items stay import-only. A Git-defined configuration-only modify (decisions item 8) is not an import path and does not make an item eligible for import.
+- [x] D12-4 (all five present and passing on main 1990caf) Tests: T-D12-01 unmanaged item with verified identity is eligible; T-D12-02 an item already managed in any state is locked (no duplicate import); T-D12-03 two matching identities give unknown; T-D12-04 an item of another project is refused as not found; T-D12-05 the endpoint makes no AWS call and writes no state.
 ## D.11 Testing summary
 
 | Area | Tests | Where |
@@ -139,6 +139,24 @@ Scope here is eligibility, inventory status and the request interface only. No i
 | Background and SSE | T-D8-01, 02 | integration |
 | MCP | T-D9-01 to 03 | MCP client test |
 | Browser | T-D10-01 to 03 | Playwright |
+
+D.11 check (29 Dec, main 1990caf, PostgreSQL verbose run: 484 passed, 12 skipped, exit 0). Each ID was matched to the test tree and to its per-test result in that run.
+
+| ID | Status | Note |
+|---|---|---|
+| T-D2-01 to 05 | present | T-D2-06 to 08 also exist and pass; not in the table above |
+| T-D3-01 to 05 | present | test names are lowercase (`test_t_d3_*`); all passed |
+| T-D4-01 to 06 | present | T-D4-02a also exists and passes |
+| T-D5-01 to 03, T-D6-03 | present | T-D6-01 and T-D6-02 also exist and pass |
+| T-D7-01 to 03 | present | T-D7-04 to 07 also exist and pass; the table lists 01 to 03 only |
+| T-D8-01, 02 | present | passed |
+| T-D9-01 to 03 | present | passed |
+| T-D10-01 to 03 | missing | no browser tests on main: D.10 is not merged (D10-1 to D10-4 unchecked). Gap; not added here |
+| T-D12-01 to 05 | present | passed (added after the table was written) |
+| T-D3P-01 to 10 (persistence) | present | not in the table above; passed |
+| D12-3 | moved | to Stage E (see D.12) |
+
+Gaps: T-D10-01 to 03 (Playwright). Stage D acceptance is not complete until D.10 is merged and its browser tests pass.
 
 Excluded (need real credentials or owner approval): a live AWS account, the GitHub source connection, real role assumption, production state reads.
 
