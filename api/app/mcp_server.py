@@ -19,6 +19,7 @@ import re
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, MutableMapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException
@@ -37,6 +38,7 @@ from app.integrations.interfaces import (
 )
 from app.registry.catalog import CatalogError, pinned_catalog
 from app.services.activity import ActivityLog
+from app.services.agent_enrollment import EnrollmentError, record_refusal, register_session
 from app.services.audit import record as audit_record
 from app.services.inventory import read_inventory_for_agent
 from app.services.project_context import ProjectNotFound, project_context
@@ -158,7 +160,12 @@ def _to_value_error(exc: HTTPException) -> ValueError:
     return ValueError(str(exc.detail))
 
 
-def build_mcp(queue: RequestQueue, activity: ActivityLog, engine: Engine | None = None) -> FastMCP:
+def build_mcp(
+    queue: RequestQueue,
+    activity: ActivityLog,
+    engine: Engine | None = None,
+    session_ttl: timedelta = timedelta(hours=12),
+) -> FastMCP:
     # Stateless, plain JSON replies: the simplest mode for one local client (Cursor).
     # streamable_http_path="/" because the app is mounted at /mcp.
     # DNS-rebinding protection stays on. Only localhost hosts are allowed, because the
@@ -186,6 +193,45 @@ def build_mcp(queue: RequestQueue, activity: ActivityLog, engine: Engine | None 
     def server_status() -> dict[str, str]:
         """Read-only check that the platform MCP server is reachable. Returns no project or AWS data."""
         return {"server": SERVER_NAME, "status": "ok"}
+
+    @mcp.tool()
+    @tool_audit("register_agent")
+    def register_agent(project_slug: str, agent_name: str, enrollment_code: str) -> dict[str, Any]:
+        """Register this agent in one project with an enrollment code from the dashboard (single use, 24 hours).
+
+        The shared MCP token is checked on the HTTP request before any tool runs. Without a valid code for this
+        project no session is created. The session expires after SBE_AGENT_SESSION_HOURS.
+        """
+        require_project(project_slug)
+        if engine is None:
+            raise ValueError("Agent registration needs the persistent store.")
+        if not HOLDER_PATTERN.fullmatch(agent_name):
+            raise ValueError("agent_name must be 1 to 64 letters, digits, dots, dashes or underscores.")
+        with engine.begin() as conn:
+            project_id = conn.execute(select(projects.c.id).where(projects.c.slug == project_slug)).scalar_one_or_none()
+        if project_id is None:
+            raise ScopeError(NOT_IN_SCOPE)
+        try:
+            with engine.begin() as conn:
+                registered = register_session(
+                    conn,
+                    project_id=project_id,
+                    agent_name=agent_name,
+                    enrollment_code=enrollment_code,
+                    now=datetime.now(UTC),
+                    session_ttl=session_ttl,
+                )
+        except EnrollmentError as exc:
+            # The refusal is kept in its own transaction; the registration transaction was rolled back.
+            with engine.begin() as conn:
+                record_refusal(conn, project_id=project_id, agent_name=agent_name, reason=exc.reason)
+            raise
+        return {
+            "session_id": str(registered.session_id),
+            "project_slug": project_slug,
+            "agent_name": agent_name,
+            "expires_at": registered.expires_at.isoformat(),
+        }
 
     @mcp.tool()
     @tool_audit("list_pending_requests")

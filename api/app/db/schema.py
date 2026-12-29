@@ -269,8 +269,13 @@ agent_sessions = Table(
     Column("status", _str(16), nullable=False, server_default="active"),
     Column("last_heartbeat_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
     Column("ended_at", DateTime(timezone=True), nullable=True),
+    # E.12: sessions expire after SBE_AGENT_SESSION_HOURS and can be revoked by a project admin.
+    Column("expires_at", DateTime(timezone=True), nullable=False, server_default=text("now() + interval '12 hours'")),
+    Column("revoked_at", DateTime(timezone=True), nullable=True),
+    Column("revoked_reason", _str(120), nullable=True),
     _created(),
     UniqueConstraint("id", "project_id", name="uq_agent_sessions_id_project"),
+    CheckConstraint("(revoked_at IS NULL) = (revoked_reason IS NULL)", name="ck_agent_sessions_revoked_pair"),
     ForeignKeyConstraint(
         ["agent_id", "project_id"], ["agents.id", "agents.project_id"], name="fk_agent_sessions_agent"
     ),
@@ -279,6 +284,28 @@ agent_sessions = Table(
     _in("agent_sessions", "source", AGENT_SOURCES),
     _in("agent_sessions", "status", SESSION_STATUS),
     Index("ix_agent_sessions_project_status", "project_id", "status", "last_heartbeat_at"),
+)
+
+# E.12: enrollment codes. Only the SHA-256 digest is stored; the code is shown once. Single use, one project.
+agent_enrollments = Table(
+    "agent_enrollments",
+    metadata,
+    _id(),
+    _project(),
+    Column("code_digest", _str(64), nullable=False, unique=True),
+    Column("created_by_user_id", Uuid, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False),
+    _created(),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
+    Column("used_at", DateTime(timezone=True), nullable=True),
+    Column("used_by_agent_session_id", Uuid, nullable=True),
+    ForeignKeyConstraint(
+        ["used_by_agent_session_id", "project_id"],
+        ["agent_sessions.id", "agent_sessions.project_id"],
+        name="fk_agent_enrollments_session_project",
+    ),
+    CheckConstraint("char_length(code_digest) = 64", name="ck_agent_enrollments_digest_len"),
+    CheckConstraint("(used_at IS NULL) = (used_by_agent_session_id IS NULL)", name="ck_agent_enrollments_used_pair"),
+    Index("ix_agent_enrollments_project", "project_id", "created_at"),
 )
 
 requests = Table(

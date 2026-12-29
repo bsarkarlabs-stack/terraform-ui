@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Connection, Engine, func, insert, select, update
@@ -56,11 +56,24 @@ def _is_submission(record: RequestRecord) -> bool:
     )
 
 
+def _session_is_live(status: str, expires_at: datetime, now: datetime) -> bool:
+    """E.12: a session is live when it is not closed (revoked or ended) and has not reached its expiry.
+    A lost session (no heartbeat) stays live: its next heartbeat revives it, as before."""
+    return status != "closed" and now < expires_at
+
+
 class PostgresRequestStore:
-    def __init__(self, engine: Engine, clock: Callable[[], datetime] | None = None) -> None:
+    def __init__(
+        self,
+        engine: Engine,
+        clock: Callable[[], datetime] | None = None,
+        session_ttl: timedelta = timedelta(hours=12),
+    ) -> None:
         # The same clock as the queue decides whether a lease has expired, so both always agree.
         self._engine = engine
         self._clock = clock or (lambda: datetime.now(UTC))
+        # E.12: lifetime of an agent session created by a claim (SBE_AGENT_SESSION_HOURS).
+        self._session_ttl = session_ttl
 
     # --- reads -------------------------------------------------------------
 
@@ -284,6 +297,7 @@ class PostgresRequestStore:
                 status="active",
                 source=lease.source,
                 last_heartbeat_at=now,
+                expires_at=now + self._session_ttl,
             )
             .returning(agent_sessions.c.id)
         ).scalar_one()
@@ -522,7 +536,12 @@ class PostgresRequestStore:
             .where(requests.c.id == request_id)
         ).one()
         lease_row = conn.execute(
-            select(leases, agents.c.name.label("holder"))
+            select(
+                leases,
+                agents.c.name.label("holder"),
+                agent_sessions.c.status.label("session_status"),
+                agent_sessions.c.expires_at.label("session_expires_at"),
+            )
             .join(agent_sessions, agent_sessions.c.id == leases.c.agent_session_id)
             .join(agents, agents.c.id == agent_sessions.c.agent_id)
             .where(leases.c.request_id == request_id, leases.c.released_at.is_(None))
@@ -533,6 +552,8 @@ class PostgresRequestStore:
                 holder=lease_row.holder,
                 token_digest=lease_row.token_digest,
                 expires_at=lease_row.expires_at,
+                # E.12: a revoked session, or one past its expiry, cannot use its lease (refused on every lease tool).
+                session_live=_session_is_live(lease_row.session_status, lease_row.session_expires_at, self._clock()),
             )
             if lease_row is not None
             else None

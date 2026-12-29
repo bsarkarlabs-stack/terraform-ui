@@ -5,6 +5,7 @@ import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from datetime import timedelta
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -16,6 +17,7 @@ from app.config import AppSettings, ConfigError
 from app.db.engine import make_engine
 from app.mcp_server import build_mcp, mcp_lifespan, mount_mcp
 from app.routers import (
+    agent_enrollments_api,
     catalog,
     events_api,
     instance_types_api,
@@ -69,7 +71,7 @@ def _select_store(
         return InMemoryRequestStore(demo_records() if cfg.seed_demo and base.is_non_production else [])
     if engine is None:
         raise ConfigError("DATABASE_URL is required in persistent mode. Set SBE_STORE=memory only for local or test.")
-    return PostgresRequestStore(engine)
+    return PostgresRequestStore(engine, session_ttl=timedelta(hours=base.agent_session_hours))
 
 
 def create_app(
@@ -95,7 +97,7 @@ def create_app(
         heartbeat_timeout=base.heartbeat_timeout,
     )
     # Cursor-origin requests and project context need the database. Without it they are refused, not faked.
-    mcp = build_mcp(queue, ActivityLog(cfg.work_dir), engine)
+    mcp = build_mcp(queue, ActivityLog(cfg.work_dir), engine, session_ttl=timedelta(hours=base.agent_session_hours))
     mcp_ctx = mcp_lifespan(mcp)
 
     @asynccontextmanager
@@ -135,6 +137,7 @@ def create_app(
     app.include_router(events_api.router)
     app.include_router(inventory_api.router)
     app.include_router(instance_types_api.router)
+    app.include_router(agent_enrollments_api.router)
     mount_mcp(app, mcp, cfg.token)
 
     @app.get("/health", tags=["system"])
