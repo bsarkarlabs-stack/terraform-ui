@@ -111,6 +111,19 @@ class Workspaces:
             raise
         return path.name
 
+    def base_snapshot(self, request_id: str) -> tuple[str, str]:
+        """(base branch, base commit) of the clone made by create(). Read-only: no fetch, no commit.
+
+        Returns the raw git values. The caller validates them (workspace_paths.repository_reference) before recording.
+        """
+        path = self.path_for(request_id)
+        if not path.is_dir():
+            raise WorkspaceError("Workspace for this request does not exist.")
+        commit = _run_git(["rev-parse", "--verify", "HEAD^{commit}"], cwd=path).strip()
+        # A detached HEAD reports "HEAD" here, which the validator records as the base branch.
+        branch = _run_git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=path).strip()
+        return branch, commit
+
     def list_request_folders(self) -> list[str]:
         """Request-shaped folder names under the root. Used by the recovery pass to find orphans (B.6)."""
         if not self._root.is_dir():
