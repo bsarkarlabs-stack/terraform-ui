@@ -78,6 +78,7 @@ Owner statement: from the UI, Cursor generates the code and it is pushed to the 
 | S1 | Node version pin | `.nvmrc` = 24 (matches Docker) | Owner may prefer another LTS |
 | S2 | Automation repository name | none | Owner to name it; creating a repo is outward-facing |
 | S3 | M0 inputs: Terraform source location, UAT account and VPC details (read-only), Cursor plan and data-sharing permission | none | Owner has to provide these |
+| S4 | D.3 deployment identity for Git-defined resources: how a not-yet-deployed resource gets `not_deployed` (needed for D.7 configuration-only modify). Options: (A) a tag marker set by Terraform default_tags, with a per-stack owner confirmation that tagging covers every resource (amends the tag-is-hint rule); (B) read-only state metadata (blocked by the never-read-state rule unless owner approves a read role); (C) defer until Stage G gives deployment records. Lead recommends A | none | The current rule cannot classify not_deployed. Tags and state are both security-sensitive, so the owner decides. Developer-02 wires the rest meanwhile |
 
 ## Deferred: complicated, do later (not started on purpose)
 
