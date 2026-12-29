@@ -6,6 +6,10 @@ import { expect, test } from "@playwright/test";
 import { API_URL, PROJECT, expectIdentity, stack } from "./support";
 
 test.beforeAll(() => {
+  // The driver has no default Compose project for the seed (a missing value fails by design, so a run never touches
+  // another stack). This spec always runs against the sbe-e2e stack, so that project is named here when the caller
+  // has not set it. The seed is applied on every run and is idempotent, so a fresh volume gets the same fixture rows.
+  process.env.E2E_COMPOSE_PROJECT ??= "sbe-e2e";
   stack(["seed-inventory"]);
 });
 
