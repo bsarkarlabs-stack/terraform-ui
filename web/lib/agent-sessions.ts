@@ -9,7 +9,9 @@ export const DEFAULT_PAGE_SIZE = 25;
 // Execution mode as the API stores it ("manual_ide"). The older short form "manual" is accepted too.
 export function executionLabel(mode: string): string {
   if (mode === "manual_ide" || mode === "manual") return "Manual IDE";
-  if (mode === "background" || mode === "background_not_configured") return "Background Not Configured";
+  if (mode === "background_agent" || mode === "background" || mode === "background_not_configured") {
+    return "Background Not Configured";
+  }
   return "Unknown mode";
 }
 

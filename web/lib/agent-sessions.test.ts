@@ -44,6 +44,7 @@ describe("execution label", () => {
   it("shows background modes as Background Not Configured", () => {
     expect(executionLabel("background")).toBe("Background Not Configured");
     expect(executionLabel("background_not_configured")).toBe("Background Not Configured");
+    expect(executionLabel("background_agent")).toBe("Background Not Configured");
   });
 
   it("does not invent a label for an unknown mode", () => {
