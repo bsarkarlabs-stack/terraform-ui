@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any, cast
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Column,
     DateTime,
@@ -178,4 +179,37 @@ request_inventory_refs = Table(
         name="fk_request_inventory_refs_run",
     ),
     UniqueConstraint("request_id", "project_id", name="uq_request_inventory_refs_request"),
+)
+
+# GAP-5 (architecture review): Terraform root metadata, one row per target and root stack, refreshed by each run that
+# reads the source. The lock file is recorded as present or absent only; its content, state and plan are never stored.
+terraform_roots = Table(
+    "terraform_roots",
+    metadata,
+    _id(),
+    _project(),
+    Column("target_id", cast(Any, Uuid), nullable=False),
+    Column("stack", String(200), nullable=False),  # the root folder relative to the source ("." for the root)
+    Column("required_version", String(64), nullable=True),  # a literal constraint only, never an expression
+    Column("providers", cast(Any, JSONB), nullable=False, server_default=text("'[]'::jsonb")),  # [{name, version}]
+    Column("lock_file_present", Boolean, nullable=False),
+    Column("source_revision", String(40), nullable=True),  # the 40-hex commit of the source (D.7)
+    Column("observed_run_id", cast(Any, Uuid), nullable=False),
+    Column("observed_at", cast(Any, DateTime(timezone=True)), nullable=False, server_default=text("now()")),
+    _created(),
+    ForeignKeyConstraint(
+        ["target_id", "project_id"], ["targets.id", "targets.project_id"], name="fk_terraform_roots_target"
+    ),
+    ForeignKeyConstraint(
+        ["observed_run_id", "project_id"],
+        ["discovery_runs.id", "discovery_runs.project_id"],
+        name="fk_terraform_roots_run",
+    ),
+    UniqueConstraint("project_id", "target_id", "stack", name="uq_terraform_roots_target_stack"),
+    CheckConstraint("jsonb_typeof(providers) = 'array'", name="ck_terraform_roots_providers_array"),
+    CheckConstraint("pg_column_size(providers) <= 16384", name="ck_terraform_roots_providers_size"),
+    CheckConstraint(
+        f"source_revision IS NULL OR source_revision ~ '{SOURCE_REVISION_PATTERN}'",
+        name="ck_terraform_roots_source_revision",
+    ),
 )
