@@ -38,9 +38,30 @@ class ConnectionDetailError(ValueError):
         self.reason = reason
 
 
-def _refuse_account_id(field_name: str, value: str | None) -> None:
-    if value is not None and _ACCOUNT_ID_ANYWHERE.search(value) is not None:
+def has_account_id(value: str) -> bool:
+    """True when a 12-digit AWS account ID appears anywhere in the value (D1-1: refused in every field)."""
+    return _ACCOUNT_ID_ANYWHERE.search(value) is not None
+
+
+def refuse_account_id(field_name: str, value: str | None) -> None:
+    if value is not None and has_account_id(value):
         raise ConnectionDetailError(field_name, "an AWS account ID is not allowed here; use a reference name")
+
+
+def check_repo_ref(repo_ref: str) -> None:
+    """D1-2: the repository reference is owner/name, with no account ID."""
+    refuse_account_id("repo_ref", repo_ref)
+    if _REPO_REF_RE.fullmatch(repo_ref) is None:
+        raise ConnectionDetailError("repo_ref", "use owner/name")
+
+
+def check_default_branch(default_branch: str) -> None:
+    """D1-2: a plain branch name. A leading dash, a '..' sequence, or a trailing '/' or '.' is refused."""
+    refuse_account_id("default_branch", default_branch)
+    if _BRANCH_RE.fullmatch(default_branch) is None or default_branch.startswith("-") or ".." in default_branch:
+        raise ConnectionDetailError("default_branch", "use a plain branch name")
+    if default_branch.endswith(("/", ".")):
+        raise ConnectionDetailError("default_branch", "use a plain branch name")
 
 
 @dataclass(frozen=True)
@@ -57,9 +78,9 @@ class AwsAccountConnectionDetail:
         region_label: str,
         environment: str,
     ) -> AwsAccountConnectionDetail:
-        _refuse_account_id("read_role_ref", read_role_ref)
-        _refuse_account_id("region_label", region_label)
-        _refuse_account_id("environment", environment)
+        refuse_account_id("read_role_ref", read_role_ref)
+        refuse_account_id("region_label", region_label)
+        refuse_account_id("environment", environment)
         if read_role_ref is not None:
             try:
                 validate_role_ref(read_role_ref)
@@ -107,14 +128,8 @@ class RepositoryConnectionDetail:
 
     @classmethod
     def create(cls, *, repo_ref: str, default_branch: str, source_repo: str | None) -> RepositoryConnectionDetail:
-        _refuse_account_id("repo_ref", repo_ref)
-        _refuse_account_id("default_branch", default_branch)
-        if _REPO_REF_RE.fullmatch(repo_ref) is None:
-            raise ConnectionDetailError("repo_ref", "use owner/name")
-        if _BRANCH_RE.fullmatch(default_branch) is None or default_branch.startswith("-") or ".." in default_branch:
-            raise ConnectionDetailError("default_branch", "use a plain branch name")
-        if default_branch.endswith(("/", ".")):
-            raise ConnectionDetailError("default_branch", "use a plain branch name")
+        check_repo_ref(repo_ref)
+        check_default_branch(default_branch)
         return cls(repo_ref=repo_ref, default_branch=default_branch, source_path=local_source_path(source_repo))
 
     def public(self) -> dict[str, str]:
