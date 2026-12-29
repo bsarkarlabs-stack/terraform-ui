@@ -37,7 +37,7 @@ async function DashboardContent({ searchParams }: { searchParams: SearchParams }
     listTargets(slug),
     listRequests(slug, { limit: 100 }),
     getConnections(slug),
-    listAgents(slug),
+    listAgents(slug, { pageSize: 1 }),
     listProjects(),
   ]);
 
@@ -76,7 +76,7 @@ async function DashboardContent({ searchParams }: { searchParams: SearchParams }
         />
         <Kpi
           label="Agents with a fresh heartbeat"
-          value={agents.ok ? agents.data.filter((a) => a.heartbeat_fresh).length : "-"}
+          value={agents.ok ? agents.data.total : "-"}
           hint="Manual Cursor IDE until background agents exist"
         />
       </div>

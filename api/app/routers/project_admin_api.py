@@ -26,6 +26,7 @@ from sqlalchemy.exc import IntegrityError
 from app.auth.identity import Identity, current_identity, runtime_engine
 from app.auth.rbac import ProjectContext, require_project
 from app.db.schema import aws_accounts, project_memberships, projects, repository_connections, users
+from app.discovery.config import ConnectionDetailError, check_default_branch, check_repo_ref, has_account_id
 from app.domain.secret_check import contains_secret
 from app.routers.projects_api import ProjectOut
 from app.services.audit import record
@@ -35,9 +36,7 @@ router = APIRouter(prefix="/api/v1/projects", tags=["project-admin"])
 SLUG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$")
 LOGIN_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 POLICY_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
-REPO_REF_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
 BRANCH_PATTERN = re.compile(r"^[A-Za-z0-9._/-]{1,120}$")
-ACCOUNT_ID_PATTERN = re.compile(r"^\d{12}$")
 PROJECT_ROLES = Literal["viewer", "requester", "approver", "auditor", "admin"]
 
 
@@ -97,8 +96,8 @@ def _refuse_secret(value: str, field: str) -> None:
 
 
 def _refuse_reference(value: str, field: str) -> None:
-    """References only: no 12-digit account IDs, no ARNs, nothing that looks like a secret."""
-    if ACCOUNT_ID_PATTERN.fullmatch(value) or "arn:" in value.lower():
+    """References only: no 12-digit account ID anywhere (D1-1), no ARNs, nothing that looks like a secret."""
+    if has_account_id(value) or "arn:" in value.lower():
         raise HTTPException(
             status_code=400, detail={"field": field, "reason": "Use a reference name, not an ID or ARN."}
         )
@@ -414,8 +413,11 @@ def add_repository(
 ) -> ReferenceOut:
     engine = runtime_engine(request)
     _refuse_reference(body.label, "label")
-    if not REPO_REF_PATTERN.fullmatch(body.repo_ref):
-        raise HTTPException(status_code=400, detail={"field": "repo_ref", "reason": "Use owner/name."})
+    try:
+        check_repo_ref(body.repo_ref)
+        check_default_branch(body.default_branch)
+    except ConnectionDetailError as exc:
+        raise HTTPException(status_code=400, detail={"field": exc.field, "reason": exc.reason}) from exc
     _refuse_reference(body.repo_ref, "repo_ref")
     try:
         with engine.begin() as conn:

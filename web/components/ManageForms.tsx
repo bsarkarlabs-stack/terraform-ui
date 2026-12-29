@@ -214,11 +214,9 @@ export function MemberRowActions({ slug, login, role }: { slug: string; login: s
 
   return (
     <div>
-      <label className="sr-only" htmlFor={`role-${login}`}>
-        Role for {login}
-      </label>
       <select
         id={`role-${login}`}
+        aria-label={`Role for ${login}`}
         value={current}
         disabled={pending}
         onChange={(e) => {
