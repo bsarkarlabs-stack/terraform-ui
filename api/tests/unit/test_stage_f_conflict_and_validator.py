@@ -36,24 +36,25 @@ pending_F13 = pytest.mark.xfail(strict=True, reason="F.13 not implemented")
 
 
 @pending_F2
-def test_T_F2_01_fmt_violation_becomes_needs_correction() -> None:
-    """Expected: `terraform fmt -check` failing in the workspace moves the request to NeedsCorrection."""
+def test_T_F2_01_stage_f_fmt_violation_becomes_needs_correction() -> None:
+    """T-F2-01 (F.2): `terraform fmt -check` failing in the workspace moves the request to NeedsCorrection."""
     raise NotImplementedError("validation runner fmt step (F2-2) is not built yet")
 
 
 @pending_F2
-def test_T_F2_02_validate_error_becomes_needs_correction() -> None:
-    """Expected: `terraform validate` failing in the workspace moves the request to NeedsCorrection."""
+def test_T_F2_02_stage_f_validate_error_becomes_needs_correction() -> None:
+    """T-F2-02 (F.2): `terraform validate` failing in the workspace moves the request to NeedsCorrection."""
     raise NotImplementedError("validation runner validate step (F2-2) is not built yet")
 
 
 @pending_F2
-def test_T_F2_03_workspace_deleted_after_the_run() -> None:
-    """Expected: the disposable workspace folder does not exist after the run, on success and on failure."""
+def test_T_F2_03_stage_f_workspace_deleted_after_the_run() -> None:
+    """T-F2-03 (F.2): the disposable workspace folder does not exist after the run, on success and on failure."""
     raise NotImplementedError("validation_workspace cleanup (F2-1) is not built yet")
 
 
-def test_T_F2_04_credential_variables_absent_from_child_environment() -> None:
+def test_T_F2_04_stage_f_credential_variables_absent_from_child_environment() -> None:
+    """T-F2-04 (F.2): credential variables are absent from the validator child environment."""
     child = build_validator_env(HOST_ENV, WORKSPACE)
 
     assert set(child) <= ALLOWED_NAMES

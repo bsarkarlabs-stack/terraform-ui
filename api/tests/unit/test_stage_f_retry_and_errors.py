@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import pytest
 
-from app.domain.validation_feedback import sanitize_findings
+from app.domain.validation_feedback import FINDING_FIELDS, sanitize_findings
 from app.domain.validation_retry import RetryOutcome, RetryReason, decide_retry
 
 pending_F10 = pytest.mark.xfail(strict=True, reason="F.10 not implemented")
+pending_F10_1 = pytest.mark.xfail(strict=True, reason="F.10-1 shape: domain model differs (owner review)")
 
 
 def test_T_F10_01_finding_carries_identifiers_only_and_no_free_text() -> None:
@@ -46,9 +47,16 @@ def test_T_F10_01_finding_carries_identifiers_only_and_no_free_text() -> None:
     assert "free text" not in repr(feedback)
 
 
-@pending_F10
-def test_T_F10_01_mcp_response_shape_is_check_code_file_line_message_hint() -> None:
-    """Expected: submit_code_diff returns validation_failed with a list of {check, code, file, line, message, hint}."""
+@pending_F10_1
+def test_T_F10_01_mcp_response_shape_follows_domain_model() -> None:
+    """Expected: submit_code_diff returns validation_failed with findings in the validation_feedback shape.
+
+    The phase doc (F10-1) names {check, code, file, line, message, hint}. That differs from the domain model, which is
+    the source of truth for shape: {finding_code, rule_id, path, line, message_code, severity, retryable}, with no
+    free-text field. The test follows the domain model. The difference is for owner review; the domain code is not
+    changed here.
+    """
+    assert set(FINDING_FIELDS) == {"finding_code", "rule_id", "path", "line", "message_code", "severity", "retryable"}
     raise NotImplementedError("submit_code_diff validation_failed response (F10-1) is not wired yet")
 
 
