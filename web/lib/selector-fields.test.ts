@@ -1,5 +1,92 @@
 import { describe, expect, it } from "vitest";
-import { SELECTOR_KINDS, selectorKindFor } from "./selector-fields";
+import type { InventoryItem } from "./api/inventory";
+import {
+  SELECTOR_KINDS,
+  catalogTypeFor,
+  inventoryTypeFor,
+  isModifyChoice,
+  modifyChoices,
+  selectorKindFor,
+} from "./selector-fields";
+
+function item(overrides: Partial<InventoryItem>): InventoryItem {
+  return {
+    id: "00000000-0000-4000-8000-000000000001",
+    target: "unified-uat",
+    account_ref: "uat",
+    region: "eu-west-1",
+    stack: null,
+    terraform_address: "aws_subnet.web",
+    resource_type: "subnet",
+    identifier: "subnet-0abc",
+    name: "web",
+    source_status: "ok",
+    deployment_status: "deployed",
+    ownership_status: "managed",
+    attributes: {},
+    observed_run_id: "run-1",
+    observed_at: "2026-12-29T03:00:00Z",
+    ...overrides,
+  };
+}
+
+const DEPLOYED = item({ id: "11111111-1111-4111-8111-111111111111" });
+const NOT_DEPLOYED = item({
+  id: "22222222-2222-4222-8222-222222222222",
+  deployment_status: "not_deployed",
+  identifier: "subnet-0def",
+  name: "api",
+});
+const UNMANAGED = item({ id: "33333333-3333-4333-8333-333333333333", ownership_status: "unmanaged", name: "legacy" });
+const UNVERIFIED = item({ id: "44444444-4444-4444-8444-444444444444", deployment_status: "not_verified", name: "maybe" });
+const UNKNOWN_OWNER = item({ id: "55555555-5555-4555-8555-555555555555", ownership_status: "unknown", name: "tbd" });
+const PENDING = item({ id: "66666666-6666-4666-8666-666666666666", deployment_status: "pending", name: "queued" });
+
+describe("modify choices (D.10-3)", () => {
+  it("lists only Terraform-managed items that are deployed or not yet deployed", () => {
+    const choices = modifyChoices([DEPLOYED, NOT_DEPLOYED, UNMANAGED, UNVERIFIED, UNKNOWN_OWNER, PENDING]);
+    expect(choices.map((c) => c.id)).toEqual([DEPLOYED.id, NOT_DEPLOYED.id]);
+  });
+
+  it("marks deployed items for a direct change and the rest for a configuration-only change", () => {
+    const choices = modifyChoices([DEPLOYED, NOT_DEPLOYED]);
+    expect(choices.map((c) => c.deployed)).toEqual([true, false]);
+  });
+
+  it("labels an item by its name and identifier, never by an ARN or an account id", () => {
+    const withArn = item({
+      id: "77777777-7777-4777-8777-777777777777",
+      name: "arn:aws:ec2:eu-west-1:123456789012:subnet/subnet-0abc",
+      identifier: "subnet-0ghi",
+    });
+    const withAccount = item({ id: "88888888-8888-4888-8888-888888888888", name: null, identifier: "123456789012" });
+    const labels = modifyChoices([DEPLOYED, withArn, withAccount]).map((c) => c.label);
+    expect(labels).toEqual(["web (subnet-0abc)", "subnet-0ghi", "Unnamed item"]);
+    for (const label of labels) {
+      expect(label).not.toMatch(/arn:|\d{12}/i);
+    }
+  });
+
+  it("accepts an item id only when it is one of the choices", () => {
+    const items = [DEPLOYED, UNMANAGED];
+    expect(isModifyChoice(items, DEPLOYED.id)).toBe(true);
+    expect(isModifyChoice(items, UNMANAGED.id)).toBe(false);
+    expect(isModifyChoice(items, "99999999-9999-4999-8999-999999999999")).toBe(false);
+  });
+});
+
+describe("catalog and inventory resource types", () => {
+  it("maps a catalog type to its inventory type and back", () => {
+    expect(inventoryTypeFor("aws_subnet")).toBe("subnet");
+    expect(catalogTypeFor("subnet")).toBe("aws_subnet");
+    expect(catalogTypeFor("instance_profile")).toBe("aws_iam_instance_profile");
+  });
+
+  it("returns null for a type the inventory does not have", () => {
+    expect(inventoryTypeFor("aws_s3_bucket")).toBeNull();
+    expect(catalogTypeFor("ami")).toBeNull();
+  });
+});
 
 describe("selector fields", () => {
   it("offers a selector for each form field that holds an AWS value", () => {
