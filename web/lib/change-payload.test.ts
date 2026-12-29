@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { failureFor } from "./api/client";
 import {
   ITEM_NOT_AVAILABLE,
+  ITEM_NOT_FOUND_TEXT,
+  ITEM_NO_OBSERVED_RUN_TEXT,
   ITEM_REFUSED,
   createRequestBody,
   itemRefusalMessage,
@@ -53,12 +55,12 @@ describe("modify request body (D.10-3)", () => {
     expect(JSON.parse(JSON.stringify(body))).toMatchObject({ operation: "modify", existing_item_id: ITEM });
   });
 
-  it("maps the API refusals of a chosen item to fixed copy: 404 shared, 400 and 409 refused", () => {
-    // 404: another project's item, an unknown id or a foreign target. One shared message for all of them.
+  it("maps a refused chosen item without a known API text to fixed copy", () => {
+    // 404 with no known text: fixed copy.
     expect(itemRefusalMessage({ kind: "not_found" })).toBe(ITEM_NOT_AVAILABLE);
-    // 400: unverified, not-deployed or wrong-type item (the API's detail text is not used).
+    // 400 with no string detail: fixed copy.
     expect(itemRefusalMessage({ kind: "invalid", fields: null })).toBe(ITEM_REFUSED);
-    // 409: a refused item, or the same change already open.
+    // 409 with no known text (a refused item, or the same change already open): fixed copy.
     expect(itemRefusalMessage({ kind: "conflict" })).toBe(ITEM_REFUSED);
   });
 
@@ -117,8 +119,43 @@ describe("refused modify item shows the API's fixed text (DEF-1)", () => {
     expect(shownFor(raw)).not.toContain("arn:aws");
   });
 
-  it("keeps the 404 and 409 copy unchanged", () => {
-    expect(itemRefusalMessage(failureFor(404, { detail: NOT_VERIFIED }))).toBe(ITEM_NOT_AVAILABLE);
-    expect(itemRefusalMessage(failureFor(409, { detail: NOT_VERIFIED }))).toBe(ITEM_REFUSED);
+});
+
+// DEF-R1: the API's 404 and 409 texts for a refused inventory item are shown verbatim (D.7, D.10-3).
+describe("refused modify item shows the API's 404 and 409 text (DEF-R1)", () => {
+  // The message shown for a failed create call, as the action builds it from the API response.
+  const shownFor = (status: number, detail: unknown) => itemRefusalMessage(failureFor(status, { detail }));
+
+  it("shows the API's not-found text for a 404", () => {
+    expect(ITEM_NOT_FOUND_TEXT).toBe("the inventory item was not found for this request's target");
+    expect(shownFor(404, ITEM_NOT_FOUND_TEXT)).toBe("the inventory item was not found for this request's target");
+  });
+
+  it("shows the API's no-observed-run text for a 409", () => {
+    expect(ITEM_NO_OBSERVED_RUN_TEXT).toBe(
+      "the inventory item has no observed discovery run; run discovery again before referencing it",
+    );
+    expect(shownFor(409, ITEM_NO_OBSERVED_RUN_TEXT)).toBe(
+      "the inventory item has no observed discovery run; run discovery again before referencing it",
+    );
+  });
+
+  it("shows the fixed copy for any other 404 text or no detail", () => {
+    expect(shownFor(404, "project not found")).toBe(ITEM_NOT_AVAILABLE);
+    expect(itemRefusalMessage(failureFor(404, null))).toBe(ITEM_NOT_AVAILABLE);
+  });
+
+  it("shows the fixed copy for any other 409, such as the same change already open", () => {
+    expect(shownFor(409, "duplicate")).toBe(ITEM_REFUSED);
+    expect(itemRefusalMessage(failureFor(409, null))).toBe(ITEM_REFUSED);
+    // A 404 text is not a 409 text, and a 409 text is not a 404 text.
+    expect(shownFor(409, ITEM_NOT_FOUND_TEXT)).toBe(ITEM_REFUSED);
+    expect(shownFor(404, ITEM_NO_OBSERVED_RUN_TEXT)).toBe(ITEM_NOT_AVAILABLE);
+  });
+
+  it("never shows a raw detail that is not a known text", () => {
+    const raw = "role arn:aws:iam::123456789012:role/internal failed";
+    expect(shownFor(404, raw)).not.toContain("arn:aws");
+    expect(shownFor(409, raw)).not.toContain("arn:aws");
   });
 });
