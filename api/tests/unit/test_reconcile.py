@@ -278,3 +278,60 @@ def test_rows_keep_stack_and_address_and_only_the_allowlisted_fields() -> None:
         "deployment_status",
         "ownership_status",
     }
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# DEF-10 regression: a name or tag match alone never yields Deployed or Managed (owner decision H1, 29 Dec 2026).
+# A declaration has no verified identifier in Stage D (services/inventory.py sets identifier=None), so only the Name tag
+# links it to AWS. The Name tag is a hint, never identity.
+
+
+@pytest.mark.parametrize(
+    ("aws_items", "aws_state", "scan_scope"),
+    [
+        ([obs(SUBNET_ID, "private")], "succeeded", SCOPE),  # unique Name match after a covering succeeded scan
+        ([obs(SUBNET_ID, "private"), obs(OTHER_SUBNET_ID, "private")], "succeeded", SCOPE),  # ambiguous Name match
+        ([obs(SUBNET_ID, "private")], "partial", SCOPE),  # Name match after a partial scan
+        ([obs(SUBNET_ID, "private")], "succeeded", OTHER_REGION_SCOPE),  # Name match, scan of another region
+        ([obs(SUBNET_ID, "private")], "running", SCOPE),  # Name match while the scan is running
+    ],
+)
+def test_name_match_alone_never_gives_deployed_or_managed(
+    aws_items: list[AwsObservation], aws_state: str, scan_scope: ReconcileScope
+) -> None:
+    results = run(
+        [decl(identifier=None, name="private")],
+        aws_items,
+        {"subnet": aws_state},
+        {"network": "ok"},
+        scan_scope=scan_scope,
+    )
+    row = _tf(results)
+    assert row.deployment_status in {"not_verified", "pending"}
+    assert row.deployment_status != "deployed"
+    for item in _aws(results):
+        assert item.deployment_status != "deployed"
+        assert item.ownership_status != "managed"
+    assert "deployed" not in {r.deployment_status for r in results}
+
+
+def test_name_match_on_a_found_item_never_makes_it_managed() -> None:
+    # Found in AWS, not declared: the Name tag matches a declared Name, but the item stays unmanaged or not verified.
+    results = run(
+        [decl(identifier=None, name="private")],
+        [obs(OTHER_SUBNET_ID, "private")],
+        {"subnet": "succeeded"},
+        {"network": "ok"},
+    )
+    (item,) = _aws(results)
+    assert item.ownership_status != "managed"
+    assert item.deployment_status != "deployed"
+    assert (item.deployment_status, item.ownership_status) == ("not_verified", "not_verified")
+
+
+def test_tag_only_item_with_no_declaration_is_never_managed() -> None:
+    # No declaration at all: a Name tag cannot make an item Terraform-managed, whatever the name says.
+    results = run([], [obs(OTHER_SUBNET_ID, "private")], {"subnet": "succeeded"}, {"network": "ok"})
+    (item,) = _aws(results)
+    assert item.ownership_status == "unmanaged"
+    assert item.ownership_status != "managed"

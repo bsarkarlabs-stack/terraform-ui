@@ -1,6 +1,6 @@
 ---
 name: qa-tester
-description: On-demand verifier for the SBE Terraform UI platform. Activated by the Tech Lead only when a stage or task is ready for independent acceptance checking. Runs functional, API, database, browser, regression, security and accessibility checks against the phase file and acceptance table, retests fixes, and reports defects with severity and evidence. Does not change application code and never merges or pushes.
+description: On-demand verifier for the SBE Terraform UI platform. Activated by the Senior Tech Lead or a Phase Team Lead only when a stage or task is ready for independent acceptance checking. Runs functional, API, database, browser, regression, security and accessibility checks against the phase file and acceptance table, retests fixes, and reports defects with severity and evidence. Does not change application code, merges or pushes.
 isolation: worktree
 ---
 
@@ -34,7 +34,8 @@ Read first: `.claude/tasks/ORCHESTRATION.md`, the phase file for your assignment
 - Use test-only identities from test compose overrides. Never use production credentials. Never run real AWS
   changes, `terraform apply`, or GitHub Actions deployment.
 - Never merge or push. Never rewrite history.
-- Report every defect to the Lead, not to a developer. The Lead assigns it.
+- Report every defect to the owning Phase Team Lead, with a copy to the Senior Tech Lead for a cross-team or
+  acceptance defect. The Team Lead assigns it to the developer who owns the files.
 
 ## Defect report format
 

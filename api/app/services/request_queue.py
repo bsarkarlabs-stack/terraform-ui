@@ -23,6 +23,7 @@ import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
+from app.domain.agent_source import DEFAULT_SOURCE
 from app.domain.leases import LeaseError, acquire, is_active, is_expired_claim, require_active
 from app.domain.request_state import CLAIMABLE, RequestState, transition
 from app.domain.secret_check import contains_secret
@@ -104,18 +105,18 @@ class RequestQueue:
 
     # --- writes ------------------------------------------------------------
 
-    def claim(self, request_id: str, holder: str) -> tuple[RequestRecord, str]:
+    def claim(self, request_id: str, holder: str, source: str = DEFAULT_SOURCE) -> tuple[RequestRecord, str]:
         with self._lock:
-            return self._claim(request_id, holder)
+            return self._claim(request_id, holder, source)
 
-    def _claim(self, request_id: str, holder: str) -> tuple[RequestRecord, str]:
+    def _claim(self, request_id: str, holder: str, source: str) -> tuple[RequestRecord, str]:
         if not HOLDER_PATTERN.fullmatch(holder):
             raise ValueError("holder must be 1 to 64 letters, digits, dots, dashes or underscores.")
         now = self._clock()
         record = self._sweep(self._scoped(request_id), now)
         if record.attempts >= self._max_attempts:
             raise LeaseError(RETRY_LIMIT_TEXT)
-        lease, token = acquire(record.id, record.state, record.lease, holder, now, self._ttl)
+        lease, token = acquire(record.id, record.state, record.lease, holder, now, self._ttl, source=source)
         # The store commits the lease first (compare and set on the version). Only the claim that won
         # the commit creates a clone, so a losing claim never touches the winner's folder.
         pending = record.with_changes(state=transition(record.state, RequestState.CLAIMED), lease=lease)

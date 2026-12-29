@@ -6,7 +6,9 @@ description: Git worktree, branch and commit rules for parallel development on t
 # Git worktree and commit rules
 
 - Work only in your own worktree under `.claude/worktrees/`, on your own branch. Do not work in the main checkout.
-- Commit locally only. Never push. Never merge into `main` or another branch. Only the Tech Lead merges and integrates.
+- Commit locally only. Never push. Never merge. Phase Team Leads merge approved commits into their phase integration
+  branch. Only the Senior Tech Lead merges into the project integration branch and into `main`
+  (see `continuous-integration`).
 - Never rewrite history: no rebase of shared branches, no amend of a commit that has been shared, no force push.
 - Never use a bare `git stash` or `git stash pop`. The stash list is shared with other sessions. If you must set work
   aside, commit it as a WIP commit on your own branch.

@@ -85,7 +85,7 @@ describe("resource functions", () => {
   it("encodes the project slug so it cannot change the route", async () => {
     const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(respond(404, { detail: "nope" }));
     const result = await getProject("../admin");
-    expect(result).toEqual({ ok: false, kind: "not_found" });
+    expect(result).toEqual({ ok: false, kind: "not_found", detail: "nope" });
     expect(String(spy.mock.calls[0][0])).toContain("/api/v1/projects/..%2Fadmin");
     expect(segment("a/b c")).toBe("a%2Fb%20c");
   });
@@ -102,6 +102,6 @@ describe("resource functions", () => {
 
   it("apiPost maps a 409 duplicate to conflict", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(respond(409, { detail: "duplicate" }));
-    expect(await apiPost("/api/v1/x", {})).toEqual({ ok: false, kind: "conflict" });
+    expect(await apiPost("/api/v1/x", {})).toEqual({ ok: false, kind: "conflict", detail: "duplicate" });
   });
 });

@@ -11,10 +11,10 @@ export const API_BASE = process.env.API_BASE_URL ?? "http://127.0.0.1:8000";
 export const API_TIMEOUT_MS = 8000;
 
 export type ApiFailure =
-  | { kind: "not_found" } // 404: also used for projects the user cannot see (same answer as the API)
+  | { kind: "not_found"; detail?: string } // 404: also used for projects the user cannot see (same answer as the API)
   | { kind: "forbidden" } // 403
   | { kind: "unauthorized" } // 401
-  | { kind: "conflict" } // 409
+  | { kind: "conflict"; detail?: string } // 409; detail: see failureFor
   | { kind: "invalid"; fields: Record<string, string> | null; detail?: string } // 400 or 422; detail: see failureFor
   | { kind: "unavailable" }; // 5xx, network error or timeout
 
@@ -60,11 +60,25 @@ export function fieldErrors(body: unknown): Record<string, string> | null {
   return Object.keys(fields).length > 0 ? fields : null;
 }
 
+// The string detail of a body, or undefined. Only a string is kept: a list or an object is never a fixed text.
+function stringDetail(body: unknown): string | undefined {
+  if (!body || typeof body !== "object") return undefined;
+  const detail = (body as { detail?: unknown }).detail;
+  return typeof detail === "string" ? detail : undefined;
+}
+
+// A 404 or 409 with a string detail keeps that text (for example a refused inventory item, DEF-R1). It is kept only
+// so the caller can match it to its own fixed copy, and only when it is a string. A page never renders it directly.
+function keepDetail<T extends { kind: "not_found" | "conflict" }>(failure: T, body: unknown): T & { detail?: string } {
+  const detail = stringDetail(body);
+  return detail === undefined ? failure : { ...failure, detail };
+}
+
 export function failureFor(status: number, body: unknown): ApiFailure {
-  if (status === 404) return { kind: "not_found" };
+  if (status === 404) return keepDetail({ kind: "not_found" as const }, body);
   if (status === 403) return { kind: "forbidden" };
   if (status === 401) return { kind: "unauthorized" };
-  if (status === 409) return { kind: "conflict" };
+  if (status === 409) return keepDetail({ kind: "conflict" as const }, body);
   if (status === 400 || status === 422) {
     // A 400 with a string detail is a fixed refusal text from the API (for example a refused inventory item). It is
     // kept as `detail` only so the caller can match it to its own fixed copy. A page never renders it directly.

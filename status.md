@@ -1,9 +1,60 @@
 # Status: SBE AI Terraform Platform
 
-Last updated: 2026-12-29 (Tech Lead, after the 03:41 audit). Stage B accepted by the owner for the local pilot. Stage C is in closure. Stage D runs in parallel with Stage C closure on the owner's instruction (see decisions.md, 29 Dec). Local `main` is at `05d22e5`. Nothing after `cd00e4a` is pushed: owner authorisation is needed first.
+Last updated: 2026-12-29 (Senior Tech Lead, checkpoint consolidation). Stage B accepted by the owner for the local pilot. Stage C and Stage D are NOT accepted (closure in progress). The integrated development checkpoint is pushed to `main` under the owner's authorisation of 29 Dec 2026 (see the Checkpoint section below).
 Repo: https://github.com/bsarkarlabs-stack/terraform-ui (private, `main`)
-Latest pushed commit: `cd00e4a` (Stage A review fixes). Stage A accepted by the owner.
+Latest pushed commit: the checkpoint merge on `main` described below (fast-forward from `c14bfa7`, no force). Stage A accepted by the owner.
 Current work: Stage C closure (T-C11/T-C12 fix, sbe-e2e acceptance run, QA) and Stage D (D.7 API, D.10 web), in parallel. Plan: [.claude/tasks/02b-stage-b-backend.md](.claude/tasks/02b-stage-b-backend.md). Architecture: section 17 of [SBE_AI_Terraform_Platform_Architecture.md](SBE_AI_Terraform_Platform_Architecture.md).
+
+## Checkpoint (29 Dec 2026): integrated development checkpoint on `main`
+
+Pushed under the owner's authorisation of 29 Dec 2026, as a fast-forward of `origin/main` from `c14bfa7`. No force
+push. The checkpoint is the merge that adds this section; its SHA is in the owner report.
+
+**Verified on the code head `4a4f07b` (the closure head). This checkpoint adds only docs on top of it.**
+- API on PostgreSQL, full suite: 630 passed, 13 skipped, 0 failed, exit 0 (run `b5203et04`). The 13 skips are 10 E2E
+  tests that need the stack and 3 host-only contract tests.
+- Web unit tests: 21 files, 191 tests passed. Type-check and lint pass. The production build was not run on this head.
+- Alembic: one head, `0004d`.
+- Secret scan of the full diff against `origin/main`: no secret-shaped text. No `.env`, state, plan or `tfvars` file is
+  tracked.
+
+**Included**
+- Stage A dashboard. Stage B backend (accepted for the local pilot).
+- Stage C and D closure fixes merged into the closure branch: target-level SSE authorisation; stream role revocation;
+  H4 scan-before-store and secret-file handling; DEF-07 styled 404; DEF-R1 refusal copy; the DEF-10 verified-identity
+  gate; backend-authoritative modify identity.
+- D.3 persistence, and the D.5, D.6, D.7, D.8, D.11 and D.12 branches merged (see `git log`). The D.7 QA verdict is open.
+- Team structure, merge model and role skills (`continuous-integration`, `phase-team-lead`, `reliability-triage`,
+  `platform-gap-review`). The `.terraform.lock.hcl` rule: F.1 refuses lock-file changes; F.7 requires one per root stack
+  (owner decision, 29 Dec 2026).
+
+**Not accepted (pending)**
+- Stage C: not accepted. The last desktop browser run (single worker, on `4a4f07b`) gave 30 passed and 20 failed. The
+  failing groups are: T-C10 (S-1), T-C17 (S-2), T-C4 and T-C5 (S-3), T-C7 (S-4), T-C8 and T-C9 identity runs (S-5), and
+  T-D10-01 to 03 (S-6). The S-1 to S-4 and S-6 fixes are on their own branches and are not in this checkpoint. This
+  run has not been repeated on the checkpoint head.
+- Stage D: not accepted. No final QA verdict is recorded (QA-01 and QA-02 open). T-D10-01 to 03 are not verified.
+- Owner acceptance of Stage C and Stage D (S-8): pending.
+
+**Excluded (on branches, not integrated)**
+- All Stage E branches: E.12 enrollment (`stage-e/enrollment`), E.13 to E.21, and E.23 sessions. The paused
+  `agent/dev-02/e-sessions-lease` also adds a second `0005`, so it is not merged.
+- Stage F modules F.1 to F.12.
+- GAP backend (`gap/backend-followup`, migrations 0004e to 0004i) and GAP web (`gap/web-followup`).
+- H2 (`security/h2-account-identity`), H5 (`security/h5-project-source`), and the Stage K wizard (`stage-k/onboarding-wizard`).
+- Reason: unverified, or the migration chain and gates must be settled first (`.claude/tasks/TEAMS.md`, sections 6 and 7).
+
+**Known limitations**
+- The API runs on one worker. Multi-process concurrency is Stage I (SI-1).
+- No real Cursor, AWS, GitHub or Terraform action is enabled. The HashiCorp MCP is not configured (Stage E).
+- The secrets and credentials design is a proposal only. Nothing is implemented.
+- H3 (MCP lease-token exposure) is open. The rest of the architecture-gap backlog is in `INFRASTRUCTURE_GAP_TASKS.md`.
+- The progress monitor's summary and alerts have been stale since 16:31 on 29 Dec. This is a monitoring issue, not a product issue.
+
+**Next**
+1. Stabilization S-1 to S-4 and S-6 merged into `int/stabilization`, then a browser run on the new head, then QA.
+2. Stage E migration chain: one `0005`. The paused branch is rebased to `0006` or retired.
+3. Owner decisions in `.claude/tasks/TEAMS.md`, section 8.
 
 ## How this file is used
 
@@ -224,7 +275,7 @@ Still open for this loop:
 3. After review: the dynamic catalog (T-1.12 to T-1.17).
 4. After D2 is answered: write the auth step in the phase file (02), then implement the local-only identity (option D) and the T1-07 tests before any database work.
 
-Local commits not yet pushed. Push waits for the owner's word.
+The checkpoint is pushed under the owner's authorisation (see the Checkpoint section). Stage C and D acceptance is still pending.
 
 ## Owner direction (29 Dec 2026): what changed and what is pending
 
@@ -235,3 +286,4 @@ Local commits not yet pushed. Push waits for the owner's word.
 - **Stage E:** the E.0 design is on gent/dev-02/e0-design (dcf2fc1), based on the D.7 checkpoint, awaiting review. It needs the decisions above applied.
 - **Import tasks added:** D12 (Stage D), E22 and E23 (Stage E), G-IMP (Stage G), H-IMP (Stage H), all in the phase files.
 - **Owner inputs still needed:** the data-sharing conflict (written reconciliation), the HashiCorp image approval, the validation retry limit (F10-2), and whether an unmanaged item may be a modify target (the decision says no).
+- **Lock file rule (29 Dec 2026, owner approved):** `.terraform.lock.hcl` must exist in each applicable root stack, and Cursor must never modify or delete it. Recorded in [docs/decisions.md](docs/decisions.md) and phase 02f (F1-1, F7-3). Code is not yet written: the F.1 branch `25d4eb2` refuses changed lock files, and the F.7 presence check is still to be built.

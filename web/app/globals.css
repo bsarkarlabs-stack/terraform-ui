@@ -33,6 +33,14 @@ body {
   margin: 0;
 }
 
+/* Form controls do not inherit the page font by default, so inputs and selects used the browser's own font (DEF-03). */
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
 /* Links in running text are underlined, so they are not told apart by colour alone (WCAG 1.4.1). */
 a {
   color: var(--accent);
@@ -268,14 +276,32 @@ h2 {
   gap: 16px;
 }
 
-/* Tables */
+/* Horizontal overflow cue (T-C13 DEF-09, DEF-11). A shadow sits on an edge only while content is scrolled out of view
+   on that side. The cover gradients (local) hide the shadow once the edge is reached. Pure CSS, no JavaScript. */
+.table-wrap,
+pre {
+  background-image:
+    linear-gradient(to right, var(--cover) 30%, rgba(255, 255, 255, 0)),
+    linear-gradient(to left, var(--cover) 30%, rgba(255, 255, 255, 0)),
+    linear-gradient(to right, var(--shade), rgba(255, 255, 255, 0)),
+    linear-gradient(to left, var(--shade), rgba(255, 255, 255, 0));
+  background-repeat: no-repeat;
+  background-size: 28px 100%, 28px 100%, 12px 100%, 12px 100%;
+  background-position: left center, right center, left center, right center;
+  background-attachment: local, local, scroll, scroll;
+}
+
 .table-wrap {
+  --cover: var(--panel);
+  --shade: rgba(16, 24, 40, 0.22);
   overflow-x: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--panel);
+  background-color: var(--panel);
   box-shadow: var(--shadow);
 }
+
+/* Tables */
 
 table {
   width: 100%;
@@ -509,6 +535,11 @@ textarea {
   max-width: 100%;
 }
 
+/* Keeps an identifier on one line inside a table cell (T-C13 DEF-05). The table scrolls instead of splitting it. */
+.nowrap {
+  white-space: nowrap;
+}
+
 /* Key-value lists */
 .kv {
   margin: 0;
@@ -542,7 +573,9 @@ textarea {
 
 /* Code and diff */
 pre {
-  background: #0f1420;
+  --cover: #0f1420;
+  --shade: rgba(255, 255, 255, 0.3);
+  background-color: #0f1420;
   color: #e6edf7;
   padding: 14px;
   border-radius: var(--radius);
@@ -678,5 +711,32 @@ pre {
   }
   .kv-row {
     grid-template-columns: 1fr;
+  }
+}
+
+/* Phones: the navigation opens from a Menu button, so the first screen shows the page (T-C13 DEF-06). */
+.nav-toggle {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .nav-toggle {
+    display: block;
+    width: 100%;
+    margin: 0 0 12px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: #fff;
+    color: var(--text);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .nav:not(.is-open) {
+    display: none;
   }
 }

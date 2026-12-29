@@ -22,12 +22,13 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from sqlalchemy import Engine, select
 
 from app.db.inventory import RESOURCE_TYPES
 from app.db.schema import projects, target_memberships
+from app.domain.agent_source import DEFAULT_SOURCE, SOURCE_HEADER, mcp_source
 from app.domain.leases import LeaseError
 from app.domain.request_state import RequestState
 from app.integrations.interfaces import (
@@ -138,6 +139,20 @@ def _audit_refusal(engine: Engine | None, tool: str, holder: str | None, exc: Ba
         )
 
 
+def _declared_source(ctx: Context | None) -> str:  # type: ignore[type-arg]
+    """The source the MCP client declared in its HTTP header. No HTTP request (in-process calls): the default."""
+    if ctx is None:
+        return DEFAULT_SOURCE
+    try:
+        request = ctx.request_context.request
+    except ValueError:  # no request context outside an MCP call
+        return DEFAULT_SOURCE
+    headers = getattr(request, "headers", None)
+    if headers is None:
+        return DEFAULT_SOURCE
+    return mcp_source(headers.get(SOURCE_HEADER))
+
+
 def _to_value_error(exc: HTTPException) -> ValueError:
     """Validation raised by the shared request service becomes a plain refusal for the agent."""
     return ValueError(str(exc.detail))
@@ -180,13 +195,14 @@ def build_mcp(queue: RequestQueue, activity: ActivityLog, engine: Engine | None 
 
     @mcp.tool()
     @tool_audit("claim_request")
-    def claim_request(request_id: str, holder: str) -> dict[str, Any]:
+    # Bare Context: FastMCP injects the context only when the annotation is a plain class (not Context[...]).
+    def claim_request(ctx: Context, request_id: str, holder: str) -> dict[str, Any]:  # type: ignore[type-arg]
         """Claim a request. Returns lease_token (shown once: keep it), the workspace folder name and the lease expiry.
 
         A claim that is not renewed before it expires goes back to Pending and its workspace is removed.
         A request can be claimed only a limited number of times, then it is Failed.
         """
-        record, token = queue.claim(request_id, holder)
+        record, token = queue.claim(request_id, holder, source=_declared_source(ctx))
         if record.lease is None:  # claim() always sets the lease; this keeps the type honest
             raise RuntimeError("Claim did not produce a lease.")
         return {

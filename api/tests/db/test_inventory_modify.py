@@ -50,6 +50,7 @@ API_ROOT = Path(__file__).resolve().parents[2]
 REVISION = "0123456789abcdef0123456789abcdef01234567"  # a 40-hex Terraform source commit (test value)
 REPOSITORY = "acme/infra"  # owner/name test value
 STACK = "stacks/network"
+_DEFAULT_STACK: Any = object()  # sentinel: a managed item gets STACK unless the caller passes stack (None included)
 
 
 def _modify_request(
@@ -89,7 +90,7 @@ def _item(
     *,
     deployment: str = "deployed",
     ownership: str = "managed",
-    stack: str | None = None,
+    stack: Any = _DEFAULT_STACK,
     terraform_address: str | None = None,
     source_revision: str | None = None,
     source_status: str = "ok",
@@ -124,7 +125,9 @@ def _item(
                 source_status=source_status,
                 deployment_status=deployment,
                 ownership_status=ownership,
-                stack=stack,
+                # DEF-10: a managed item is Git-defined, so it carries its stack (the verified identity) unless the
+                # caller passes stack explicitly (None included). AWS-only managed rows are tested separately.
+                stack=(STACK if ownership == "managed" else None) if stack is _DEFAULT_STACK else stack,
                 # A deployed, managed item is Terraform-declared, so it has a stored address (the approved modify rule
                 # takes resource_reference from it). The default matches the modify bodies in these tests.
                 # Configuration-only fixtures pass their address explicitly, including None, as before.

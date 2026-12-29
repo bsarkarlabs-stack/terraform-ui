@@ -4,6 +4,7 @@
 // server action, which checks them and creates the request. The prompt builder stays on the catalog page only.
 import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
+import { OperationChoice } from "@/components/OperationChoice";
 import { submitChange } from "@/app/requests/new/actions";
 import { referenceExample } from "@/lib/change-reference";
 import type { FormField, ResourceForm } from "@/lib/catalog-api";
@@ -126,29 +127,7 @@ export function NewChangeForm({
         )}
       </div>
 
-      <fieldset className="field" style={{ border: 0, padding: 0 }}>
-        <legend>Operation</legend>
-        <label style={{ display: "block" }}>
-          <input
-            type="radio"
-            name="operation"
-            value="create"
-            checked={operation === "create"}
-            onChange={() => setOperation("create")}
-          />{" "}
-          Create a new resource
-        </label>
-        <label style={{ display: "block" }}>
-          <input
-            type="radio"
-            name="operation"
-            value="modify"
-            checked={operation === "modify"}
-            onChange={() => setOperation("modify")}
-          />{" "}
-          Modify an existing resource
-        </label>
-      </fieldset>
+      <OperationChoice operation={operation} onChange={setOperation} />
 
       {operation === "modify" && (
         <>

@@ -20,7 +20,7 @@ from app.db.schema import platform_events, project_memberships, projects, users
 from app.main import create_app
 from app.routers.events_api import fetch_events, format_frame, parse_last_event_id, stream_events
 from app.settings import McpSettings
-from tests.db.helpers import uid
+from tests.db.helpers import admin_context, uid
 
 
 def _project(engine: Engine, role: str | None = None) -> dict[str, Any]:
@@ -121,7 +121,12 @@ def test_t_b7_03_stream_sends_missed_events_then_stops_at_the_poll_limit(app_eng
         return [
             frame
             async for frame in stream_events(
-                app_engine, project, after, poll_seconds=0.001, keepalive_seconds=60, max_polls=2
+                app_engine,
+                admin_context(app_engine, project),
+                after,
+                poll_seconds=0.001,
+                keepalive_seconds=60,
+                max_polls=2,
             )
         ]
 

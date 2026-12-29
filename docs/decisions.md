@@ -14,6 +14,7 @@ Each decision is recorded once, with the date and who decided. Changing one need
 | 2026-12-28 | Conflict check blocks and reports; it never overrides automatically (PLAN_REVIEW section 3, item 5) | Owner |
 | 2026-12-28 | Apply workflow lives in a separate automation repository; the apply role trusts only its `main` branch | Owner |
 | 2026-12-28 | Migrations use Alembic (SQLAlchemy 2.x), not hand-written SQL files | Owner |
+| 2026-12-29 | `.terraform.lock.hcl` is required in each applicable Terraform root stack. Cursor must never modify or delete it. Provider upgrades are never automatic (F7-3, F1-1) | Owner |
 
 ## Provisional (easy defaults, reversible, owner may change)
 
@@ -256,3 +257,20 @@ catalog. They are not deployed resource inventory.
 4. A failed refresh keeps the last good cache and marks it stale. It never empties the catalog.
 5. Acceptance: paginated and searchable catalog query; no inventory rows are created for instance types; TTL respected;
    failed refresh keeps the stale cache; the dashboard labels the catalog as reference data.
+
+## Architect review findings: owner direction (29 Dec 2026)
+
+Source: docs/reviews/architect-review.md (review/architect-review, commit 4afd284).
+
+1. H1 (Terraform ownership): names and tags are never proof of Terraform ownership. Stage D keeps Unknown and Not Verified
+   deployment status, and keeps configuration-only modification eligible when source identity is verified. Stage G adds a
+   trusted, read-only state metadata adapter that verifies Terraform address to AWS identity. Raw state is never exposed to
+   the AI and never stored in ordinary application storage.
+2. H4 (secret scan before store) and the confirmed target and SSE authorization leaks are security defects. Fix now,
+   with targeted security regression tests.
+3. H5 (global source repository, multi-client isolation) and H3 (MCP lease token exposed to the model) must be fixed
+   before real Cursor or multi-project operation.
+4. H2 (no AWS account identity check) must be fixed before real AWS discovery or deployment.
+5. Account IDs and role references may be stored as restricted configuration metadata, under the approved policy.
+6. Acceptance claims are corrected to match the review. The B.2 claim on target visibility and the B.8 claim on secrets
+   are not accepted until the fixes above are verified.

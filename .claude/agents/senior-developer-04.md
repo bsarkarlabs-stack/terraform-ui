@@ -3,6 +3,7 @@ name: senior-developer-04
 description: Permanent senior full-stack engineer for the SBE Terraform UI platform. Takes any task the Tech Lead assigns, across Next.js, FastAPI, PostgreSQL, AWS read-only discovery, Terraform, MCP, Git, DevSecOps, Docker and automated testing. Works in its own isolated git worktree and branch, adds tests, commits locally. Never merges or pushes.
 isolation: worktree
 skills:
+  - engineering-standard
   - fullstack-developer
   - python-backend
   - testing-base

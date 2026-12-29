@@ -1,6 +1,9 @@
 -- TEST-ONLY (T-D10-01, T-D10-03). Adds one fixture discovery run and its inventory items for proj-demo / unified-uat.
 -- No AWS call is made: the e2e stack has no AWS account. The run is marked partial with error_code e2e_fixture, so it
 -- is never a succeeded run and the Stage D pending panel stays visible. Every value is a fixture name, not a real one.
+-- DEF-10: the stored statuses are honest for a partial run. No deployment is verified, so deployed and not_deployed are
+-- stored as not_verified. A managed status with no stack linkage is stored as not_verified. Only the Git-defined VPC
+-- (stack e2e-network) keeps managed, as its verified identity. The read paths apply the same gate again.
 -- Idempotent: the run is added once, and each item is added only when its identifier is not yet in the target. The runtime role has no DELETE, so none is used.
 \set ON_ERROR_STOP on
 
@@ -38,14 +41,14 @@ SELECT run.project_id, run.target_id, 'e2e-fixture-account', 'mock-region', v.st
        v.source_status, v.deployment_status, v.ownership_status, '{}'::jsonb, run.id, now()
 FROM run
 CROSS JOIN (VALUES
-  (NULL, 'aws_subnet.app',                  'subnet',           'subnet-e2e-app',        'e2e-app-subnet',     'ok',      'deployed',     'managed'),
-  (NULL, NULL,                              'vpc',              'vpc-e2e-shared',        'e2e-shared-vpc',     'ok',      'deployed',     'unmanaged'),
+  (NULL, 'aws_subnet.app',                  'subnet',           'subnet-e2e-app',        'e2e-app-subnet',     'ok',      'not_verified', 'not_verified'),
+  (NULL, NULL,                              'vpc',              'vpc-e2e-shared',        'e2e-shared-vpc',     'ok',      'not_verified', 'unmanaged'),
   (NULL, NULL,                              'subnet',           'subnet-e2e-unverified', 'e2e-unverified',     'partial', 'not_verified', 'not_verified'),
-  (NULL, 'aws_security_group.web',          'security_group',   'sg-e2e-web',            'e2e-web-sg',         'ok',      'not_deployed', 'managed'),
-  (NULL, NULL,                              'ami',              'ami-0e2e0001',          'e2e-base-ami',       'ok',      'deployed',     'unmanaged'),
-  (NULL, 'aws_iam_instance_profile.app',    'instance_profile', 'e2e-app-profile',       'e2e-app-profile',    'ok',      'deployed',     'managed'),
-  (NULL, 'aws_route_table.private',         'route_table',      'rtb-e2e-private',       'e2e-private-rt',     'ok',      'deployed',     'managed'),
-  ('e2e-network', 'aws_vpc.mock', 'vpc', 'vpc-mock-01', 'e2e-mock-vpc', 'ok', 'deployed', 'managed')
+  (NULL, 'aws_security_group.web',          'security_group',   'sg-e2e-web',            'e2e-web-sg',         'ok',      'not_verified', 'not_verified'),
+  (NULL, NULL,                              'ami',              'ami-0e2e0001',          'e2e-base-ami',       'ok',      'not_verified', 'unmanaged'),
+  (NULL, 'aws_iam_instance_profile.app',    'instance_profile', 'e2e-app-profile',       'e2e-app-profile',    'ok',      'not_verified', 'not_verified'),
+  (NULL, 'aws_route_table.private',         'route_table',      'rtb-e2e-private',       'e2e-private-rt',     'ok',      'not_verified', 'not_verified'),
+  ('e2e-network', 'aws_vpc.mock', 'vpc', 'vpc-mock-01', 'e2e-mock-vpc', 'ok', 'not_verified', 'managed')
 ) AS v(stack, terraform_address, resource_type, identifier, name, source_status, deployment_status, ownership_status)
 WHERE NOT EXISTS (
   SELECT 1 FROM inventory_items i WHERE i.target_id = run.target_id AND i.identifier = v.identifier
