@@ -85,9 +85,12 @@ Also: `platform_events` gains `inventory.updated`, `discovery.started`, `discove
 
 ## D.7 Existing resource selection for modify requests
 
-- [ ] D7-1 A request with `operation = modify` must reference an inventory item of the same project and target (`existing_item_id`). The API refuses references to `unverified` or `not_deployed` items.
-- [ ] D7-2 The request stores the item id and the observed run id, so a stale reference is visible.
-- [ ] D7-3 Tests: T-D7-01 modify with an item from another project refused; T-D7-02 modify with an `unverified` item refused; T-D7-03 modify with a valid item stored with the observed run id.
+- [ ] D7-1 A request with `operation = modify` must reference an inventory item of the same project and target (`existing_item_id`). Owner rules (decisions.md, 29 Dec 2026, item 6):
+  - Direct modify: the item is Terraform-managed (`ownership_status = managed`) and `deployed`.
+  - Configuration-only change: the item is Terraform-managed and `not_deployed` (defined in Terraform, not yet deployed).
+  - Refused: unmanaged items in every case (`not_managed`); items with `deployment_status` or `ownership_status` `not_verified`, `unknown` or `pending` (`not_verified`); a missing `observed_run_id` (`no_observed_run`, HTTP 409, never 500). Foreign-project, other-target and unknown items share one `not_found` message.
+- [ ] D7-2 The request stores the item id and the observed run id, so a stale reference is visible. One reference row per request.
+- [ ] D7-3 Tests (`api/tests/db/test_inventory_modify.py`, `test_inventory_modify_api.py`): T-D7-01 modify with an item from another project refused; T-D7-02 modify with an unverified item refused; T-D7-03 modify with a valid managed, deployed item stored with the observed run id; T-D7-04 unmanaged item refused whatever its deployment status; T-D7-05 managed, not-deployed item allowed for a configuration-only request; T-D7-06 NULL observed run gives 409, not 500; migration 0004b round trip.
 
 ## D.8 Background synchronization and live updates
 

@@ -588,7 +588,8 @@ def read_inventory_for_agent(
 
 
 # D.7: a modify request names an existing resource by an inventory item of the same project and target. The request
-# keeps the item id and the run that observed it. Unverified and not-deployed items are refused.
+# keeps the item id and the run that observed it. Only Terraform-managed items can be referenced: a direct modify needs
+# a deployed item, a configuration-only change needs a not-deployed item. Unmanaged and unverified items are refused.
 INVENTORY_TYPE_FOR_RESOURCE: Final[dict[str, str]] = {
     "aws_vpc": "vpc",
     "aws_subnet": "subnet",
@@ -602,8 +603,9 @@ MODIFY_REFERENCE_MESSAGES: Final[dict[str, str]] = {
     "not_found": "the inventory item was not found for this request's target",
     "not_modify": "only a modify request can reference an existing resource",
     "type_mismatch": "the inventory item is not of the request's resource type",
-    "not_deployed": "the inventory item is not deployed, so it cannot be modified",
+    "not_managed": "the inventory item is not managed by Terraform, so it cannot be modified",
     "not_verified": "the inventory item is not verified; reference a verified item",
+    "no_observed_run": "the inventory item has no observed discovery run; run discovery again before referencing it",
     "already_referenced": "this request already references an inventory item",
 }
 
@@ -631,7 +633,9 @@ def record_modify_reference(
 
     The caller runs this in the same transaction as the request's creation, so a refused reference leaves no request
     behind. Rules: the request is a modify request of this project; the item is of this project and the request's
-    target; the item's type matches the resource; the item is deployed and its ownership is managed or unmanaged.
+    target; the item's type matches the resource; the item is Terraform-managed (ownership managed) and either deployed
+    (direct modify) or not_deployed (configuration-only change); the item has an observed run. Unmanaged items are
+    refused in all cases, and not_verified or unknown items are refused.
     """
     request = conn.execute(
         select(requests.c.operation, requests.c.target_id, requests.c.resource_type).where(
@@ -659,10 +663,12 @@ def record_modify_reference(
         raise ModifyReferenceError("not_found")
     if INVENTORY_TYPE_FOR_RESOURCE.get(request.resource_type) != item.resource_type:
         raise ModifyReferenceError("type_mismatch")
-    if item.deployment_status == "not_deployed":
-        raise ModifyReferenceError("not_deployed")
-    if item.deployment_status != "deployed" or item.ownership_status not in ("managed", "unmanaged"):
+    if item.ownership_status == "unmanaged":
+        raise ModifyReferenceError("not_managed")
+    if item.ownership_status != "managed" or item.deployment_status not in ("deployed", "not_deployed"):
         raise ModifyReferenceError("not_verified")
+    if item.observed_run_id is None:  # the column is NOT NULL; the check keeps a future gap a 409, not a 500
+        raise ModifyReferenceError("no_observed_run")
     conn.execute(
         insert(request_inventory_refs).values(
             project_id=project_id,
