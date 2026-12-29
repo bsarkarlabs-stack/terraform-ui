@@ -12,7 +12,9 @@ Rules:
   through the target of its request. A hidden event is never sent, so its target key is never sent either. Events
   that name no target are project-wide and are sent. Admins see everything.
 - Visibility is read on every poll, inside the same snapshot as the events, so a membership change takes effect on
-  the next poll.
+  the next poll. The caller's role is read again on every poll too: a demotion narrows what is sent on that poll,
+  and a caller who is no longer allowed to read the project (membership removed, role without read, project not
+  active) ends the stream with no event from that poll. EventSource then reconnects and gets the normal 404/403.
 - Payloads are the sanitized payloads written by the services. This route adds no secrets and no raw rows.
 - The polling loop is a plain async generator. Tests use max_polls to stop it; the route runs without a limit.
 """
@@ -20,9 +22,11 @@ Rules:
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -30,8 +34,8 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import Connection, Engine, select, text
 
 from app.auth.identity import runtime_engine
-from app.auth.rbac import ProjectContext, require_project, visible_target_keys
-from app.db.schema import platform_events, requests, targets
+from app.auth.rbac import PERMISSIONS, ProjectContext, require_project, visible_target_keys
+from app.db.schema import platform_events, project_memberships, projects, requests, targets
 
 router = APIRouter(prefix="/api/v1/projects", tags=["events"])
 
@@ -112,12 +116,44 @@ def fetch_events(
         return [event for event, _keys in _event_rows(conn, project_id, after_id, limit)]
 
 
-def fetch_events_snapshot(
-    engine: Engine, ctx: ProjectContext, after_id: int, limit: int = BATCH_LIMIT
-) -> tuple[list[tuple[dict[str, Any], frozenset[str]]], frozenset[int], frozenset[str] | None]:
-    """Events, the ids of the transactions still running, and the target keys the caller may read (None: all).
+@dataclass(frozen=True)
+class PollSnapshot:
+    """What one poll read. allowed is False when the caller may no longer read the project; then events and visible
+    are empty and the stream ends. role is the caller's current role, and visible is built from it (None: all)."""
 
-    All three are read in one REPEATABLE READ transaction, so they describe the same moment."""
+    events: list[tuple[dict[str, Any], frozenset[str]]]
+    running: frozenset[int]
+    allowed: bool
+    role: str | None
+    visible: frozenset[str] | None
+
+
+def current_read_role(conn: Connection, ctx: ProjectContext) -> str | None:
+    """The caller's role in the project right now, or None when the caller may not read it. The rules are the ones
+    require_project applies: the project is active, the caller has a membership, and the role has the read
+    permission. The project is matched by id, which the stream context already fixed at connect time."""
+    active = conn.execute(
+        select(projects.c.id).where(projects.c.id == ctx.project_id, projects.c.status == "active")
+    ).scalar_one_or_none()
+    if active is None:
+        return None
+    role: str | None = conn.execute(
+        select(project_memberships.c.role).where(
+            project_memberships.c.project_id == ctx.project_id,
+            project_memberships.c.user_id == ctx.identity.user_id,
+        )
+    ).scalar_one_or_none()
+    if role is None or role not in PERMISSIONS["read"]:
+        return None
+    return role
+
+
+def fetch_events_snapshot(engine: Engine, ctx: ProjectContext, after_id: int, limit: int = BATCH_LIMIT) -> PollSnapshot:
+    """Events, the ids of the transactions still running, the caller's current role and the target keys that role may
+    read (None: all).
+
+    All of them are read in one REPEATABLE READ transaction, so they describe the same moment. The visibility uses the
+    fresh role, never the role the stream was opened with."""
     with engine.connect() as conn:
         conn.execution_options(isolation_level="REPEATABLE READ")
         with conn.begin():
@@ -125,9 +161,12 @@ def fetch_events_snapshot(
                 int(row[0])
                 for row in conn.execute(text("SELECT CAST(x AS text) FROM pg_snapshot_xip(pg_current_snapshot()) AS x"))
             )
-            visible = visible_target_keys(conn, ctx, "read")
+            role = current_read_role(conn, ctx)
+            if role is None:
+                return PollSnapshot(events=[], running=running, allowed=False, role=None, visible=None)
+            visible = visible_target_keys(conn, dataclasses.replace(ctx, role=role), "read")
             events = _event_rows(conn, ctx.project_id, after_id, limit)
-    return events, running, visible
+    return PollSnapshot(events=events, running=running, allowed=True, role=role, visible=visible)
 
 
 def format_frame(event: dict[str, Any]) -> str:
@@ -162,9 +201,12 @@ async def stream_events(
     polls = 0
     while max_polls is None or polls < max_polls:
         polls += 1
-        batch, running, visible = await asyncio.to_thread(fetch_events_snapshot, engine, ctx, cursor)
+        snapshot = await asyncio.to_thread(fetch_events_snapshot, engine, ctx, cursor)
+        if not snapshot.allowed:
+            return  # the caller may no longer read this project: send nothing from this poll and end the stream
+        running = snapshot.running
         sent = False
-        for event, target_keys in batch:
+        for event, target_keys in snapshot.events:
             event_id = event["id"]
             waiting_for = holds.setdefault(event_id, running)
             if waiting_for & running:
@@ -172,7 +214,7 @@ async def stream_events(
             holds.pop(event_id, None)
             cursor = event_id
             sent = True
-            if event_visible(target_keys, visible):
+            if event_visible(target_keys, snapshot.visible):
                 yield format_frame(event)
         if sent:
             idle = 0.0
