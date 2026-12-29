@@ -130,7 +130,13 @@ class RequestQueue:
             # Compensate: the lease is released and the request goes back to Pending; the clone is absent.
             self._store.put(saved.with_changes(state=RequestState.PENDING, lease=None, workspace=None))
             raise
-        final = self._store.put(saved.with_changes(workspace=folder))
+        try:
+            final = self._store.put(saved.with_changes(workspace=folder))
+        except Exception:
+            # The clone exists but the claim was not recorded with it. Remove it and give the request back.
+            self._discard_workspace(record.id)
+            self._store.put(saved.with_changes(state=RequestState.PENDING, lease=None, workspace=None))
+            raise
         return final, token
 
     def heartbeat(self, request_id: str, token: str) -> RequestRecord:
@@ -169,7 +175,10 @@ class RequestQueue:
         diff_ref = self._workspaces.save_diff(record.id, patch)
         diff_sha = hashlib.sha256(patch.encode("utf-8")).hexdigest()
         updated = record.with_changes(state=next_state, diff_ref=diff_ref, changed_files=files, diff_sha256=diff_sha)
-        return self._store.put(updated)
+        saved = self._store.put(updated)
+        # The submit closes the lease. The diff is stored, so the clone is no longer needed (E5-1).
+        self._discard_workspace(record.id)
+        return saved
 
     def update_status(self, request_id: str, token: str, target: RequestState) -> RequestRecord:
         with self._lock:
@@ -182,9 +191,11 @@ class RequestQueue:
         record = self._sweep(self._scoped(request_id), now)
         require_active(record.lease, token, now)
         next_state = transition(record.state, target)
-        self._workspaces.remove(record.id)  # released or failed: the clone is never kept (T-2.4)
         updated = record.with_changes(state=next_state, lease=None, workspace=None)
-        return self._store.put(updated)
+        # Store first: if the store refuses the change, the lease holder keeps its clone (T-2.4, E5-1).
+        saved = self._store.put(updated)
+        self._discard_workspace(record.id)  # released or failed: the clone is never kept
+        return saved
 
     def sweep_all(self) -> dict[str, int]:
         """Recovery pass (B.6). Runs at startup, then on an interval. Safe to run any number of times.
@@ -192,7 +203,9 @@ class RequestQueue:
         1. Expired claims go back to Pending (or Failed after the last attempt); their clones are removed.
         2. Sessions with an active claim and no heartbeat within the timeout are marked lost. The claim is kept
            until its lease expires, so a slow agent is never robbed of work it is still doing.
-        3. Clone folders that no active claim owns (left after a crash) are removed. Diffs are never removed.
+        3. Clone folders with no live lease (not expired and not released) are removed, each one logged by its
+           request id. A folder with a live lease and the _diffs folder are never removed.
+        The API runs this pass first at startup (main._sweep_loop), so orphans from a crash go at startup.
         """
         with self._lock:
             return self._sweep_all_locked()
@@ -210,24 +223,26 @@ class RequestQueue:
                 continue
             recovered += 1
         lost = self._store.mark_lost_sessions(now - self._heartbeat_timeout)
-        owned = {
-            record.id
-            for record in self._store.list_all()
-            if record.state == RequestState.CLAIMED and record.lease is not None
-        }
+        # Another API process may claim at the same time. A claim commits its lease before it creates the folder.
+        # Each folder is checked against a fresh read of its request just before removal, never against a snapshot
+        # taken earlier: a snapshot may show a claim that has since been recovered and claimed again.
         orphans = 0
         for name in self._workspaces.list_request_folders():
-            if name in owned:
+            if self._has_live_lease(name, now):
                 continue
             try:
                 self._workspaces.remove(name)
             except OSError as exc:
                 # One folder that cannot be removed must not stop the recovery of the others. It is logged once.
+                # Only the error type is logged: its text contains the local path.
                 if name not in self._unremovable:
                     self._unremovable.add(name)
-                    logger.warning("orphan workspace %s could not be removed and is skipped: %s", name, exc)
+                    logger.warning(
+                        "orphan workspace %s could not be removed and is skipped: %s", name, type(exc).__name__
+                    )
                 continue
             orphans += 1
+            logger.info("recovery pass removed orphan workspace %s (no live lease)", name)
         return {"recovered": recovered, "lost_sessions": lost, "orphans_removed": orphans}
 
     # --- internals ---------------------------------------------------------
@@ -246,12 +261,32 @@ class RequestQueue:
             return record
         if record.state == RequestState.CODE_READY:
             saved = self._store.put(record.with_changes(lease=None))
-            self._workspaces.remove(record.id)
+            self._discard_workspace(record.id)
             return saved
         next_state = RequestState.FAILED if record.attempts >= self._max_attempts else RequestState.PENDING
         released = record.with_changes(state=next_state, lease=None, workspace=None)
         # Write the state first. The compare-and-set refuses a stale record (StoreConflict), so a sweeper that
         # lost the race never deletes a clone that belongs to someone else. Only the winner removes the clone.
         saved = self._store.put(released)
-        self._workspaces.remove(record.id)
+        self._discard_workspace(record.id)
         return saved
+
+    def _has_live_lease(self, request_id: str, now: datetime) -> bool:
+        """True when the request's current record holds a lease that has not expired and is not released."""
+        current = self._store.get(request_id)
+        return current is not None and current.lease is not None and is_active(current.lease, now)
+
+    def _discard_workspace(self, request_id: str) -> None:
+        """The one removal path for a request's clone (E5-1). Called only after the lease change is stored.
+
+        A folder that cannot be removed now is left for the recovery pass, which removes it at startup and on each
+        interval. The state change is not undone for it. Only the error type is logged, because the error text
+        contains the local path."""
+        try:
+            self._workspaces.remove(request_id)
+        except OSError as exc:
+            logger.warning(
+                "workspace of %s could not be removed now; the recovery pass retries: %s",
+                request_id,
+                type(exc).__name__,
+            )
