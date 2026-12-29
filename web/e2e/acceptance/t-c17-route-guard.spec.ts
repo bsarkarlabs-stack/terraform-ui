@@ -3,8 +3,10 @@
 //
 // Guard layers:
 // - proxy.ts answers the project overview, project settings, request detail, diff and plan routes. When the API answers
-//   403 or 404 for the project, the proxy answers 404 with its own fixed text. This spec reads that text. The app's own
-//   notFound() page says "Page not found", so the spec fails when proxy.ts is removed.
+//   403 or 404 for the project, the proxy answers 404 with a rewrite to /__not-found__ (DEF-07). Next renders the app's
+//   styled not-found page (app/not-found.tsx, "Page not found") inside the shell with HTTP 404. The proxy writes no text
+//   of its own and the target carries no project data. This spec reads the status and that page. It fails when proxy.ts
+//   is removed, because a project route then answers 200 with the project data or an error state.
 // - The SSE proxy (/api/events) passes the API's 403, 404 or 401 through as a status only. The spec checks the status.
 // - The list pages (/requests, /users) decide in the page itself. The spec checks that no project data is shown.
 //
@@ -22,9 +24,9 @@ import { execFileSync } from "node:child_process";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { API_URL, RUN, expectIdentity, stack } from "./support";
 
-// Fixed text of the route guard in web/proxy.ts. A change of that text must change this spec too.
-const GUARD_PROJECT_COPY = "No project with this name is available to you.";
-const GUARD_REQUEST_COPY = "No request with this code is available in this project.";
+// The not-found page the guard renders (web/app/not-found.tsx, reached through the rewrite in web/proxy.ts). A change of
+// that heading must change this spec too.
+const GUARD_NOT_FOUND_COPY = "Page not found";
 // The code is not created: the API checks membership before the request, so any code gets the same refusal.
 const REQUEST_CODE = "REQ-C17-0001";
 
@@ -106,10 +108,9 @@ test("T-C17: a signed-in non-member gets the route guard's not-found page on eve
       `/requests/${REQUEST_CODE}/plan?project=${slug}`,
     ];
     for (const path of guarded) {
-      const copy = path.startsWith("/projects/") ? GUARD_PROJECT_COPY : GUARD_REQUEST_COPY;
       const response = await page.goto(path);
       expect(response?.status(), `${path} must be answered by the route guard with 404`).toBe(404);
-      await expect(page.locator("main"), `${path} must show the guard's own not-found text`).toContainText(copy);
+      await expect(page.locator("main"), `${path} must show the styled not-found page`).toContainText(GUARD_NOT_FOUND_COPY);
       await expectNoProjectData(page, path, name);
     }
 
