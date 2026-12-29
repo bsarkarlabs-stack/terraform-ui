@@ -10,12 +10,15 @@
 export const API_BASE = process.env.API_BASE_URL ?? "http://127.0.0.1:8000";
 export const API_TIMEOUT_MS = 8000;
 
+// A business-rule refusal from the API: the field it names and the fixed reason the API wrote for it.
+export type Refusal = { field: string; reason: string };
+
 export type ApiFailure =
   | { kind: "not_found"; detail?: string } // 404: also used for projects the user cannot see (same answer as the API)
   | { kind: "forbidden" } // 403
   | { kind: "unauthorized" } // 401
   | { kind: "conflict"; detail?: string } // 409; detail: see failureFor
-  | { kind: "invalid"; fields: Record<string, string> | null; detail?: string } // 400 or 422; detail: see failureFor
+  | { kind: "invalid"; fields: Record<string, string> | null; detail?: string; refusal?: Refusal } // 400 or 422
   | { kind: "unavailable" }; // 5xx, network error or timeout
 
 export type ApiResult<T> = { ok: true; data: T } | ({ ok: false } & ApiFailure);
@@ -74,6 +77,17 @@ function keepDetail<T extends { kind: "not_found" | "conflict" }>(failure: T, bo
   return detail === undefined ? failure : { ...failure, detail };
 }
 
+// The single-field refusal ({"field", "reason"}) as the API wrote it. Only a string reason is kept, capped in length.
+// It is shown as it is, so the form and the API give the same message (GAP-3). Other 400 texts stay hidden.
+export function refusalFrom(body: unknown): Refusal | null {
+  if (!body || typeof body !== "object" || !("detail" in body)) return null;
+  const detail = (body as { detail: unknown }).detail;
+  if (!detail || typeof detail !== "object" || Array.isArray(detail)) return null;
+  const { field, reason } = detail as { field?: unknown; reason?: unknown };
+  if (typeof field !== "string" || typeof reason !== "string" || reason === "") return null;
+  return { field, reason: reason.slice(0, 200) };
+}
+
 export function failureFor(status: number, body: unknown): ApiFailure {
   if (status === 404) return keepDetail({ kind: "not_found" as const }, body);
   if (status === 403) return { kind: "forbidden" };
@@ -84,7 +98,9 @@ export function failureFor(status: number, body: unknown): ApiFailure {
     // kept as `detail` only so the caller can match it to its own fixed copy. A page never renders it directly.
     const detail = status === 400 && body && typeof body === "object" ? (body as { detail?: unknown }).detail : undefined;
     if (typeof detail === "string") return { kind: "invalid", fields: null, detail };
-    return { kind: "invalid", fields: fieldErrors(body) };
+    const refusal = refusalFrom(body);
+    const fields = fieldErrors(body);
+    return refusal ? { kind: "invalid", fields, refusal } : { kind: "invalid", fields };
   }
   return { kind: "unavailable" };
 }
