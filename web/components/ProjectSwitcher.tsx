@@ -2,16 +2,17 @@
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { ProjectOut } from "@/lib/api/types";
-import { selectedProjectName } from "@/lib/projects";
+import { selectedProjectId, selectedProjectName } from "@/lib/projects";
 
 // Changes the selected project (C2-1). Projects come from the API (only the caller's memberships).
 // On /projects/<slug>/... the slug is part of the path and is replaced there. Everywhere else it goes into ?project=.
+// On /projects/new no project is selected, so the switcher shows a placeholder instead of the first project.
 export function ProjectSwitcher({ projects }: { projects: ProjectOut[] }) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const fromPath = pathname.startsWith("/projects/") ? pathname.split("/")[2] : undefined;
-  const selected = fromPath ?? searchParams.get("project") ?? projects[0]?.slug ?? "";
+  const onNewProject = pathname === "/projects/new";
+  const selected = onNewProject ? "" : (selectedProjectId(pathname, searchParams.get("project")) ?? projects[0]?.slug ?? "");
 
   function choose(slug: string) {
     if (pathname.startsWith("/projects/") && pathname.split("/").length >= 3) {
@@ -41,6 +42,11 @@ export function ProjectSwitcher({ projects }: { projects: ProjectOut[] }) {
         title={selectedProjectName(projects, selected)}
         onChange={(event) => choose(event.target.value)}
       >
+        {selected === "" && (
+          <option value="" disabled>
+            Choose a project
+          </option>
+        )}
         {projects.map((p) => (
           <option key={p.slug} value={p.slug}>
             {p.name}

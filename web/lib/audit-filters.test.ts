@@ -2,10 +2,11 @@ import { describe, expect, it } from "vitest";
 import { auditFilterParams, isCalendarDate, parseAuditFilters } from "./audit-filters";
 
 describe("audit outcome filter uses the stored values (BUG-3)", () => {
-  it("accepts allowed and denied, the values the API stores", () => {
+  it("accepts allowed, denied and error, the values the API stores", () => {
     expect(parseAuditFilters({ outcome: "allowed" }).outcome).toBe("allowed");
     expect(parseAuditFilters({ outcome: "denied" }).outcome).toBe("denied");
-    expect(auditFilterParams(parseAuditFilters({ outcome: "denied" })).get("outcome")).toBe("denied");
+    expect(parseAuditFilters({ outcome: "error" }).outcome).toBe("error");
+    expect(auditFilterParams(parseAuditFilters({ outcome: "error" })).get("outcome")).toBe("error");
   });
 
   it("drops the old ok and refused values and 'all' (no filter)", () => {

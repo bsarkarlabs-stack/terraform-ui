@@ -5,6 +5,7 @@ import { AgentStatusTable, type AgentRow } from "./agent-status-table";
 const base: AgentRow = {
   session_id: "s-1",
   name: "cursor-alpha",
+  source: "cursor_manual",
   execution_mode: "manual_ide",
   session_status: "active",
   heartbeat_fresh: true,
@@ -46,6 +47,15 @@ describe("AgentStatusTable (E.20)", () => {
     expect(html).toContain('<span class="badge neutral">Disconnected</span>');
     expect(html).not.toContain("Busy");
     expect(html).not.toContain("/requests/");
+  });
+
+  it("shows the simulated-agent badge for a simulated session, and none for a real Cursor session (A9)", () => {
+    const simulated = renderToStaticMarkup(
+      <AgentStatusTable caption="Agents" projectSlug="alpha" agents={[{ ...base, source: "simulated_agent" }]} />,
+    );
+    expect(simulated).toContain("Simulated agent (test client)");
+    const real = renderToStaticMarkup(<AgentStatusTable caption="Agents" projectSlug="alpha" agents={[base]} />);
+    expect(real).not.toContain("Simulated agent");
   });
 
   it("escapes the agent name", () => {

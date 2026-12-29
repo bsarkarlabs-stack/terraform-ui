@@ -5,21 +5,10 @@ import { EmptyState, ErrorState, LoadingState, PageHeader, TableWrap } from "@/c
 import { listRequests } from "@/lib/api/requests";
 import type { RequestOut } from "@/lib/api/types";
 import { resolveProject } from "@/lib/project-session";
+import { PAGE_SIZE, REQUEST_STATE_OPTIONS, pageNumber, stateFilter } from "@/lib/page-helpers";
 import { UnknownOrForbidden } from "@/components/ApiStates";
 
 type SearchParams = Promise<{ project?: string; state?: string; page?: string }>;
-
-export const PAGE_SIZE = 25;
-export const REQUEST_STATE_OPTIONS = [
-  "Pending",
-  "Claimed",
-  "CodeReady",
-  "NeedsCorrection",
-  "Validated",
-  "Completed",
-  "Failed",
-  "Rejected",
-] as const;
 
 export default function RequestsPage({ searchParams }: { searchParams: SearchParams }) {
   return (
@@ -27,15 +16,6 @@ export default function RequestsPage({ searchParams }: { searchParams: SearchPar
       <RequestsContent searchParams={searchParams} />
     </Suspense>
   );
-}
-
-export function pageNumber(raw: string | undefined): number {
-  const n = Number(raw);
-  return Number.isInteger(n) && n >= 1 && n <= 10000 ? n : 1;
-}
-
-export function stateFilter(raw: string | undefined): string | undefined {
-  return raw && (REQUEST_STATE_OPTIONS as readonly string[]).includes(raw) ? raw : undefined;
 }
 
 async function RequestsContent({ searchParams }: { searchParams: SearchParams }) {

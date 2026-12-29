@@ -182,8 +182,15 @@ export function MemberRowActions({ slug, login, role }: { slug: string; login: s
         disabled={pending}
         onChange={(e) => {
           const next = e.target.value;
+          const before = current;
           setCurrent(next);
-          void run(() => changeMemberRoleAction({ slug, login, role: next }), "Role changed.");
+          // A failed change puts the previous role back, so the select never shows a role the API did not save.
+          void run(
+            () => changeMemberRoleAction({ slug, login, role: next }),
+            "Role changed.",
+            undefined,
+            () => setCurrent(before),
+          );
         }}
       >
         {PROJECT_ROLES.map((r) => (

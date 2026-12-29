@@ -1,9 +1,10 @@
 // C1-3, C6-3, C8-3: error-state check. TEST-ONLY. Runs against the sbe-e2e stack (web 127.0.0.1:13000, API
 // 127.0.0.1:18000), as the test identity e2e-admin. Not run in this task.
 //
-// Mechanism: Playwright request interception forces a 500 from one connected route the browser calls itself, the
-// dashboard's live-update proxy /api/events. The proxy answers 500 to the browser, so the browser stops retrying
-// (readyState CLOSED) and LiveUpdates.tsx reopens the stream with a backoff. The check is:
+// Mechanism: Playwright request interception forces a 503 from one connected route the browser calls itself, the
+// dashboard's live-update proxy /api/events. 503 is the status the proxy itself answers when the API is unavailable
+// (app/api/events/route.ts). A non-200 answer closes the stream (readyState CLOSED), so the browser stops retrying, and
+// LiveUpdates.tsx reopens the stream with a backoff. The check is:
 //   - the page shows its error state (the reconnecting status), not a blank page and not the app error boundary;
 //   - the page keeps its content and does not show the raw error text;
 //   - when the route is restored, the page recovers to live updates without a reload.
@@ -19,7 +20,7 @@ const isEventStream = (url: URL) => url.pathname === "/api/events";
 // The text the test route answers with. It must never reach the page.
 const RAW_TEST_TEXT = "TEST-ONLY internal error body";
 
-test("C1-3, C6-3, C8-3: a 500 from the live-update route shows the error state, keeps the page, and recovers", async ({
+test("C1-3, C6-3, C8-3: a 503 from the live-update route shows the error state, keeps the page, and recovers", async ({
   page,
   request,
 }) => {
@@ -32,7 +33,7 @@ test("C1-3, C6-3, C8-3: a 500 from the live-update route shows the error state, 
   await page.route(isEventStream, async (route) => {
     if (failing) {
       failed += 1;
-      await route.fulfill({ status: 500, contentType: "text/plain; charset=utf-8", body: RAW_TEST_TEXT });
+      await route.fulfill({ status: 503, contentType: "text/plain; charset=utf-8", body: RAW_TEST_TEXT });
       return;
     }
     passed += 1;
@@ -43,11 +44,11 @@ test("C1-3, C6-3, C8-3: a 500 from the live-update route shows the error state, 
   expect(response?.status(), "the page itself must still render").toBe(200);
 
   const status = page.getByRole("status").filter({ hasText: /Live updates|Reconnecting|Connecting/ });
-  await expect(status, "a 500 on the live route must show the reconnecting error state").toContainText(
+  await expect(status, "a 503 on the live route must show the reconnecting error state").toContainText(
     /Reconnecting to live updates/,
     { timeout: 20_000 },
   );
-  expect(failed, "the route must have answered 500").toBeGreaterThan(0);
+  expect(failed, "the route must have answered 503").toBeGreaterThan(0);
 
   // Not a blank page, not the app error boundary, and no raw error text.
   const main = page.locator("main");

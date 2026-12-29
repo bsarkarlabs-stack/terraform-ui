@@ -1,6 +1,7 @@
 // Live updates (C.6). The API names each SSE frame with its platform event type. The browser's EventSource only
 // delivers named events to listeners registered for those names, so the list is kept here. A test checks it
 // against EVENT_TYPES in api/app/db/schema.py, so the two cannot drift apart silently.
+import { PROJECT_SLUG_PATTERN } from "./project-slug";
 
 export const LIVE_EVENT_TYPES = [
   "request.created",
@@ -48,8 +49,8 @@ export function rememberHandled(handled: Set<number>, id: number): void {
   }
 }
 
-// Project slugs are lower-case words with dashes. Anything else is refused before the API is called.
-export const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
+// Project slugs use the one portal rule (lib/project-slug.ts). Anything else is refused before the API is called.
+export const SLUG_PATTERN = PROJECT_SLUG_PATTERN;
 
 // EventSource.readyState values (the browser constants, kept here so the decision can be tested without a browser).
 export const READY_STATE_CONNECTING = 0;

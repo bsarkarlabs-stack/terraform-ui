@@ -24,20 +24,28 @@ export function SubnetForm({ slug, targets, target, vpcs }: Props) {
   const [cidr, setCidr] = useState(first?.cidr ? suggestCidr(first.cidr) : "");
   const [az, setAz] = useState(first?.azs[0] ?? "");
   const [routeTableId, setRouteTableId] = useState(first?.route_tables[0] ?? "");
-  const [check, setCheck] = useState<SubnetCheck | null>(null);
+  // The last answer is kept with the values it was made for. When the values change, it no longer applies and is
+  // not shown, so an old "valid" result or tfvars preview cannot stay on screen for new values.
+  const [answer, setAnswer] = useState<{ key: string; result: SubnetCheck } | null>(null);
 
   const vpc = vpcs.find((v) => v.id === vpcId);
   const values = useMemo(
     () => ({ target_key: target.key, vpc_id: vpcId, subnet_name: subnetName, cidr, az, route_table_id: routeTableId }),
     [target.key, vpcId, subnetName, cidr, az, routeTableId],
   );
+  const valuesKey = JSON.stringify(values);
+  const check = answer?.key === valuesKey ? answer.result : null;
 
   // Ask the API on every change. A stale answer is ignored, so only the latest check is shown.
   useEffect(() => {
     let current = true;
-    checkSubnetAction(slug, values).then((result) => {
-      if (current) setCheck(result);
-    });
+    const key = JSON.stringify(values);
+    const record = (result: SubnetCheck) => {
+      if (current) setAnswer({ key, result });
+    };
+    checkSubnetAction(slug, values).then(record, () =>
+      record({ status: "unavailable", message: "The check could not be done. Try again in a moment." }),
+    );
     return () => {
       current = false;
     };

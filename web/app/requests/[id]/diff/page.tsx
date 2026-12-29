@@ -47,13 +47,20 @@ export default async function RequestDiffPage({ params, searchParams }: { params
       {!diff.ok ? (
         <ErrorState title="The code diff could not be loaded. Try again in a moment." />
       ) : diff.data.revision === null ? (
-        <EmptyState title="No code yet">
-          The Cursor Agent has not submitted a diff for this request. It appears here after the agent submits one.
-        </EmptyState>
+        detail.lease_holder ? (
+          // A lease is active: an agent has claimed the request and may still be working on it (C5-2).
+          <EmptyState title="Claim in progress">
+            The Cursor Agent {detail.lease_holder} has claimed this request. Its diff appears here after the agent submits one.
+          </EmptyState>
+        ) : (
+          <EmptyState title="No code yet">
+            The Cursor Agent has not submitted a diff for this request. It appears here after the agent submits one.
+          </EmptyState>
+        )
       ) : (
         <>
           <p className="hint">
-            Written by {diff.data.made_by}, revision {diff.data.revision}.{" "}
+            Written by {diff.data.made_by}, attempt {diff.data.revision}. Request origin: {detail.origin === "cursor" ? "Cursor" : "Dashboard"}.{" "}
             <Link href={`/requests/${encodeURIComponent(detail.code)}?project=${encodeURIComponent(slug)}`}>
               Back to the request
             </Link>

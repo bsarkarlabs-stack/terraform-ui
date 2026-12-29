@@ -1,12 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  BACKGROUND_NOT_CONFIGURED,
-  MANUAL_IDE,
-  connectionBadgeClass,
-  connectionLabel,
+  BACKGROUND_NOT_CONFIGURED_LABEL,
+  MANUAL_IDE_LABEL,
   executionLabel,
-  type AgentStatusInput,
-} from "./agent-status";
+} from "../lib/agent-execution-status";
+import { connectionBadgeClass, connectionLabel, type AgentStatusInput } from "./agent-status";
 
 // A fresh, active, idle agent whose last attempt did not fail. Each test changes only the field it is about.
 const idle: AgentStatusInput = {
@@ -18,13 +16,13 @@ const idle: AgentStatusInput = {
 
 describe("executionLabel (E.20)", () => {
   it("shows the stored manual_ide mode as Manual IDE, not the raw value", () => {
-    expect(executionLabel("manual_ide")).toBe(MANUAL_IDE);
-    expect(executionLabel("manual")).toBe(MANUAL_IDE);
+    expect(executionLabel("manual_ide")).toBe(MANUAL_IDE_LABEL);
+    expect(executionLabel("manual")).toBe(MANUAL_IDE_LABEL);
   });
 
   it("shows background modes as Background Not Configured", () => {
-    expect(executionLabel("background")).toBe(BACKGROUND_NOT_CONFIGURED);
-    expect(executionLabel("background_not_configured")).toBe(BACKGROUND_NOT_CONFIGURED);
+    expect(executionLabel("background")).toBe(BACKGROUND_NOT_CONFIGURED_LABEL);
+    expect(executionLabel("background_not_configured")).toBe(BACKGROUND_NOT_CONFIGURED_LABEL);
   });
 
   it("does not invent a label for an unknown mode", () => {

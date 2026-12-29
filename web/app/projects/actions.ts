@@ -2,7 +2,7 @@
 
 // Project create and settings (C2-3, C2-4). Server-only. The API makes the decision (platform admin to create,
 // project admin to change settings). These checks only give the person early, clear messages.
-import { fail } from "@/lib/actions/result";
+import { PROJECT_SLUG_TAKEN, fail } from "@/lib/actions/result";
 import { createProject, updateProject } from "@/lib/api/projects";
 import { projectQuery } from "@/lib/project-session";
 
@@ -26,7 +26,8 @@ export async function createProjectAction(input: { slug: string; name: string; d
   const created = await createProject({ slug, name, description });
   if (!created.ok) {
     if (created.kind === "forbidden") return fail("Only a platform admin can create a project.");
-    if (created.kind === "conflict") return fail("A project with this name already exists.", { slug: "Already used." });
+    // The API answers 409 for a duplicate slug (the short name in links), not for a duplicate name.
+    if (created.kind === "conflict") return fail(PROJECT_SLUG_TAKEN, { slug: "Already used." });
     if (created.kind === "invalid") return fail("The platform did not accept these values.", created.fields ?? {});
     return fail("The project could not be created. Try again in a moment.");
   }

@@ -6,6 +6,7 @@ import type { AgentRow } from "./agent-status-table";
 const agent = (n: number): AgentRow => ({
   session_id: `s-${n}`,
   name: `cursor-${n}`,
+  source: "cursor_manual",
   execution_mode: "manual_ide",
   session_status: "active",
   heartbeat_fresh: true,

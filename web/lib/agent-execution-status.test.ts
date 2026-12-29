@@ -4,6 +4,7 @@ import {
   agentExecutionStatus,
   type AgentStatusFields,
   EXECUTION_STATUS_LABELS,
+  executionLabel,
   executionStatusBadgeClass,
   type ExecutionStatusView,
   UNKNOWN_EXECUTION_STATUS,
@@ -195,5 +196,23 @@ describe("exhaustive field combinations", () => {
     for (const view of allOutputs()) {
       expect(allowed).toContain(view);
     }
+  });
+});
+
+describe("executionLabel: one mapping for the stored execution mode (review item 10)", () => {
+  it("names the manual modes Manual IDE, including the older short form", () => {
+    expect(executionLabel("manual_ide")).toBe("Manual IDE");
+    expect(executionLabel("manual")).toBe("Manual IDE");
+  });
+
+  it("names every background mode the API or the schema uses Background Not Configured", () => {
+    for (const mode of ["background_agent", "background", "background_not_configured"]) {
+      expect(executionLabel(mode), mode).toBe("Background Not Configured");
+    }
+  });
+
+  it("shows Unknown mode for any other value, never a guess", () => {
+    expect(executionLabel("something_else")).toBe("Unknown mode");
+    expect(executionLabel("")).toBe("Unknown mode");
   });
 });

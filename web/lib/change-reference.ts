@@ -1,6 +1,6 @@
-// The typed reference to an existing resource for a modify request (C4-5). The API applies the same rule and
-// stores the reference with reference_verified=false. Until Stage D inventory exists, nothing checks that the
-// resource is real, so the portal shows the reference as unverified.
+// The Terraform address of a chosen inventory item for a modify request (C4-5, D-1). The address must be of the same
+// resource type. The API checks the item itself; this rule only keeps a malformed address out of the request.
+// A modify is never sent with a typed address alone: it needs the inventory item (D.7, D7-1, see change-payload.ts).
 
 const REFERENCE_NAME = "[A-Za-z_][A-Za-z0-9_-]{0,62}";
 
@@ -10,10 +10,6 @@ function escapeForRegExp(text: string): string {
 
 export function referenceMatches(resourceType: string, reference: string): boolean {
   return new RegExp(`^${escapeForRegExp(resourceType)}\\.${REFERENCE_NAME}$`).test(reference);
-}
-
-export function referenceExample(resourceType: string): string {
-  return `${resourceType}.web`;
 }
 
 // The API's D7-1 message, shown when a modify has no inventory item (the typed reference alone is never enough).

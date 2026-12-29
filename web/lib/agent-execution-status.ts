@@ -32,6 +32,18 @@ export type AgentStatusFields = {
 const MANUAL_MODES: readonly string[] = ["manual_ide", "manual"];
 const BACKGROUND_MODES: readonly string[] = ["background_agent", "background", "background_not_configured"];
 
+export const MANUAL_IDE_LABEL = "Manual IDE";
+export const BACKGROUND_NOT_CONFIGURED_LABEL = "Background Not Configured";
+export const UNKNOWN_MODE_LABEL = "Unknown mode";
+
+// The one execution-mode label for the stored mode (review item 10). Used by the Integrations table and the agent
+// status components, so every page names a mode the same way. A value that is not a known mode gets "Unknown mode".
+export function executionLabel(mode: string): string {
+  if (MANUAL_MODES.includes(mode)) return MANUAL_IDE_LABEL;
+  if (BACKGROUND_MODES.includes(mode)) return BACKGROUND_NOT_CONFIGURED_LABEL;
+  return UNKNOWN_MODE_LABEL;
+}
+
 // Rules, in order:
 // - A background mode is "Background Not Configured" whatever the session says: nothing can run it.
 // - A manual session that is active with a fresh heartbeat is "Connected". A stale heartbeat is "Disconnected".

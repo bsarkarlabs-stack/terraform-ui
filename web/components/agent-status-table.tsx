@@ -1,13 +1,18 @@
 import Link from "next/link";
+import type { AgentSource } from "../lib/api/types";
+import { AgentName } from "../app/integrations/agent-name";
 import { TableWrap } from "./ui";
 import { AgentStatusBadge } from "./agent-status-badge";
-import { connectionLabel, executionLabel, type AgentStatusInput } from "./agent-status";
+import { executionLabel } from "../lib/agent-execution-status";
+import { connectionLabel, type AgentStatusInput } from "./agent-status";
 
 // One agent session as the agent views show it (GET /agents). active_request_code is sent only with a lease, and
 // only by an API that has the E.20 fields. Until then it is absent and no request link is shown.
+// source comes from the agent list; AgentName uses it for the simulated-agent badge (A9).
 export type AgentRow = AgentStatusInput & {
   session_id: string;
   name: string;
+  source: AgentSource;
   execution_mode: string;
   last_heartbeat_at: string;
   active_request_code?: string | null;
@@ -40,7 +45,9 @@ export function AgentStatusTable({
             const showsRequest = connectionLabel(agent) === "Busy" && Boolean(agent.active_request_code);
             return (
               <tr key={agent.session_id}>
-                <td>{agent.name}</td>
+                <td>
+                  <AgentName agent={agent} />
+                </td>
                 <td>{executionLabel(agent.execution_mode)}</td>
                 <td>
                   <AgentStatusBadge agent={agent} />

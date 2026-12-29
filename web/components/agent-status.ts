@@ -1,9 +1,6 @@
 // Execution status of a Cursor agent (E.20). Only states the API reports are shown; nothing is inferred from names.
 // Pure functions, no React, so the rules are tested without a browser.
 
-export const MANUAL_IDE = "Manual IDE";
-export const BACKGROUND_NOT_CONFIGURED = "Background Not Configured";
-
 export type ConnectionLabel = "Connected" | "Busy" | "Failed" | "Disconnected";
 
 // The fields the status rules read. busy and last_attempt_failed come from the API change that adds them to
@@ -14,13 +11,6 @@ export type AgentStatusInput = {
   busy?: boolean;
   last_attempt_failed?: boolean;
 };
-
-// Execution mode as the API stores it ("manual_ide"). The older short form "manual" is accepted too.
-export function executionLabel(mode: string): string {
-  if (mode === "manual_ide" || mode === "manual") return MANUAL_IDE;
-  if (mode === "background" || mode === "background_not_configured") return BACKGROUND_NOT_CONFIGURED;
-  return "Unknown mode";
-}
 
 // One label per agent, in this order of precedence:
 // 1. Disconnected: the session is lost or closed, or the heartbeat is stale. Nothing else is shown for a dead session.

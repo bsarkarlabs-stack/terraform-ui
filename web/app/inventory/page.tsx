@@ -20,7 +20,6 @@ import {
   SOURCE_STATUSES,
   stateTone,
   targetDiscovery,
-  verifiedItem,
 } from "@/lib/inventory-view";
 import { resolveProject } from "@/lib/project-session";
 import { catalogTypeFor, modifyChoices } from "@/lib/selector-fields";
@@ -66,17 +65,15 @@ async function InventoryContent({ searchParams }: { searchParams: SearchParams }
   }
   const targetList = targets.ok ? targets.data : [];
   const runList = runs.ok ? runs.data.runs : [];
-  // DEF-10: a row shows Deployed or Managed only with verified evidence (verifiedItem). The raw rows still decide the
-  // modify link, because a configuration-only change needs no AWS run (S4).
-  const rawRows = items.ok ? items.data.items : [];
-  const rows = rawRows.map((item) => verifiedItem(item, runList));
+  // The rows are the API's rows as they are. The modify link is decided from them too (S4).
+  const rows = items.ok ? items.data.items : [];
   const labelFor = new Map(targetList.map((t) => [t.key, `${t.label} (${t.environment})`]));
   const pending = targetList
     .filter((t) => filters.target === "" || t.key === filters.target)
     .map((t) => ({ key: t.key, label: labelFor.get(t.key) ?? t.key, discovery: targetDiscovery(t.key, runList) }))
     .filter((p) => !p.discovery.succeeded);
   // Only these rows can start a modify request (D.10-3). The same rule as the new change form's selector.
-  const eligible = new Set(modifyChoices(rawRows).map((choice) => choice.id));
+  const eligible = new Set(modifyChoices(rows).map((choice) => choice.id));
 
   return (
     <>

@@ -168,6 +168,31 @@ export async function apiGetWithTotal<T>(path: string): Promise<ApiResult<{ item
   }
 }
 
+// A GET that keeps the HTTP status of a failed answer, for the callers that decide by status (the catalog pages and the
+// route check answer 403 and 404 as not found). Same transport as apiCall: API_BASE, no cache, the same 8 s timeout.
+// The status is null when the API could not be reached or its answer was not JSON.
+export type StatusResult<T> = { ok: true; data: T } | { ok: false; status: number | null };
+
+export async function apiGetStatus<T>(path: string): Promise<StatusResult<T>> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method: "GET",
+      cache: "no-store",
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(API_TIMEOUT_MS),
+    });
+  } catch {
+    return { ok: false, status: null };
+  }
+  if (!response.ok) return { ok: false, status: response.status };
+  try {
+    return { ok: true, data: (await response.json()) as T };
+  } catch {
+    return { ok: false, status: null };
+  }
+}
+
 export function apiPost<T>(path: string, body: unknown, headers?: Record<string, string>): Promise<ApiResult<T>> {
   return apiCall<T>("POST", path, { body, headers });
 }

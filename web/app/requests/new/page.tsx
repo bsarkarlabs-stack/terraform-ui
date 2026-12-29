@@ -51,6 +51,8 @@ async function NewChangeContent({ searchParams }: { searchParams: SearchParams }
     if (targets.kind === "not_found" || targets.kind === "forbidden") return <UnknownOrForbidden id={slug} />;
     return <ErrorState title="Targets could not be loaded. Try again in a moment." />;
   }
+  // A project with no targets cannot take a change. It gets its own empty state, not a form-load error.
+  const noTargets = targets.data.length === 0;
   const enabledTypes = catalog.ok ? catalog.data.items.filter((i) => i.state === "enabled") : [];
   const target = targets.data.find((t) => t.key === targetParam) ?? targets.data[0];
   const resourceType = enabledTypes.find((i) => i.resource_type === typeParam) ?? enabledTypes[0];
@@ -87,38 +89,44 @@ async function NewChangeContent({ searchParams }: { searchParams: SearchParams }
         subtitle={`Project ${resolved.project.name}. Describe the change here. The Cursor Agent makes the Terraform change, and its diff comes back to this portal.`}
       />
 
-      <form method="get" action="/requests/new" aria-label="Choose target and resource type" className="panel" style={{ marginBottom: 16 }}>
-        <input type="hidden" name="project" value={slug} />
-        <div className="grid-2">
-          <div className="field">
-            <label htmlFor="f-target">Target</label>
-            <select id="f-target" name="target" defaultValue={target?.key ?? ""}>
-              {targets.data.map((t) => (
-                <option key={t.key} value={t.key}>
-                  {t.label} ({t.environment})
-                </option>
-              ))}
-            </select>
+      {!noTargets && (
+        <form method="get" action="/requests/new" aria-label="Choose target and resource type" className="panel" style={{ marginBottom: 16 }}>
+          <input type="hidden" name="project" value={slug} />
+          <div className="grid-2">
+            <div className="field">
+              <label htmlFor="f-target">Target</label>
+              <select id="f-target" name="target" defaultValue={target?.key ?? ""}>
+                {targets.data.map((t) => (
+                  <option key={t.key} value={t.key}>
+                    {t.label} ({t.environment})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="f-type">Resource type (enabled)</label>
+              <select id="f-type" name="type" defaultValue={resourceType?.resource_type ?? ""}>
+                {enabledTypes.map((i) => (
+                  <option key={i.resource_type} value={i.resource_type}>
+                    {i.resource_type}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
-          <div className="field">
-            <label htmlFor="f-type">Resource type (enabled)</label>
-            <select id="f-type" name="type" defaultValue={resourceType?.resource_type ?? ""}>
-              {enabledTypes.map((i) => (
-                <option key={i.resource_type} value={i.resource_type}>
-                  {i.resource_type}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-        <p>
-          <button className="btn secondary" type="submit">
-            Show form
-          </button>
-        </p>
-      </form>
+          <p>
+            <button className="btn secondary" type="submit">
+              Show form
+            </button>
+          </p>
+        </form>
+      )}
 
-      {!catalog.ok ? (
+      {noTargets ? (
+        <EmptyState title="No targets yet" action={{ href: `/accounts?project=${encodeURIComponent(slug)}`, label: "Open AWS accounts" }}>
+          A change needs a target. A target appears once an AWS account is connected by reference.
+        </EmptyState>
+      ) : !catalog.ok ? (
         <ErrorState title="The platform API is not reachable, so the enabled types cannot be listed.">
           Start the stack with docker compose up -d, then reload.
         </ErrorState>

@@ -1,6 +1,6 @@
 // The body of POST /requests for the New change form (phase 02d, D.10-3). Pure, so it is unit tested.
-// existing_item_id is sent only for a modify request that starts from a chosen inventory item. Without a choice the
-// Stage C typed reference (configuration.resource_reference, unverified) is used instead, as before.
+// A modify request must name an inventory item of the target (D.7, D7-1). The API refuses a modify without one
+// (MODIFY_NEEDS_ITEM), so no body is built for it: the caller refuses it first and the API is never called.
 import type { CreateRequestIn } from "./api/types";
 
 export type ChangeDraft = {
@@ -13,7 +13,9 @@ export type ChangeDraft = {
   existingItemId: string | null;
 };
 
-export function createRequestBody(draft: ChangeDraft): CreateRequestIn {
+// The request body, or null for a modify without a chosen inventory item.
+export function createRequestBody(draft: ChangeDraft): CreateRequestIn | null {
+  if (draft.operation === "modify" && !draft.existingItemId) return null;
   const body: CreateRequestIn = {
     target_key: draft.targetKey,
     operation: draft.operation,
@@ -21,13 +23,9 @@ export function createRequestBody(draft: ChangeDraft): CreateRequestIn {
     summary: draft.summary,
     configuration: draft.configuration,
   };
+  // existing_item_id is sent only for a modify. A create never carries it.
   if (draft.operation === "modify" && draft.existingItemId) body.existing_item_id = draft.existingItemId;
   return body;
-}
-
-// The reference is typed by hand only when no inventory item is chosen. A chosen item makes it unused.
-export function usesTypedReference(draft: Pick<ChangeDraft, "operation" | "existingItemId">): boolean {
-  return draft.operation === "modify" && !draft.existingItemId;
 }
 
 // Fixed copy for a refused inventory item (D.7). The API answers 404 for another project's or an unknown item (one
