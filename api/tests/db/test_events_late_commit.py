@@ -63,7 +63,12 @@ def test_t_b7_06_a_higher_id_is_held_until_the_lower_id_commits(app_engine: Engi
             # keepalive_seconds is tiny, so each empty poll yields a keep-alive comment and the test can observe the
             # stream while the lower id is still uncommitted.
             stream = stream_events(
-                app_engine, admin_context(project), 0, poll_seconds=0.001, keepalive_seconds=0.001, max_polls=60
+                app_engine,
+                admin_context(app_engine, project),
+                0,
+                poll_seconds=0.001,
+                keepalive_seconds=0.001,
+                max_polls=60,
             )
             before = [await stream.__anext__() for _ in range(3)]
             transaction.commit()  # the lower id becomes visible

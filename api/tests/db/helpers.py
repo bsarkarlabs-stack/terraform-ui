@@ -7,11 +7,11 @@ import hashlib
 import uuid
 from typing import Any
 
-from sqlalchemy import Connection, insert, text
+from sqlalchemy import Connection, Engine, insert, text
 
 from app.auth.identity import Identity
 from app.auth.rbac import ProjectContext
-from app.db.schema import agent_sessions, agents, jobs, projects, requests, targets, users
+from app.db.schema import agent_sessions, agents, jobs, project_memberships, projects, requests, targets, users
 
 
 def uid() -> str:
@@ -112,12 +112,19 @@ def count(conn: Connection, sql: str, **params: Any) -> int:
     return int(conn.execute(text(sql), params).scalar_one())
 
 
-def admin_context(project_id: uuid.UUID) -> ProjectContext:
-    """A project admin context for tests that read the event stream. Admins see every target, so the stream applies
-    no target filter. The user id is not stored anywhere: an admin's visibility never reads the user row."""
+def admin_context(engine: Engine, project_id: uuid.UUID) -> ProjectContext:
+    """A project admin context for tests that read the event stream. The user is a new test user with a real admin
+    membership in the project, because the stream re-reads the membership on every poll (a context with no membership
+    is refused). Admins see every target, so the stream applies no target filter."""
+    login = f"admin-{uid()}"
+    with engine.begin() as conn:
+        user_id = conn.execute(
+            insert(users).values(login=login, display_name="Stream test admin").returning(users.c.id)
+        ).scalar_one()
+        conn.execute(insert(project_memberships).values(project_id=project_id, user_id=user_id, role="admin"))
     return ProjectContext(
         project_id=project_id,
         slug="test-project",
-        identity=Identity(user_id=uuid.uuid4(), login="test-admin"),
+        identity=Identity(user_id=user_id, login=login),
         role="admin",
     )

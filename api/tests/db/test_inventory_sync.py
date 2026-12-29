@@ -236,7 +236,12 @@ def test_T_D8_02_the_sse_stream_sends_the_inventory_updated_frame(app_engine: En
         return [
             frame
             async for frame in stream_events(
-                app_engine, admin_context(project["id"]), 0, poll_seconds=0.0, keepalive_seconds=60.0, max_polls=1
+                app_engine,
+                admin_context(app_engine, project["id"]),
+                0,
+                poll_seconds=0.0,
+                keepalive_seconds=60.0,
+                max_polls=1,
             )
         ]
 
