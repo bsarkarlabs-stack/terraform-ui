@@ -65,6 +65,8 @@ def test_t_c4_05_reference_must_match_resource_type(tmp_path: Path, app_engine: 
             body = MODIFY_BODY | {"configuration": {"resource_reference": reference}}
             response = client.post(url, json=body, headers=_headers(f"badref{index}"))
             assert response.status_code == 400, reference
+            # The shape check (prepare_configuration) is what refuses it, with its own message, not any other 400.
+            assert response.json()["detail"] == "resource_reference must look like aws_subnet.<name>", reference
 
 
 def test_t_c4_05_reference_is_not_accepted_on_create(tmp_path: Path, app_engine: Engine) -> None:
