@@ -105,8 +105,8 @@ The owner states that the personal Cursor setup is approved for this use, and th
 | 28 Dec 2026 | Validator runs with network disabled; providers come from an offline mirror verified by SHA-256 at image build | Owner asked for restricted network and trusted sources |
 | 28 Dec 2026 | Retry defaults: 5 attempts per request, 30 s minimum interval; per-step time limit 120 s | Tunable by owner |
 | 28 Dec 2026 | Stage schemas in one migration each: D `0003_discovery`, E `0004_stage_e_cursor`, F `0005_stage_f_validation` | Matches the one-revision-per-stage rule. Superseded on 29 Dec, see next row |
-| 29 Dec 2026 | Renumbered because `0003_stage_c_settings` is already the Alembic head: D `0004_discovery`, E `0005_stage_e_cursor`, F `0006_stage_f_validation`. Each stays one migration per stage, with down_revision set to the previous head | Leader correction; no applied migration is edited |
-| 29 Dec 2026 | Stage D needs one extra revision, `0004a_inventory_event_type`, to add `inventory.updated` to the platform event CHECK constraint. `0004_discovery` is already applied locally and is not edited. E stays `0005`, F stays `0006` | Leader decision on the D.8 blocker; event type only, no other schema change |
+| 29 Dec 2026 | Renumbered because `0003_stage_c_settings` is already the Alembic head: D `0004_discovery`, E `0005_stage_e_cursor`. Stage E's second revision is `0006_stage_e_cursor` (head on main), so `0006` is not free for F. F is `0009 (working name, confirm when Stage F starts)`: the next free number after `0008_db_composite_fks` (branch `agent/dev-11/db-composite-fks`). `0007_grants_hardening` is on `agent/dev-05/mustfix-enrollment-grants`. Each stage stays one migration per stage, with down_revision set to the previous head | Leader correction; no applied migration is edited. F number corrected in docs review (docs/decision-conflicts) |
+| 29 Dec 2026 | Stage D needs one extra revision, `0004a_inventory_event_type`, to add `inventory.updated` to the platform event CHECK constraint. `0004_discovery` is already applied locally and is not edited. E stays `0005`; F is `0009 (working name, confirm when Stage F starts)` (see the row above) | Leader decision on the D.8 blocker; event type only, no other schema change |
 | 28 Dec 2026 | Stage E pilot access: shared MCP token plus admin-issued, single-use, project-bound enrollment codes; agent sessions expire after 12 h and can be revoked | Owner correction; per-agent tokens are more setup work and can come later |
 | 28 Dec 2026 | Lease renewal only by `renew_lease` with the current token and fencing epoch; cap 2 h. Idle Cursor is not assumed to send heartbeats | Owner correction |
 | 28 Dec 2026 | Lint and scan are static (run before `terraform init`); the decision gate collects all results | Reading of the owner diagram; owner may correct |
@@ -279,6 +279,8 @@ Source: docs/reviews/architect-review.md (review/architect-review, commit 4afd28
    (Project Manager, Tech Lead, Phase Team Leads, developers, senior developers, QA, architect and benchmark analyst).
    Its report goes to the owner through the Project Manager, who relays it unchanged. Alert generation is stopped.
    Cost: about 15 review runs an hour. The owner may lower the cadence later.
+   **OWNER-NEEDED (cadence conflict):** this item says every four minutes. `.claude/tasks/ORCHESTRATION.md` line 36 says
+   two minutes ("the two-minute cycle the owner requested"). Owner to confirm one value; not decided here.
    Recorded in .claude/tasks/ORCHESTRATION.md and .claude/agents/progress-auditor.md.
 8. Progress auditor (confirms item 7). A read-only auditor reviews the whole team every four minutes and reports to the
    owner through the Project Manager. No alert-based invocation.
