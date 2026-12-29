@@ -4,12 +4,14 @@ The approved fixture is tests/fixtures/terraform-sample (copied to a temporary f
 source). The commit is read from a `.git` ref written into the copy (no git process). No AWS call: the collector is a
 stub, and the source comes from an explicit resolver.
 
-T-D3P-01: discovery stores each Terraform-defined resource with its stack, address, source revision (40-hex),
-the stack's repository connection (this project only) and source file metadata; managed, not_verified.
+T-D3P-01: discovery stores each Terraform-defined resource with its stack, address, source revision (40-hex) and source
+file metadata; managed, not_verified. The repository is not copied: it comes from the stack (S4, one source of truth).
 T-D3P-02: the inventory lists those items (display).
-T-D3P-03: a configuration-only modify of a Git-defined item is refused with not_verified until identity is verified.
-T-D3P-04: a stack without a repository connection stores no repository; the same refusal applies.
-T-D3P-05: a source without a commit stores no revision; the same refusal applies.
+T-D3P-03: a configuration-only modify of a verified Git-defined item is accepted (S4): 201, config_only, no
+observed run, the reference stores the repository, stack, address and revision, and the request is Pending.
+T-D3P-04: a stack without a repository connection is not verified; a configuration-only modify is refused.
+T-D3P-05: a source without a commit stores no revision; a configuration-only modify is refused.
+T-D3P-09: a verified Git source whose deployment is unknown (no AWS scan for its type) is accepted for config-only.
 T-D3P-06: a partial source marks the Terraform rows partial and keeps them managed.
 T-D3P-07: an AWS item outside the source is unmanaged only with a clean source; with no source it is unknown (rule 4).
 T-D3P-08: case a: a deployed, managed item with a fixture identifier takes a direct modify (the deployed path).
@@ -30,8 +32,8 @@ from app.db.schema import repository_connections, stacks
 from app.integrations.aws_discovery import AwsDiscoveryResult, CollectorOutcome, DiscoveredItem
 from app.services.inventory import MODIFY_REFERENCE_MESSAGES, execute_run
 from tests.db.helpers import uid
-from tests.db.test_inventory_modify import _item
-from tests.db.test_inventory_modify_api import URL_TEMPLATE, _modify_body, _target
+from tests.db.test_inventory_modify import REPOSITORY, _item
+from tests.db.test_inventory_modify_api import URL_TEMPLATE, _modify_body, _stored_for, _target
 from tests.db.test_requests_api import _client, _headers, _project
 
 SAMPLE = Path(__file__).resolve().parents[1] / "fixtures" / "terraform-sample"
@@ -55,7 +57,7 @@ def _source(tmp_path: Path, *, clean: bool = True, revision: bool = True) -> Pat
     return root
 
 
-def _stack(engine: Engine, project_id: uuid.UUID, target_id: uuid.UUID, *, repo_status: str | None) -> uuid.UUID | None:
+def _stack(engine: Engine, project_id: uuid.UUID, target_id: uuid.UUID, *, repo_status: str | None) -> None:
     """The root stack of the target. repo_status gives its repository connection a status; None: no connection."""
     with engine.begin() as conn:
         connection_id = None
@@ -65,7 +67,7 @@ def _stack(engine: Engine, project_id: uuid.UUID, target_id: uuid.UUID, *, repo_
                 .values(
                     project_id=project_id,
                     label=f"repo-{uid()}",
-                    repo_ref="acme/infra",
+                    repo_ref=REPOSITORY,
                     status=repo_status,
                 )
                 .returning(repository_connections.c.id)
@@ -79,7 +81,6 @@ def _stack(engine: Engine, project_id: uuid.UUID, target_id: uuid.UUID, *, repo_
                 status="active",
             )
         )
-    return None if connection_id is None else uuid.UUID(str(connection_id))
 
 
 def _run(engine: Engine, project_id: uuid.UUID, target_id: uuid.UUID) -> uuid.UUID:
@@ -103,26 +104,31 @@ def _run(engine: Engine, project_id: uuid.UUID, target_id: uuid.UUID) -> uuid.UU
     return uuid.UUID(str(run_id))
 
 
-def _collector(items: tuple[DiscoveredItem, ...] = ()) -> Any:
-    """A stub AWS scan: subnet and vpc complete, with the given items."""
+COMPLETE_SCAN = (
+    CollectorOutcome("subnet", True, 1, 0, None),
+    CollectorOutcome("vpc", True, 1, 0, None),
+)
+
+
+def _collector(items: tuple[DiscoveredItem, ...] = (), outcomes: tuple[CollectorOutcome, ...] = COMPLETE_SCAN) -> Any:
+    """A stub AWS scan with the given items and per-type outcomes (default: subnet and vpc complete)."""
 
     def collect(read_role_ref: str | None, region: str) -> AwsDiscoveryResult:
-        return AwsDiscoveryResult(
-            status="succeeded",
-            error_code=None,
-            items=items,
-            outcomes=(
-                CollectorOutcome("subnet", True, 1, 0, None),
-                CollectorOutcome("vpc", True, 1, 0, None),
-            ),
-        )
+        return AwsDiscoveryResult(status="succeeded", error_code=None, items=items, outcomes=outcomes)
 
     return collect
 
 
-def _discover(engine: Engine, project_id: uuid.UUID, target_id: uuid.UUID, root: Path | None, items: Any = ()) -> None:
+def _discover(
+    engine: Engine,
+    project_id: uuid.UUID,
+    target_id: uuid.UUID,
+    root: Path | None,
+    items: Any = (),
+    outcomes: tuple[CollectorOutcome, ...] = COMPLETE_SCAN,
+) -> None:
     run_id = _run(engine, project_id, target_id)
-    execute_run(engine, run_id, collect=_collector(items), source=lambda: root)
+    execute_run(engine, run_id, collect=_collector(items, outcomes), source=lambda: root)
 
 
 def _git_rows(engine: Engine, target_id: uuid.UUID) -> dict[str, Any]:
@@ -148,7 +154,7 @@ def test_T_D3P_01_discovery_persists_each_terraform_resource_with_its_source_ide
 ) -> None:
     project = _project(app_engine, "requester")
     pid, tid = project["project_id"], _target(app_engine, project)["id"]
-    connection = _stack(app_engine, pid, tid, repo_status="active")
+    _stack(app_engine, pid, tid, repo_status="active")
     _discover(app_engine, pid, tid, _source(tmp_path))
 
     rows = _git_rows(app_engine, tid)
@@ -161,7 +167,6 @@ def test_T_D3P_01_discovery_persists_each_terraform_resource_with_its_source_ide
         "ok",
     )
     assert root_subnet.source_revision == REVISION
-    assert root_subnet.repository_connection_id == connection
     assert root_subnet.identifier.startswith("tf-") and root_subnet.identifier != "private"
     assert root_subnet.attributes == {"source_file": "main.tf", "declared_name": "private"}
     assert rows[MODULE_VPC].resource_type == "vpc"
@@ -190,25 +195,47 @@ def test_T_D3P_02_the_inventory_lists_the_git_defined_items(tmp_path: Path, app_
     assert shown[ROOT_SUBNET]["source_status"] == "ok"
 
 
-# --- T-D3P-03 to 05: a configuration-only modify of a Git-defined item is refused until identity is verified -----
+# --- T-D3P-03 to 05 and 09: configuration-only modify of a Git-defined item (S4 rule) -------------------------------
 
 
-def test_T_D3P_03_a_config_only_modify_of_a_git_defined_item_is_refused_as_not_verified(
+def test_T_D3P_03_a_verified_git_defined_item_is_accepted_for_a_config_only_modify(
     tmp_path: Path, app_engine: Engine
 ) -> None:
     project = _project(app_engine, "requester")
     pid, tid = project["project_id"], _target(app_engine, project)["id"]
     _stack(app_engine, pid, tid, repo_status="active")
     _discover(app_engine, pid, tid, _source(tmp_path))
-    item = _git_rows(app_engine, tid)[ROOT_SUBNET].id
+    item = _git_rows(app_engine, tid)[ROOT_SUBNET]
+    assert item.deployment_status == "not_verified"  # no cloud identifier: deployment is not verified
 
     with _client(tmp_path, app_engine, project["login"]) as client:
-        response = _modify(client, project["slug"], item, "d3m")
-    assert response.status_code == 400, response.text
-    assert response.json()["detail"] == MODIFY_REFERENCE_MESSAGES["not_verified"]
+        created = _modify(client, project["slug"], item.id, "d3m")
+    assert created.status_code == 201, created.text
+    assert created.json()["state"] == "Pending"
+    stored = _stored_for(app_engine, created)
+    assert [
+        (r.item_id, r.reference_mode, r.observed_run_id, r.repository_ref, r.stack, r.terraform_address) for r in stored
+    ] == [(item.id, "config_only", None, REPOSITORY, ".", ROOT_SUBNET)]
+    assert stored[0].source_revision == REVISION
 
 
-def test_T_D3P_04_a_stack_without_a_repository_connection_stores_none_and_is_refused(
+def test_T_D3P_09_a_verified_git_source_with_unknown_deployment_is_accepted_for_a_config_only_modify(
+    tmp_path: Path, app_engine: Engine
+) -> None:
+    project = _project(app_engine, "requester")
+    pid, tid = project["project_id"], _target(app_engine, project)["id"]
+    _stack(app_engine, pid, tid, repo_status="active")
+    _discover(app_engine, pid, tid, _source(tmp_path), outcomes=())  # no AWS scan for the types: unknown
+    item = _git_rows(app_engine, tid)[ROOT_SUBNET]
+    assert (item.deployment_status, item.ownership_status, item.source_status) == ("unknown", "managed", "ok")
+
+    with _client(tmp_path, app_engine, project["login"]) as client:
+        created = _modify(client, project["slug"], item.id, "d3k")
+    assert created.status_code == 201, created.text
+    assert [(r.reference_mode, r.observed_run_id) for r in _stored_for(app_engine, created)] == [("config_only", None)]
+
+
+def test_T_D3P_04_a_stack_without_a_repository_connection_is_not_verified_and_refused(
     tmp_path: Path, app_engine: Engine
 ) -> None:
     project = _project(app_engine, "requester")
@@ -216,7 +243,6 @@ def test_T_D3P_04_a_stack_without_a_repository_connection_stores_none_and_is_ref
     _stack(app_engine, pid, tid, repo_status=None)
     _discover(app_engine, pid, tid, _source(tmp_path))
     item = _git_rows(app_engine, tid)[ROOT_SUBNET]
-    assert item.repository_connection_id is None
 
     with _client(tmp_path, app_engine, project["login"]) as client:
         response = _modify(client, project["slug"], item.id, "d3r")

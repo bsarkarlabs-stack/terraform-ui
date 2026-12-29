@@ -109,17 +109,9 @@ inventory_items = Table(
     Column("observed_run_id", cast(Any, Uuid), nullable=False),
     Column("observed_at", cast(Any, DateTime(timezone=True)), nullable=False, server_default=text("now()")),
     Column("source_revision", String(40), nullable=True),  # D.3/D.7: commit of the Terraform source (40-hex)
-    Column(
-        "repository_connection_id", cast(Any, Uuid), nullable=True
-    ),  # D.3: the stack's repository, this project only
     _created(),
     ForeignKeyConstraint(
         ["target_id", "project_id"], ["targets.id", "targets.project_id"], name="fk_inventory_items_target"
-    ),
-    ForeignKeyConstraint(
-        ["repository_connection_id", "project_id"],
-        ["repository_connections.id", "repository_connections.project_id"],
-        name="fk_inventory_items_repository",
     ),
     ForeignKeyConstraint(
         ["observed_run_id", "project_id"],

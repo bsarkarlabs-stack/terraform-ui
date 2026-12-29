@@ -2,7 +2,9 @@
 
 The four eligibility cases, as the API answers them (the fixed messages are the ones the frontend shows):
 (a) T-D7-03: deployed and managed, direct modify, 201 with the reference stored (item id and observed run id).
-(b) T-D7-05: not deployed and managed, configuration-only change, 201 with no observed run needed.
+(b) T-D7-05: managed, Git-defined, deployment unknown, not_verified or not_deployed, with a verified source identity:
+    configuration-only change, 201 with no observed run needed. T-D7-07: that request is a normal Pending coding
+    request with one queued manual_ide job (it does not skip Stage F or G).
 (c) T-D7-04: unmanaged, 400 with the not_managed message (route to the Import workflow).
 (d) T-D7-02: unverified, 400 with the not_verified message.
 T-D7-01: an item of another project (and an unknown id) is refused with 404 and writes no request.
@@ -19,7 +21,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select
 
-from app.db.schema import requests, targets
+from app.db.schema import jobs, requests, targets
 from app.services.inventory import MODIFY_REFERENCE_MESSAGES
 from tests.db.helpers import uid
 from tests.db.test_inventory_modify import (
@@ -115,6 +117,66 @@ def test_T_D7_02_http_unverified_item_is_refused(
     assert response.status_code == 400
     assert response.json()["detail"] == MODIFY_REFERENCE_MESSAGES["not_verified"]
     assert _request_count(app_engine, project) == before
+
+
+@pytest.mark.parametrize("deployment", ["unknown", "not_verified", "not_deployed"])
+def test_T_D7_05_http_verified_source_is_accepted_whatever_its_unverified_deployment(
+    tmp_path: Path, app_engine: Engine, deployment: str
+) -> None:
+    project = _project(app_engine, "requester")
+    target = _target(app_engine, project)
+    _stack(app_engine, {"id": project["project_id"]}, target)
+    item, _ = _item(
+        app_engine,
+        {"id": project["project_id"]},
+        target,
+        deployment=deployment,
+        ownership="managed",
+        stack=STACK,
+        terraform_address="aws_subnet.app_a",
+        source_revision=REVISION,
+    )
+
+    with _client(tmp_path, app_engine, project["login"]) as client:
+        created = client.post(
+            URL_TEMPLATE.format(slug=project["slug"]), json=_modify_body(item), headers=_headers(f"d7g{deployment}")
+        )
+    assert created.status_code == 201, created.text
+    assert [(r.reference_mode, r.observed_run_id) for r in _stored_for(app_engine, created)] == [("config_only", None)]
+
+
+# --- T-D7-07: an accepted configuration-only request is a normal Pending coding request ---------------------------
+
+
+def test_T_D7_07_an_accepted_config_only_request_is_pending_with_a_queued_manual_job(
+    tmp_path: Path, app_engine: Engine
+) -> None:
+    project = _project(app_engine, "requester")
+    target = _target(app_engine, project)
+    _stack(app_engine, {"id": project["project_id"]}, target)
+    item, _ = _item(
+        app_engine,
+        {"id": project["project_id"]},
+        target,
+        deployment="not_verified",
+        ownership="managed",
+        stack=STACK,
+        terraform_address="aws_subnet.app_a",
+        source_revision=REVISION,
+    )
+
+    with _client(tmp_path, app_engine, project["login"]) as client:
+        created = client.post(
+            URL_TEMPLATE.format(slug=project["slug"]), json=_modify_body(item), headers=_headers("d7p")
+        )
+    assert created.status_code == 201, created.text
+    assert created.json()["state"] == "Pending"
+    with app_engine.connect() as conn:
+        request_id = conn.execute(select(requests.c.id).where(requests.c.code == created.json()["code"])).scalar_one()
+        job_rows = conn.execute(
+            select(jobs.c.execution_mode, jobs.c.status).where(jobs.c.request_id == request_id)
+        ).all()
+    assert [(row.execution_mode, row.status) for row in job_rows] == [("manual_ide", "queued")]
 
 
 def test_T_D7_02_http_bad_resource_type_is_refused(tmp_path: Path, app_engine: Engine) -> None:

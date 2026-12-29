@@ -8,10 +8,10 @@
   outcomes into per-type scan states, calls reconcile() (D.4) and stores the rows. The rules are not repeated here.
 - D.3 persistence: execute_run also reads the target's Terraform source (SBE_SOURCE_REPO, a local path, read-only,
   no subprocess). Its declarations go to reconcile() with the source scan per stack, and the Terraform rows are stored
-  with stack, address, source revision (40-hex), the stack's repository connection (this project only) and the source
-  file as metadata. A declaration has no cloud identifier yet, so its row is ownership managed and deployment
-  not_verified (D.4 rule 2). Without a source every stack is `not_run`, so AWS items get ownership `unknown`, never
-  `unmanaged` (D.4 rule 4).
+  with stack, address, source revision (40-hex) and the source file as metadata (the repository is read from the stack
+  when a modify request is checked, S4). A declaration has no cloud identifier yet, so its row is ownership managed
+  and deployment not_verified (D.4 rule 2). Without a source every stack is `not_run`, so AWS items get ownership
+  `unknown`, never `unmanaged` (D.4 rule 4).
 - A resource that disappears from AWS is not deleted: sbe_app has no DELETE grant. Its row keeps the observed_run_id
   and observed_at of the last run that saw it, so a stale reference stays visible.
 
@@ -344,21 +344,6 @@ def _upsert_item(conn: Connection, values: dict[str, Any]) -> None:
     )
 
 
-def _repository_ids(conn: Connection, scope: ReconcileScope, stack_names: set[str]) -> dict[str, uuid.UUID | None]:
-    """The repository connection of each stack of this target, in this project. A stack without one maps to None."""
-    if not stack_names:
-        return {}
-    rows = conn.execute(
-        select(stacks.c.source_dir, stacks.c.repository_connection_id).where(
-            stacks.c.project_id == uuid.UUID(scope.project_id),
-            stacks.c.target_id == uuid.UUID(scope.target_id),
-            stacks.c.source_dir.in_(sorted(stack_names)),
-        )
-    ).all()
-    found = {str(row.source_dir): row.repository_connection_id for row in rows}
-    return {stack: found.get(stack) for stack in stack_names}
-
-
 def _finish(
     engine: Engine,
     run_id: uuid.UUID,
@@ -375,8 +360,6 @@ def _finish(
         if items is not None and scope is not None:
             result, rows = items
             discovered = {(item.resource_type, item.identifier): item for item in result.items}
-            stack_names = {row.stack for row in rows if row.origin == "terraform" and row.stack}
-            repository_ids = _repository_ids(conn, scope, stack_names)
             for row in rows:
                 if row.origin == "terraform":
                     # D.3: a Terraform-defined row. Its key is a hash of stack and address (no cloud identifier yet).
@@ -400,7 +383,6 @@ def _finish(
                             "ownership_status": row.ownership_status,
                             "attributes": dict(meta),
                             "source_revision": facts.revision if facts is not None else None,
-                            "repository_connection_id": repository_ids.get(stack),
                             "observed_run_id": run_id,
                             "observed_at": now,
                         },
@@ -777,6 +759,8 @@ class ModifyReferenceError(ValueError):
 
 
 _SOURCE_REVISION_RE: Final = re.compile(r"[0-9a-f]{40}")
+# S4 (decisions item 8): deployment states that a verified Git source may still be changed through configuration only.
+_CONFIG_ONLY_DEPLOYMENTS: Final = frozenset({"unknown", "not_verified", "not_deployed"})
 
 
 @dataclass(frozen=True)
@@ -829,10 +813,12 @@ def record_modify_reference(
     - unmanaged items are refused in every case (not_managed; the item belongs to the Import workflow, D.12);
     - only Terraform-managed items (ownership managed) are referenced, otherwise not_verified;
     - deployed item: direct modify, needs an observed run (NULL is no_observed_run, 409);
-    - not_deployed item: configuration-only change, no observed run. The repository (active stack of this target with
-      an active repository connection), stack, Terraform address and source revision (40-hex commit) must be verified
-      and are stored on the reference row. Otherwise not_verified;
-    - any other deployment status is not_verified.
+    - configuration-only change (S4 rule, decisions item 8): a Git-defined item whose deployment is unknown,
+      not_verified or not_deployed. No observed run, cloud ID or confirmed not_deployed is needed. The source identity
+      must be verified: a complete source scan (source_status ok), the repository (active stack of this target with an
+      active repository connection), stack, Terraform address and source revision (40-hex commit). These are stored on
+      the reference row. Otherwise not_verified;
+    - any other deployment status (pending) is not_verified.
     """
     request = conn.execute(
         select(requests.c.operation, requests.c.target_id, requests.c.resource_type).where(
@@ -853,6 +839,7 @@ def record_modify_reference(
             inventory_items.c.resource_type,
             inventory_items.c.deployment_status,
             inventory_items.c.ownership_status,
+            inventory_items.c.source_status,
             inventory_items.c.observed_run_id,
             inventory_items.c.stack,
             inventory_items.c.terraform_address,
@@ -873,11 +860,12 @@ def record_modify_reference(
             raise ModifyReferenceError("no_observed_run")
         mode, run_id, repository = "direct", item.observed_run_id, None
         stack, address, revision = None, None, None
-    elif item.deployment_status == "not_deployed":
+    elif item.deployment_status in _CONFIG_ONLY_DEPLOYMENTS:
         repository = _verified_repository(conn, project_id, request.target_id, item.stack)
         revision = item.source_revision
         if (
-            repository is None
+            item.source_status != "ok"
+            or repository is None
             or not item.stack
             or not item.terraform_address
             or not revision
