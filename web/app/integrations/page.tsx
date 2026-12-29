@@ -1,7 +1,7 @@
 import { Streamed } from "@/components/Streamed";
 import { UnknownOrForbidden } from "@/components/ApiStates";
 import { EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
-import { connectionBadgeClass, connectionLabel, executionLabel } from "@/lib/agent-status";
+import { BACKGROUND_NOT_CONFIGURED, connectionBadgeClass, connectionLabel, executionLabel } from "@/lib/agent-status";
 import { getConnections, listAgents } from "@/lib/api/audit-and-connections";
 import { resolveProject } from "@/lib/project-session";
 
@@ -77,7 +77,7 @@ async function IntegrationsContent({ searchParams }: { searchParams: SearchParam
           </table>
         </TableWrap>
       )}
-      <p className="hint">Background execution: not configured. Background agents are a later stage.</p>
+      <p className="hint">Background execution: {BACKGROUND_NOT_CONFIGURED}. Background agents are a later stage.</p>
 
       <h2>Systems</h2>
       <TableWrap caption="Connection status">
