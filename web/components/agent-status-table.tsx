@@ -3,7 +3,8 @@ import type { AgentSource } from "../lib/api/types";
 import { AgentName } from "../app/integrations/agent-name";
 import { TableWrap } from "./ui";
 import { AgentStatusBadge } from "./agent-status-badge";
-import { connectionLabel, executionLabel, type AgentStatusInput } from "./agent-status";
+import { executionLabel } from "../lib/agent-execution-status";
+import { connectionLabel, type AgentStatusInput } from "./agent-status";
 
 // One agent session as the agent views show it (GET /agents). active_request_code is sent only with a lease, and
 // only by an API that has the E.20 fields. Until then it is absent and no request link is shown.

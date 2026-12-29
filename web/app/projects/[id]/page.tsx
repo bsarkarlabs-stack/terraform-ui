@@ -1,7 +1,7 @@
 ﻿import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AgentStatusTable } from "@/components/agent-status-table";
-import { BACKGROUND_NOT_CONFIGURED } from "@/components/agent-status";
+import { BACKGROUND_NOT_CONFIGURED_LABEL } from "@/lib/agent-execution-status";
 import { DefinitionList, EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
 import { listAgents } from "@/lib/api/audit-and-connections";
 import { getProject, listTargets } from "@/lib/api/projects";
@@ -95,7 +95,7 @@ export default async function ProjectOverviewPage({ params }: { params: Params }
           )}
         </>
       )}
-      <p className="hint">Background execution: {BACKGROUND_NOT_CONFIGURED}. Background agents are a later stage.</p>
+      <p className="hint">Background execution: {BACKGROUND_NOT_CONFIGURED_LABEL}. Background agents are a later stage.</p>
     </>
   );
 }

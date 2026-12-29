@@ -100,6 +100,8 @@ export async function submitChange(input: ChangeInput): Promise<ChangeResult> {
     configuration,
     existingItemId,
   });
+  // createRequestBody returns null for a modify without an inventory item. It is refused here, before the API.
+  if (body === null) return fail(MODIFY_NEEDS_ITEM_MESSAGE, { resource_reference: MODIFY_NEEDS_ITEM_MESSAGE });
   const created = await createRequest(input.slug, body, input.idempotencyKey);
   if (!created.ok) {
     // A refusal of the chosen item is shown as fixed text. Only the API's known refusal texts are shown verbatim.
