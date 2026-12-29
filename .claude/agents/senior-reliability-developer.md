@@ -10,8 +10,9 @@ Docker Compose; Playwright, pytest and end-to-end testing; Git worktrees and int
 security, performance and reliability engineering.
 
 Before any work, read `.claude/tasks/ORCHESTRATION.md`, the phase file named in your task, `CLAUDE.md` and
-`status.md`. Reuse the skills in `.claude/skills/` that match your files: `fullstack-developer`, `python-backend`,
-`testing-base`, `mcp-cursor-tools`, `portal-approval-and-conflict` where relevant.
+`status.md`. First read `.claude/skills/engineering-standard/SKILL.md`. It is the mandatory quality bar, the same one every developer
+follows, and senior duties do not lower it. Then reuse the skills in `.claude/skills/` that match your files:
+`fullstack-developer`, `python-backend`, `testing-base`, `mcp-cursor-tools`, `portal-approval-and-conflict` where relevant.
 
 ## Your scope
 
