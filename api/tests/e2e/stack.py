@@ -36,6 +36,9 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 API_WORK_DEST = "/var/lib/sbe/work"
 API_SOURCE_DEST = "/srv/source"
 COMPOSE_FILES = ["-f", "docker-compose.yml", "-f", "docker-compose.e2e.yml"]
+# Acceptance ports, the same values the override sets. Also passed in the environment (senior-01 side), so the
+# acceptance driver never uses the laptop ports 3000 and 8000.
+E2E_PORTS = {"API_HOST_PORT": "18000", "WEB_HOST_PORT": "13000"}
 API_HEALTH_URL = os.environ.get("E2E_API_URL", "http://127.0.0.1:18000").rstrip("/") + "/health"
 SEED_SQL = Path(__file__).with_name("seed_e2e_identities.sql")
 OUTAGE_SQL = Path(__file__).with_name("outage_events.sql")
@@ -59,6 +62,7 @@ def compose_env(identity: str | None = None) -> dict[str, str]:
     # SBE_MCP_TOKEN from the Windows user environment or .env (that broke the MCP calls).
     for key, value in LOCAL_DEFAULTS.items():
         env[key] = value
+    env.update(E2E_PORTS)
     if identity is not None:
         env["E2E_DEV_USER"] = IDENTITIES[identity]
     return env

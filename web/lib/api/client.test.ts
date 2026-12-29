@@ -109,6 +109,40 @@ describe("apiCall", () => {
   });
 });
 
+describe("path segments (traversal)", () => {
+  it("refuses a traversal slug before any request is sent", () => {
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(respond(200, {}));
+    expect(() => segment("../admin")).toThrow();
+    expect(() => getProject("../admin")).toThrow();
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("refuses '..' on its own", () => {
+    expect(() => segment("..")).toThrow();
+  });
+
+  it("refuses a value with a path separator", () => {
+    expect(() => segment("a/b")).toThrow();
+    expect(() => segment("a\\b")).toThrow();
+  });
+
+  it("refuses an encoded dot pair and the lone dot", () => {
+    expect(() => segment("%2e%2e")).toThrow();
+    expect(() => segment("%2E%2e")).toThrow();
+    expect(() => segment(".")).toThrow();
+    expect(() => segment("")).toThrow();
+  });
+
+  it("leaves a normal slug unchanged", () => {
+    expect(segment("proj-demo")).toBe("proj-demo");
+    expect(segment("octo-cat-2")).toBe("octo-cat-2");
+  });
+
+  it("encodes spaces and other characters that are not traversal", () => {
+    expect(segment("a b")).toBe("a%20b");
+  });
+});
+
 describe("resource functions", () => {
   it("encodes the project slug so it cannot change the route", async () => {
     const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(respond(404, { detail: "nope" }));
@@ -116,6 +150,12 @@ describe("resource functions", () => {
     expect(result).toEqual({ ok: false, kind: "not_found", detail: "nope" });
     expect(String(spy.mock.calls[0][0])).toContain("/api/v1/projects/..%2Fadmin");
     expect(segment("a/b c")).toBe("a%2Fb%20c");
+  });
+
+  it("sends a normal slug to the project route", async () => {
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(respond(200, { slug: "proj-demo" }));
+    await getProject("proj-demo");
+    expect(String(spy.mock.calls[0][0])).toContain("/api/v1/projects/proj-demo");
   });
 
   it("sends the Idempotency-Key and a JSON body on create", async () => {

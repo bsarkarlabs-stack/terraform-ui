@@ -46,10 +46,11 @@ KEEPALIVE_SECONDS = 15.0
 
 def parse_last_event_id(value: str | None) -> int:
     """Last-Event-ID is the id of the last event the client saw. Anything that is not a non-negative integer is
-    refused, so a bad header cannot make the query scan unexpected ids."""
+    refused, so a bad header cannot make the query scan unexpected ids. Only ASCII digits are accepted: non-ASCII
+    digits such as superscripts pass isdigit() but make int() fail, which would be a 500."""
     if value is None or value == "":
         return 0
-    if not value.isdigit() or len(value) > 18:
+    if not value.isascii() or not value.isdigit() or len(value) > 18:
         raise HTTPException(status_code=400, detail="Last-Event-ID must be a non-negative integer")
     return int(value)
 

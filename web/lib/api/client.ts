@@ -201,7 +201,15 @@ export function apiPatch<T>(path: string, body: unknown): Promise<ApiResult<T>> 
   return apiCall<T>("PATCH", path, { body });
 }
 
-// Path segments come from user input or from the URL. Encode each one so none can change the route.
+// Path segments come from user input or from the URL. A value that could walk out of its prefix is refused:
+// "/" and "\" (path separators), ".." and "%2e" (dot segments, which URL parsing also resolves when encoded),
+// and an empty value or "." (which would address the parent list). Any other value is percent-encoded,
+// so a valid slug or login is sent unchanged.
+const TRAVERSAL = /[/\\]|\.\.|%2e/i;
+
 export function segment(value: string): string {
+  if (value === "" || value === "." || TRAVERSAL.test(value)) {
+    throw new Error("Unsafe path segment");
+  }
   return encodeURIComponent(value);
 }

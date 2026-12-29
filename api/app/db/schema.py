@@ -635,4 +635,10 @@ audit_events = Table(
 )
 
 APPEND_ONLY_TABLES = ("request_events", "platform_events", "audit_events")
-MUTABLE_TABLES = tuple(t.name for t in metadata.sorted_tables if t.name not in APPEND_ONLY_TABLES)
+# app/db/inventory.py adds its tables to this metadata after this module has loaded, so the derivation below never sees
+# them and they are named here. discovery_runs (run finish) and inventory_items (upsert on conflict) are updated by the
+# runtime. request_inventory_refs is insert-only (grant SELECT, INSERT), so it is not listed.
+INVENTORY_MUTABLE_TABLES = ("discovery_runs", "inventory_items")
+MUTABLE_TABLES = tuple(t.name for t in metadata.sorted_tables if t.name not in APPEND_ONLY_TABLES) + (
+    INVENTORY_MUTABLE_TABLES
+)

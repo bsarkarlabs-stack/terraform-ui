@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { API_BASE } from "./lib/api/client";
+import { API_BASE, segment } from "./lib/api/client";
 import { listProjects } from "./lib/api/projects";
 import { fetchResourceForm } from "./lib/catalog-api";
 
@@ -19,6 +19,30 @@ async function apiStatus(path: string): Promise<number | null> {
   } catch {
     return null;
   }
+}
+
+// The URL path is still percent-encoded here. Returns the decoded value when it is a safe path segment,
+// or null when the encoding is malformed (decodeURIComponent would throw) or the value could leave its prefix.
+function safeSegment(raw: string): string | null {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+  try {
+    segment(decoded);
+  } catch {
+    return null;
+  }
+  return decoded;
+}
+
+function badRequest(): NextResponse {
+  return new NextResponse("400: Bad request", {
+    status: 400,
+    headers: { "content-type": "text/plain; charset=utf-8" },
+  });
 }
 
 // The project a request page uses when its URL has no project query: the first project the caller can see, the
@@ -45,14 +69,18 @@ export async function proxy(request: NextRequest) {
   // Only AWS type names reach the API check. "/catalog/subnet" keeps its reviewed page and is not checked here.
   const catalogMatch = /^\/catalog\/(aws_[^/]+)$/.exec(path);
   if (catalogMatch) {
-    const result = await fetchResourceForm(decodeURIComponent(catalogMatch[1]));
+    const typeName = safeSegment(catalogMatch[1]);
+    if (typeName === null) return badRequest();
+    const result = await fetchResourceForm(typeName);
     if (!result.ok && (result.status === 403 || result.status === 404)) return notFoundResponse(request);
   }
 
   // Project pages: the project id in the path is its slug (C2-1). "/projects/new" is the create page.
   const projectMatch = /^\/projects\/([^/]+)(?:\/settings)?$/.exec(path);
   if (projectMatch && projectMatch[1] !== "new") {
-    const status = await apiStatus(`/api/v1/projects/${encodeURIComponent(decodeURIComponent(projectMatch[1]))}`);
+    const slug = safeSegment(projectMatch[1]);
+    if (slug === null) return badRequest();
+    const status = await apiStatus(`/api/v1/projects/${segment(slug)}`);
     if (status === 404 || status === 403) return notFoundResponse(request);
   }
 

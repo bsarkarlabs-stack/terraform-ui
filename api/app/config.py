@@ -4,7 +4,7 @@
 |--------------------------------|----------------------------------------------------------------|----------------|
 | APP_ENV                        | `local` (laptop), `test` (automated tests), other = production | `production` |
 | DATABASE_URL                   | Runtime connection (role `sbe_app`). Required in persistent mode | unset       |
-| DATABASE_URL_MIGRATE           | Migration connection (role `sbe_owner`), migrate job only      | unset          |
+| DATABASE_URL_MIGRATE           | Migration connection (POSTGRES_USER role), migrate job only    | unset          |
 | SBE_STORE                      | `postgres` (persistent) or `memory` (only with APP_ENV=local or test) | `postgres` |
 | SBE_AUTH_MODE                  | `none` (401 on project calls), `local_test` (local only), `oidc` (503) | `none`   |
 | SBE_DEV_USER                   | Login of the local test identity (`local_test` only)           | `local-owner`  |

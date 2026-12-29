@@ -1,0 +1,23 @@
+# Conflict notes: senior-01/c0-2-field-names merged into local-all-merged
+
+One line per file: path | what senior-01 did | what was kept | why.
+
+- .claude/agents/developer-01.md, developer-02.md, progress-auditor.md, qa-tester.md, senior-reliability-developer.md, tech-lead.md | senior-01 deleted (modify/delete) | local-all-merged version | planning and agent files: keep local side (rule).
+- .claude/skills/development-progress-audit/SKILL.md, scripts/audit.py, tests/test_audit.py; .claude/skills/mcp-cursor-tools/SKILL.md | senior-01 deleted | local-all-merged version | .claude/ files: keep local side (rule).
+- .claude/tasks/02d-stage-d-aws-discovery-inventory.md, 02e-stage-e-cursor-integration.md, 02f-stage-f-validation-and-local-branch.md, 06-approval-apply.md, 07-pilots.md, ORCHESTRATION.md | senior-01 deleted | local-all-merged version | planning markdown: keep local side (rule).
+- docs/decisions.md, docs/design/auth.md, docs/design/database.md, docs/design/dynamic-catalog.md | senior-01 deleted | local-all-merged version | docs/ planning markdown: keep local side (rule).
+- web/lib/integration-api.ts | senior-01 deleted | stays deleted | grep finds no import or reference to it on either side.
+- api/app/domain/secret_check.py | senior-01 flags any non-blank value after a label (also Terraform references and short values) | local named rules (AKIA, ghp, ASIA, PEM, labelled literal of 6+ chars, references exempt) | the value rules contradict; senior's space-separated labels ("api key", "access key", "private key") added as a non-contradicting change.
+- api/tests/unit/test_secret_check.py | add/add: senior has parametrized label tests | merged: local tests plus senior's positive and negative cases | senior's "tokenizer: unicode-aware splitting" is allowed in senior's test but refused by the local rule, so that one case was dropped.
+- api/app/routers/events_api.py | senior has a different target-scoped stream (one target per event, _visible_targets, event_visible on UUIDs, duplicate ctx parameter after auto-merge) | local-all-merged file (snapshot read, role re-check per poll, held-event ordering, target-key subset rule) | the two designs contradict. Added senior's ASCII-only Last-Event-ID check (no conflict). Senior's api/tests/unit/test_target_and_event_visibility.py tests senior's API and will fail; not changed.
+- api/app/routers/projects_api.py | same target filter on both sides; only the docstring differs | local docstring | identical behaviour, docstring-only conflict.
+- api/tests/e2e/stack.py | senior uses a single compose file with ports from env (E2E_PORTS) | local COMPOSE_FILES with docker-compose.e2e.yml override (the file exists on local side) | the file lists contradict. Senior's E2E_PORTS and env.update added: same port values, so no conflict.
+- scripts/check-hcl.sh | senior header adds "terraform init downloads the AWS provider" | local header ("no network installs") | the two statements contradict; the script body is identical on both sides. The init download is real, so the local header claim is inaccurate (listed as a bug).
+- web/lib/api/client.test.ts | both sides added a different it() in the same describe | both tests kept | no overlap.
+- web/proxy.ts | senior: malformed escapes return 400, 404 is a bare HTML body | local: 404 is a rewrite to the app's own not-found page (bare body was a defect), default project for request pages | the 404 designs contradict. Added senior's safeSegment and badRequest for the project and catalog routes (400 instead of a throw). Request route keeps local's 404 for malformed codes. Local relative imports kept.
+- web/proxy.test.ts | add/add: senior has 400 tests | local tests plus senior's 400 tests for /projects and /catalog, including traversal | senior's "/requests/%E0%A4%A?project=..." expects 400 but local expects 404 for the same input, so that case was dropped.
+
+Changes that were not conflicts (git applied them on its own):
+- docker-compose.test.yml | senior-01 deleted it, local did not touch it | stays deleted | nothing in the merged tree references it.
+- docker-compose.e2e.yml, and every .claude/ and docs/ file senior-01 deleted | git had deleted them automatically | restored from local-all-merged | docker-compose.e2e.yml is used by api/tests/e2e/stack.py (kept local side); .claude/ and docs/ keep local side (rule).
+- CLAUDE.md, api/app/config.py, api/app/db/schema.py, api/tests/db/*, api/tests/e2e/db-init/10-app-role.sh, db/init/10-app-role.sh, docker-compose.yml, scripts/build-provider-snapshot.sh, web/lib/api/client.ts | auto-merged from senior-01 | kept as merged | no conflict.

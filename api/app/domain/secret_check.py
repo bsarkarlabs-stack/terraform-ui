@@ -22,7 +22,7 @@ SECRET_VALUE_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "labelled-secret-assignment",
         re.compile(
-            r"(?i:[a-z0-9_-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[a-z0-9_-]*)"
+            r"(?i:[a-z0-9_-]*(?:password|passwd|secret|token|api[ _-]?key|access[ _-]?key|private[ _-]?key)[a-z0-9_-]*)"
             r"\s*[:=]\s*[\"']?"
             r"(?!(?i:[a-z_][a-z0-9_-]*(?:\.[a-z0-9_\[\]\"-]+)+)(?=[\s\"',;}]|$))"
             r"[^\s\"',;{}]{6,}"

@@ -192,3 +192,25 @@ describe("not-found routes render the app's styled not-found page (DEF-07)", () 
     expect(target.pathname.startsWith("/catalog")).toBe(false);
   });
 });
+
+// Merged from the senior-01 side. A malformed or traversal-shaped value on the project and catalog routes gets a 400
+// before any API call. The request route keeps the 404 above: a code with a bad escape cannot be a request.
+describe("proxy malformed percent-encoding on the project and catalog routes", () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each(["/projects/%E0%A4", "/projects/%zz/settings", "/catalog/aws_%E0%A4", "/projects/%2e%2e%2fadmin"])(
+    "%s gets a 400 and no API call, not a 500",
+    async (path) => {
+      const { calls } = fakeApi();
+      const response = await visit(path);
+      expect(response.status).toBe(400);
+      expect(calls).toEqual([]);
+    },
+  );
+});
