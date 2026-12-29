@@ -23,7 +23,7 @@ Source: the architecture review by the infrastructure-platform-architect (29 Dec
 | GAP-3 | AWS target management: a target is account + region + environment. Validate the role reference at insert (name format only; no ARN, no account ID). | Architect: `validate_role_ref` at insert | developer-02 (API), then developer-01 (UI) |
 | GAP-4 | Stack state uniqueness: add `UNIQUE (project_id, state_key_ref)`, via a new Alembic revision. Never edit an applied revision. Check the current head first. | Architect: state key uniqueness | developer-02 |
 | GAP-5 | Terraform root metadata at discovery: persist `required_version`, provider names and versions, and the presence (not the content) of the lock file. Source only. No state, no plan. | Architect: D.3 root metadata | developer-02 |
-| GAP-6 | Discovery enhancements: key pairs and instance types, added to the EC2 allowlist explicitly with a test per operation. Both are read-only. The allowlist stays closed; nothing else is added. | Architect: missing discovery | developer-02 |
+| GAP-6 | Discovery enhancements: key pairs (inventory) and instance types (reference catalog, per decisions.md, approved 29 Dec 2026), added to the EC2 allowlist explicitly with a test per operation. Both are read-only. The allowlist stays closed; nothing else is added. | Architect: missing discovery | developer-02 |
 
 ## Held back (not in this batch)
 

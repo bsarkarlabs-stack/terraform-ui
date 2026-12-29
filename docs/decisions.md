@@ -242,3 +242,17 @@ Open owner decisions (recommendation in brackets):
 - O-5 GitHub connection: GitHub App (works on Free) [recommended]; fine-grained token as fallback.
 - O-6 Two-person rule for replacing or revoking production credentials [recommended].
 - O-7 Pilot value entry: owner places values in the provider file until Stage I [recommended].
+
+## Regional instance-type reference catalog (APPROVED, 29 Dec 2026)
+
+Owner approval: regional instance-type discovery is approved, but instance types are a searchable, paginated reference
+catalog. They are not deployed resource inventory.
+
+1. Instance types are stored in a reference catalog table, separate from `inventory_items`. A catalog row never counts as
+   deployed, managed or unmanaged, and it never creates an inventory row.
+2. Defaults: current-generation families only; refresh at most once per 24 hours per region; results cached in
+   PostgreSQL; page size 25 (maximum 100); search by type name and family.
+3. Discovery uses the read-only `DescribeInstanceTypes` operation only, added explicitly to the EC2 allowlist with a test.
+4. A failed refresh keeps the last good cache and marks it stale. It never empties the catalog.
+5. Acceptance: paginated and searchable catalog query; no inventory rows are created for instance types; TTL respected;
+   failed refresh keeps the stale cache; the dashboard labels the catalog as reference data.
