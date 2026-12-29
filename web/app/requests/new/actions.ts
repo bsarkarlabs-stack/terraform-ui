@@ -3,13 +3,8 @@
 // Submits a create request to the platform API (C4-1, C4-2). Server-only: the browser sends the form values here,
 // and this action checks them against the catalog form before the API is called.
 import { createRequest } from "@/lib/api/requests";
-import {
-  ITEM_NOT_AVAILABLE,
-  createRequestBody,
-  itemRefusalMessage,
-  usesTypedReference,
-} from "@/lib/change-payload";
-import { referenceExample, referenceMatches } from "@/lib/change-reference";
+import { ITEM_NOT_AVAILABLE, createRequestBody, itemRefusalMessage } from "@/lib/change-payload";
+import { MODIFY_NEEDS_ITEM_MESSAGE } from "@/lib/change-reference";
 import { fetchResourceForm } from "@/lib/catalog-api";
 import { projectQuery } from "@/lib/project-session";
 
@@ -82,13 +77,9 @@ export async function submitChange(input: ChangeInput): Promise<ChangeResult> {
   if (existingItemId !== null && !UUID_PATTERN.test(existingItemId)) {
     fields.existing_item_id = ITEM_NOT_AVAILABLE;
   }
-  if (usesTypedReference({ operation: input.operation, existingItemId })) {
-    const reference = input.resourceReference.trim();
-    if (!referenceMatches(input.resourceType, reference)) {
-      fields.resource_reference = `Enter a reference like ${referenceExample(input.resourceType)}.`;
-    } else {
-      configuration.resource_reference = reference;
-    }
+  // D.7: a modify names an inventory item. A typed reference alone is refused here, before the API is called.
+  if (input.operation === "modify" && existingItemId === null) {
+    fields.resource_reference = MODIFY_NEEDS_ITEM_MESSAGE;
   }
   if (Object.keys(fields).length > 0) return fail("Fix the highlighted fields.", fields);
 

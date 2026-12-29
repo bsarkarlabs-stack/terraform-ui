@@ -56,7 +56,7 @@ test("T-C6: a double click sends one request, not two", async ({ page }) => {
   await expect(page.getByText(summary)).toHaveCount(1);
 });
 
-test("C4-5: a modify request needs a typed reference of the right type, and is sent as unverified", async ({
+test("C4-5: a modify request needs a typed reference of the right type, and a typed reference alone is refused (D7-1)", async ({
   page,
 }) => {
   const summary = newSubnetSummary("modify");
@@ -67,10 +67,11 @@ test("C4-5: a modify request needs a typed reference of the right type, and is s
   await page.getByRole("button", { name: "Create modify request" }).click();
   await expect(page.getByText("Enter a reference like aws_subnet.web.")).toBeVisible();
 
+  // The API refuses a modify without an inventory item, so the typed reference alone is shown as refused.
   await page.getByLabel("Existing resource reference (required)").fill("aws_subnet.app_a");
   await page.getByRole("button", { name: "Create modify request" }).click();
-  await page.waitForURL(/\/requests\/req-/);
-  await expect(page.getByText("aws_subnet.app_a")).toBeVisible();
+  await expect(page.getByText("A modify request must reference an inventory item of this target.")).toBeVisible();
+  await expect(page).not.toHaveURL(/\/requests\/req-/);
 });
 
 test("live: a request made through the API appears on the dashboard without a reload", async ({ page, request }) => {
