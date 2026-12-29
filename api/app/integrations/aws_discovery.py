@@ -47,6 +47,9 @@ ALLOWED_OPERATIONS: Final[Mapping[str, frozenset[str]]] = {
             "DescribeRouteTables",
             "DescribeImages",
             "DescribeInstances",
+            # GAP-6 (architecture review, 29 Dec 2026): key pair names and instance type names. Both are Describe calls.
+            "DescribeKeyPairs",
+            "DescribeInstanceTypes",
         }
     ),
     "iam": frozenset({"ListInstanceProfiles"}),
@@ -85,6 +88,8 @@ _SG_ID_RE: Final = re.compile(r"sg-[0-9a-f]{8,32}")
 _RTB_ID_RE: Final = re.compile(r"rtb-[0-9a-f]{8,32}")
 _AMI_ID_RE: Final = re.compile(r"ami-[0-9a-f]{8,32}")
 _INSTANCE_ID_RE: Final = re.compile(r"i-[0-9a-f]{8,32}")
+_KEY_PAIR_ID_RE: Final = re.compile(r"key-[0-9a-f]{8,32}")
+_INSTANCE_TYPE_RE: Final = re.compile(r"[a-z0-9][a-z0-9.-]{1,62}")
 
 # The single source of truth for what may leave this module: resource type -> identifier rule and attribute rules.
 _IDENTIFIER_RULES: Final[dict[str, re.Pattern[str]]] = {
@@ -95,6 +100,8 @@ _IDENTIFIER_RULES: Final[dict[str, re.Pattern[str]]] = {
     "ami": _AMI_ID_RE,
     "instance": _INSTANCE_ID_RE,
     "instance_profile": _PROFILE_NAME_RE,
+    "key_pair": _KEY_PAIR_ID_RE,
+    "instance_type": _INSTANCE_TYPE_RE,
 }
 _ATTRIBUTE_RULES: Final[dict[str, dict[str, re.Pattern[str]]]] = {
     "vpc": {"cidr_block": _CIDR_RE},
@@ -104,6 +111,8 @@ _ATTRIBUTE_RULES: Final[dict[str, dict[str, re.Pattern[str]]]] = {
     "ami": {},
     "instance": {},
     "instance_profile": {"role_name": _ROLE_NAME_RE},
+    "key_pair": {},
+    "instance_type": {},
 }
 ALLOWED_RESOURCE_TYPES: Final[frozenset[str]] = frozenset(_IDENTIFIER_RULES)
 
@@ -283,6 +292,15 @@ def _instance(raw: Mapping[str, Any]) -> DiscoveredItem | None:
     return _item("instance", raw.get("InstanceId"), _name_tag(raw.get("Tags")), {})
 
 
+def _key_pair(raw: Mapping[str, Any]) -> DiscoveredItem | None:
+    # Only the key pair id and its name. The fingerprint and any key material are never read into an item.
+    return _item("key_pair", raw.get("KeyPairId"), raw.get("KeyName"), {})
+
+
+def _instance_type(raw: Mapping[str, Any]) -> DiscoveredItem | None:
+    return _item("instance_type", raw.get("InstanceType"), None, {})
+
+
 def _instance_profile(raw: Mapping[str, Any]) -> DiscoveredItem | None:
     roles = raw.get("Roles")
     role_name = None
@@ -302,6 +320,7 @@ class _Spec:
     convert: Callable[[Mapping[str, Any]], DiscoveredItem | None]
     kwargs: Mapping[str, Any] = field(default_factory=dict)
     nested_instances: bool = False
+    paginated: bool = True  # EC2 DescribeKeyPairs has no pagination in botocore: one call, one page
 
 
 def _build_specs(ami_name_pattern: str) -> tuple[_Spec, ...]:
@@ -351,6 +370,25 @@ def _build_specs(ami_name_pattern: str) -> tuple[_Spec, ...]:
             "InstanceProfiles",
             _instance_profile,
         ),
+        _Spec(
+            "key_pair",
+            "ec2",
+            "describe_key_pairs",
+            "DescribeKeyPairs",
+            "KeyPairs",
+            _key_pair,
+            paginated=False,
+        ),
+        _Spec(
+            "instance_type",
+            "ec2",
+            "describe_instance_types",
+            "DescribeInstanceTypes",
+            "InstanceTypes",
+            _instance_type,
+            # Current generation only: the full list of every type in a region is mostly noise for this inventory.
+            kwargs={"Filters": [{"Name": "current-generation", "Values": ["true"]}]},
+        ),
     )
 
 
@@ -381,12 +419,19 @@ class _CollectorRun:
     error_code: str | None = None
 
 
+def _pages(client: Any, spec: _Spec, page_size: int | None) -> Iterator[Mapping[str, Any]]:
+    """Pages of one collector: paginated operations through the SDK paginator, the others in a single call."""
+    if not spec.paginated:
+        yield getattr(client, spec.operation)(**spec.kwargs)
+        return
+    pagination: dict[str, int] = {"PageSize": page_size} if page_size is not None else {}
+    yield from client.get_paginator(spec.operation).paginate(PaginationConfig=pagination, **spec.kwargs)
+
+
 def _run_collector(client: Any, spec: _Spec, page_size: int | None) -> _CollectorRun:
     run = _CollectorRun(spec.resource_type)
-    pagination: dict[str, int] = {"PageSize": page_size} if page_size is not None else {}
     try:
-        paginator = client.get_paginator(spec.operation)
-        for page in paginator.paginate(PaginationConfig=pagination, **spec.kwargs):
+        for page in _pages(client, spec, page_size):
             run.pages += 1
             for raw in _records(page, spec):
                 item = spec.convert(raw)

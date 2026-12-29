@@ -35,7 +35,17 @@ from app.services.inventory import (
 
 router = APIRouter(prefix="/api/v1/projects/{slug}", tags=["inventory"])
 
-ResourceType = Literal["vpc", "subnet", "security_group", "route_table", "ami", "instance", "instance_profile"]
+ResourceType = Literal[
+    "vpc",
+    "subnet",
+    "security_group",
+    "route_table",
+    "ami",
+    "instance",
+    "instance_profile",
+    "key_pair",
+    "instance_type",
+]
 SourceStatus = Literal["ok", "partial", "failed", "not_run", "pending"]
 DeploymentStatus = Literal["deployed", "not_deployed", "unknown", "not_verified", "pending"]
 OwnershipStatus = Literal["managed", "unmanaged", "unknown", "not_verified", "pending"]

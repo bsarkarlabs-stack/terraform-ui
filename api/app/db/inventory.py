@@ -31,7 +31,17 @@ from app.db.schema import metadata
 
 RUN_KINDS = ("aws",)
 RUN_STATUSES = ("running", "succeeded", "failed", "partial")
-RESOURCE_TYPES = ("vpc", "subnet", "security_group", "route_table", "ami", "instance", "instance_profile")
+RESOURCE_TYPES = (
+    "vpc",
+    "subnet",
+    "security_group",
+    "route_table",
+    "ami",
+    "instance",
+    "instance_profile",
+    "key_pair",  # GAP-6, migration 0004g
+    "instance_type",  # GAP-6, migration 0004g
+)
 SOURCE_STATUSES = ("ok", "partial", "failed", "not_run", "pending")
 DEPLOYMENT_STATUSES = ("deployed", "not_deployed", "unknown", "not_verified", "pending")
 OWNERSHIP_STATUSES = ("managed", "unmanaged", "unknown", "not_verified", "pending")
