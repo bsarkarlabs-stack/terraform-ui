@@ -1,6 +1,6 @@
 // Inventory, discovery runs and selectors (phase 02d, D.10). Server-only: the browser never calls the API directly.
 // The API checks membership, scope and the status rules. This file only calls it and types the answer.
-import { apiGet, segment, type ApiResult } from "./client";
+import { apiGet, apiPost, segment, type ApiResult } from "./client";
 
 export type InventoryItem = {
   id: string;
@@ -49,6 +49,20 @@ export function listInventory(slug: string, query: InventoryQuery): Promise<ApiR
 
 export function listDiscoveryRuns(slug: string): Promise<ApiResult<{ runs: DiscoveryRun[] }>> {
   return apiGet<{ runs: DiscoveryRun[] }>(`/api/v1/projects/${segment(slug)}/discovery/runs`);
+}
+
+// Starts a discovery run for one target (D.10-2). The API answers 202 for a new run and 200 for a replay of the same
+// Idempotency-Key, so both are a success here. The caller creates one key per attempt.
+export function startDiscoveryRun(
+  slug: string,
+  targetKey: string,
+  idempotencyKey: string,
+): Promise<ApiResult<DiscoveryRun>> {
+  return apiPost<DiscoveryRun>(
+    `/api/v1/projects/${segment(slug)}/discovery/runs`,
+    { target: targetKey },
+    { "Idempotency-Key": idempotencyKey },
+  );
 }
 
 export function listSelector(slug: string, targetKey: string, kind: string): Promise<ApiResult<SelectorPage>> {
