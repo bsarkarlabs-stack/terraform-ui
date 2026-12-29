@@ -151,18 +151,20 @@ D.11 check (29 Dec, main 1990caf, PostgreSQL verbose run: 484 passed, 12 skipped
 | T-D7-01 to 03 | present | T-D7-04 to 07 also exist and pass; the table lists 01 to 03 only |
 | T-D8-01, 02 | present | passed |
 | T-D9-01 to 03 | present | passed |
-| T-D10-01 to 03 | missing | no browser tests on main: D.10 is not merged (D10-1 to D10-4 unchecked). Gap; not added here |
+| T-D10-01 | unverified | spec `web/e2e/acceptance/t-d10-01-inventory.spec.ts` exists only on `lead/d10-recut`, not on main. Not run against the current stack |
+| T-D10-02 | missing | no spec exists anywhere. Live inventory refresh test, to be written by developer-02 (Lead assignment, 29 Dec) |
+| T-D10-03 | unverified | spec `web/e2e/acceptance/t-d10-03-selectors.spec.ts` exists only on `lead/d10-recut`, not on main. Not run against the current stack |
 | T-D12-01 to 05 | present | passed (added after the table was written) |
 | T-D3P-01 to 10 (persistence) | present | not in the table above; passed |
 | D12-3 | moved | to Stage E (see D.12) |
 
-Gaps: T-D10-01 to 03 (Playwright). Stage D acceptance is not complete until D.10 is merged and its browser tests pass.
+Gaps: T-D10-02 is missing. T-D10-01 and T-D10-03 are unverified (specs only on `lead/d10-recut`). Stage D acceptance is not complete until D.10 is merged and all three browser tests pass against the current stack.
 
 Excluded (need real credentials or owner approval): a live AWS account, the GitHub source connection, real role assumption, production state reads.
 
 ## Acceptance
 
-All tests above pass on PostgreSQL; the read-only guard test passes; `status.md` lists the connections that are still pending (real AWS role, GitHub source, state backend read), each with its owner input.
+The backend tests in the table above (T-D2 to T-D9, T-D12, T-D3P) pass on PostgreSQL. This does not cover the browser tests: T-D10-01 and T-D10-03 are unverified, and T-D10-02 does not exist yet. Stage D is not acceptance-complete. `status.md` lists the connections that are still pending (real AWS role, GitHub source, state backend read), each with its owner input.
 
 ## Dependencies for later stages
 
