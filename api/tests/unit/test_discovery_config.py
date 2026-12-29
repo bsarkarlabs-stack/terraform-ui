@@ -12,11 +12,94 @@ from app.discovery.config import (
     AwsAccountConnectionDetail,
     ConnectionDetailError,
     RepositoryConnectionDetail,
+    has_account_id,
     local_source_path,
+    refuse_account_id,
     source_repo_from_environ,
 )
 
 FAKE_ACCOUNT_ID = "0" * 11 + "7"  # twelve digits for the refusal test only; not an account, not in any real form
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# D1-1: AWS account ID detection (has_account_id / refuse_account_id, every request field)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "123456789012",
+        "arn:aws:iam::123456789012:role/x",
+        "1234-5678-9012",
+        "1234 5678 9012",
+        "1234-5678 9012",
+        "1234 5678-9012",
+        "acct-123456789012",
+        "x 123456789012 y",
+    ],
+)
+def test_D1_1_has_account_id_refuses_twelve_digits_with_at_most_one_separator_per_gap(value: str) -> None:
+    assert has_account_id(value) is True
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "12345678901",  # 11 digits
+        "1234-5678-901",  # 11 digits with separators
+        "1234567890123",  # 13 digits
+        "12345678901234",  # 14 digits
+        "1234-5678-9012-3",  # 13 digits with separators: a longer run, not a 12-digit ID
+        "1234 5678 9012 3",  # 13 digits with separators
+        "1234  5678 9012",  # two spaces between groups: not a single separator
+        "v1.2.3",
+        "v2026.12.29",
+        "2024",
+        "owner/repo-2024",
+        "sbe-org/sbe-terraform-sample",
+        "release-2",
+        "10.0.0.0/16",
+    ],
+)
+def test_D1_1_has_account_id_allows_short_numbers_versions_years_and_repo_names(value: str) -> None:
+    assert has_account_id(value) is False
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["1234-5678-9012", "1234 5678 9012", "arn:aws:iam::123456789012:role/x"],
+)
+def test_D1_1_refuse_account_id_raises_for_separated_or_embedded_ids_without_echoing_them(value: str) -> None:
+    with pytest.raises(ConnectionDetailError, match="account ID") as excinfo:
+        refuse_account_id("read_role_ref", value)
+    assert excinfo.value.field == "read_role_ref"
+    assert value not in str(excinfo.value)
+
+
+def test_D1_1_refuse_account_id_allows_none_and_clean_values() -> None:
+    refuse_account_id("read_role_ref", None)
+    refuse_account_id("read_role_ref", "sbe-discovery-read")
+
+
+@pytest.mark.parametrize("region", ["us-east-1-1234-5678-9012", "us-east-1 1234 5678 9012"])
+def test_D1_1_separated_account_id_is_refused_in_region_label(region: str) -> None:
+    with pytest.raises(ConnectionDetailError) as excinfo:
+        AwsAccountConnectionDetail.create(read_role_ref="sbe-read", region_label=region, environment="uat")
+    assert excinfo.value.field == "region_label"
+
+
+@pytest.mark.parametrize("repo_ref", ["acme/1234-5678-9012", "acme/1234 5678 9012"])
+def test_D1_1_separated_account_id_is_refused_in_repository_reference(repo_ref: str) -> None:
+    with pytest.raises(ConnectionDetailError) as excinfo:
+        RepositoryConnectionDetail.create(repo_ref=repo_ref, default_branch="main", source_repo=None)
+    assert excinfo.value.field == "repo_ref"
+
+
+def test_D1_1_separated_account_id_is_refused_in_default_branch() -> None:
+    with pytest.raises(ConnectionDetailError) as excinfo:
+        RepositoryConnectionDetail.create(repo_ref="acme/infra", default_branch="rel-1234-5678-9012", source_repo=None)
+    assert excinfo.value.field == "default_branch"
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -48,7 +131,7 @@ def test_D1_1_read_role_reference_may_be_absent_until_the_owner_approves_it() ->
         ),
         (
             "region_label",
-            {"read_role_ref": "sbe-read", "region_label": f"us-east-1-{FAKE_ACCOUNT_ID}", "environment": "uat"},
+            {"read_role_ref": "sbe-read", "region_label": f"us-east-{FAKE_ACCOUNT_ID}", "environment": "uat"},
         ),
         (
             "environment",

@@ -22,7 +22,9 @@ from typing import Final
 from app.db.schema import ENVIRONMENTS
 from app.integrations.aws_discovery import DiscoveryConfigError, validate_region, validate_role_ref
 
-_ACCOUNT_ID_ANYWHERE: Final = re.compile(r"\d{12}")
+# A 12-digit AWS account ID, written plainly or with at most one space or hyphen between adjacent digits. It must not
+# be part of a longer digit run (13 or more digits, with or without separators), so the lookarounds check both sides.
+_ACCOUNT_ID_ANYWHERE: Final = re.compile(r"(?<!\d)(?<!\d[ -])\d(?:[ -]?\d){11}(?!\d)(?![ -]\d)")
 _REPO_REF_RE: Final = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
 _BRANCH_RE: Final = re.compile(r"[A-Za-z0-9._/-]{1,120}")
 # A URL (scheme://...) or an SSH address (user@host:path) is a remote source, which this stage does not connect.
