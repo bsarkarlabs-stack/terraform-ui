@@ -97,6 +97,15 @@ export type AgentOut = {
   heartbeat_fresh: boolean;
 };
 
+// Paged agent list. PROVISIONAL: developer-02 defines the final envelope (page and page_size, default 25, active
+// sessions first). Replace these names with the real contract when it lands; do not use them before then.
+export type AgentPageOut = {
+  items: AgentOut[];
+  page: number;
+  page_size: number;
+  total: number;
+};
+
 export type AwsAccountOut = { label: string; environment: string; connection_status: string; status: string };
 
 export type RepositoryOut = { label: string; repo_ref: string; default_branch: string; status: string };
