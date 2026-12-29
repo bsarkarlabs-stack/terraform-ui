@@ -18,8 +18,17 @@ Applies to every stage from now on. The main Claude session is the **leader** an
 - **senior-reliability-developer** (`.claude/agents/senior-reliability-developer.md`): owns Stage C and D acceptance
   closure, Stage C and D reliability bugs, root-cause analysis of intermittent failures, and the E2E stack when the
   leader assigns it. It may take over a task only after the current owner hands it over.
+- **senior-developer-01 to senior-developer-05** (`.claude/agents/senior-developer-0N.md`, permanent): senior
+  full-stack engineers with no fixed specialisation. The leader assigns each one a task by expertise, dependency and
+  availability. Each carries the skills `fullstack-developer`, `python-backend`, `testing-base`, `terraform-validation`,
+  `mcp-cursor-tools`, `github-oidc-aws`, `portal-approval-and-conflict`, `postgresql-alembic`,
+  `aws-read-only-discovery`, `docker-test-stack`, `git-worktree-workflow` and `devsecops-review`. They follow the same
+  rules as the other developers. They replace the earlier temporary "Senior-01 to Senior-05" surge names, which are
+  retired. Do not hardcode a model in any agent definition.
 - **qa-tester** (on demand): verifies reviewable work as soon as it exists, not only at stage end. Reports defects
   with evidence. Never changes application code.
+- **infrastructure-platform-architect** (on demand): independent architecture and DevSecOps review. Reports findings
+  only. It is a separate role from the leader and from the QA tester.
 - **progress-auditor** (read-only): reviews the team when the monitor raises an alert or on the two-minute cycle the
   owner requested. Reports findings only.
 - **developer-01 / developer-02 / senior-reliability-developer:** implement only the task they are given, in their
@@ -28,7 +37,9 @@ Applies to every stage from now on. The main Claude session is the **leader** an
 
 ### Parallel work rules (29 Dec 2026)
 
-- All three developers may work at the same time, on tasks with non-overlapping files.
+- Developers and senior developers may work at the same time, on tasks with non-overlapping files. Each active task has
+  exactly one owner and a fixed file list. The leader assigns the next task as soon as one finishes, so no permanent
+  agent stays idle while independent work exists.
 - A developer that is mid-task on the E2E stack keeps it until it reports. Others use their own compose project and
   do not publish ports 13000 or 18000.
 - A stage closes only when its acceptance tests pass. Feature work for the next stage may continue meanwhile, but it
