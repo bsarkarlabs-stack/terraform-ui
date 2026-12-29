@@ -15,6 +15,19 @@ SECRET_VALUE_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("aws-access-key-id", re.compile(r"AKIA[0-9A-Z]{16}")),
     ("github-token", re.compile(r"ghp_[A-Za-z0-9]{20,}")),
     ("private-key-block", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+    # AWS temporary (STS) key IDs. Same handling as AKIA.
+    ("aws-temporary-key-id", re.compile(r"ASIA[0-9A-Z]{16}")),
+    # A credential-like label, then = or :, then a literal value of 6+ characters. A Terraform reference
+    # (var.x, local.x, resource.name.attr) is not a literal value and is not flagged.
+    (
+        "labelled-secret-assignment",
+        re.compile(
+            r"(?i:[a-z0-9_-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[a-z0-9_-]*)"
+            r"\s*[:=]\s*[\"']?"
+            r"(?!(?i:[a-z_][a-z0-9_-]*(?:\.[a-z0-9_\[\]\"-]+)+)(?=[\s\"',;}]|$))"
+            r"[^\s\"',;{}]{6,}"
+        ),
+    ),
 )
 SECRET_VALUE = re.compile("|".join(f"(?:{pattern.pattern})" for _, pattern in SECRET_VALUE_RULES))
 
