@@ -1,0 +1,66 @@
+import Link from "next/link";
+import { TableWrap } from "./ui";
+import { AgentStatusBadge } from "./agent-status-badge";
+import { connectionLabel, executionLabel, type AgentStatusInput } from "./agent-status";
+
+// One agent session as the agent views show it (GET /agents). active_request_code is sent only with a lease, and
+// only by an API that has the E.20 fields. Until then it is absent and no request link is shown.
+export type AgentRow = AgentStatusInput & {
+  session_id: string;
+  name: string;
+  execution_mode: string;
+  last_heartbeat_at: string;
+  active_request_code?: string | null;
+};
+
+// The agents of one project with their E.20 status. The same labels are used on every agent view.
+export function AgentStatusTable({
+  caption,
+  projectSlug,
+  agents,
+}: {
+  caption: string;
+  projectSlug: string;
+  agents: AgentRow[];
+}) {
+  return (
+    <TableWrap caption={caption}>
+      <table>
+        <thead>
+          <tr>
+            <th>Agent</th>
+            <th>Execution</th>
+            <th>Status</th>
+            <th>Last heartbeat</th>
+          </tr>
+        </thead>
+        <tbody>
+          {agents.map((agent) => {
+            // A lost or closed session is never shown as working on a request, even if it still has a lease.
+            const showsRequest = connectionLabel(agent) === "Busy" && Boolean(agent.active_request_code);
+            return (
+              <tr key={agent.session_id}>
+                <td>{agent.name}</td>
+                <td>{executionLabel(agent.execution_mode)}</td>
+                <td>
+                  <AgentStatusBadge agent={agent} />
+                  {showsRequest && agent.active_request_code && (
+                    <>
+                      {" "}
+                      <Link href={`/requests/${encodeURIComponent(agent.active_request_code)}?project=${encodeURIComponent(projectSlug)}`}>
+                        {agent.active_request_code}
+                      </Link>
+                    </>
+                  )}
+                </td>
+                <td>
+                  <time dateTime={agent.last_heartbeat_at}>{agent.last_heartbeat_at}</time>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </TableWrap>
+  );
+}
