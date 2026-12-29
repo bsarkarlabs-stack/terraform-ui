@@ -127,6 +127,25 @@ export function labelOf(map: Record<string, string>, status: string): string {
   return map[status] ?? status;
 }
 
+// DEF-10 (owner rule S4 option D, docs/decisions.md item 8): Deployed and Managed are shown only with verified identity
+// evidence. The backend applies the same gate and returns the effective status. This view model applies it again to
+// the rows it shows, so no label can be ahead of the evidence. It only lowers a status, never raises one.
+// - deployed or not_deployed is an AWS observation: it needs a succeeded discovery run for the item's target;
+// - managed is the Terraform ownership: it needs a Git-defined identity (stack, Terraform address, complete source scan).
+//   It does not wait for the AWS run (S4 keeps source identity separate from deployment).
+// An AWS-only item is never managed. Names and tags are never used.
+export function verifiedItem(item: InventoryItem, runs: readonly DiscoveryRun[]): InventoryItem {
+  const succeeded = targetDiscovery(item.target, runs).succeeded;
+  let deployment = item.deployment_status;
+  let ownership = item.ownership_status;
+  if ((deployment === "deployed" || deployment === "not_deployed") && !succeeded) deployment = "not_verified";
+  if (ownership === "managed") {
+    const identity = item.source_status === "ok" && item.stack !== null && item.terraform_address !== null;
+    if (!identity) ownership = "not_verified";
+  }
+  return { ...item, deployment_status: deployment, ownership_status: ownership };
+}
+
 export type TargetDiscovery = { succeeded: boolean; reason: string };
 
 // The pending panel stays for a target until a real run has succeeded for it. Otherwise the reason is the true one.

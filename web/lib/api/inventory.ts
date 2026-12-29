@@ -13,8 +13,11 @@ export type InventoryItem = {
   identifier: string;
   name: string | null;
   source_status: string;
+  // The effective statuses (DEF-10 gate). A reason is set only when the stored status was not verified.
   deployment_status: string;
+  deployment_reason?: string | null;
   ownership_status: string;
+  ownership_reason?: string | null;
   attributes: Record<string, string>;
   observed_run_id: string;
   observed_at: string;

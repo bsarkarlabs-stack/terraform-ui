@@ -66,6 +66,9 @@ def _item(
                 source_status=source,
                 deployment_status=deployment,
                 ownership_status=ownership,
+                # DEF-10: a managed item is Git-defined (stack and address), so it is verified for the selector.
+                stack="stacks/network" if ownership == "managed" else None,
+                terraform_address=f"aws_{resource_type}.sel" if ownership == "managed" else None,
                 observed_run_id=run_id,
             )
         )
