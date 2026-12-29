@@ -75,6 +75,11 @@ _CLIENT_CONFIG: Final = Config(
 _REGION_RE: Final = re.compile(r"[a-z]{2}(?:-[a-z]+)+-\d{1,2}")
 _ROLE_REF_RE: Final = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 _ACCOUNT_ID_RE: Final = re.compile(r"\d{12}")
+# R7: a 12-digit account ID written plainly or with at most one space or hyphen between digits (same shape as
+# app.discovery.config). It is applied to every NAME only (name tags, AMI names, security group names, key pair names,
+# role names). Identifiers are not names: a hex resource ID can contain 12 digits in a row, so they are never checked
+# here. config.py cannot be imported from this module (it imports this module), so the shape is repeated.
+_ACCOUNT_ID_IN_NAME_RE: Final = re.compile(r"(?<!\d)(?<!\d[ -])\d(?:[ -]?\d){11}(?!\d)(?![ -]\d)")
 _ERROR_CODE_RE: Final = re.compile(r"[A-Za-z][A-Za-z0-9.]{0,63}")
 _AMI_PATTERN_RE: Final = re.compile(r"[A-Za-z0-9*?._()/ -]{1,128}")
 _NAME_RE: Final = re.compile(r"[\x20-\x7e]{1,256}")
@@ -113,6 +118,8 @@ _ATTRIBUTE_RULES: Final[dict[str, dict[str, re.Pattern[str]]]] = {
     "key_pair": {},
 }
 ALLOWED_RESOURCE_TYPES: Final[frozenset[str]] = frozenset(_IDENTIFIER_RULES)
+# The attributes that hold a user-chosen name (R7): the account-ID check applies to them as it does to `name`.
+_NAME_ATTRIBUTES: Final[frozenset[str]] = frozenset({"role_name"})
 
 
 class ReadOnlyViolationError(RuntimeError):
@@ -139,6 +146,8 @@ class DiscoveredItem:
             raise ValueError("identifier does not match its allowlist rule")
         if self.name is not None and _NAME_RE.fullmatch(self.name) is None:
             raise ValueError("name is not printable ASCII within the length limit")
+        if self.name is not None and _ACCOUNT_ID_IN_NAME_RE.search(self.name) is not None:
+            raise ValueError("name carries an account-ID-shaped value")
         if self.status not in ITEM_STATUSES:
             raise ValueError("status is not one of the six item states")
         rules = _ATTRIBUTE_RULES[self.resource_type]
@@ -146,6 +155,8 @@ class DiscoveredItem:
             rule = rules.get(key)
             if rule is None or rule.fullmatch(value) is None:
                 raise ValueError("attribute is not allowlisted for this resource type")
+            if key in _NAME_ATTRIBUTES and _ACCOUNT_ID_IN_NAME_RE.search(value) is not None:
+                raise ValueError("attribute name carries an account-ID-shaped value")
 
 
 @dataclass(frozen=True)
@@ -237,6 +248,16 @@ def _name_tag(tags: Any) -> str | None:
     return None
 
 
+def _clean_name(value: Any) -> str | None:
+    """A user-chosen name that may be stored: printable ASCII within the limit and no account-ID-shaped value (R7).
+    Any other name is dropped (None), so the item itself is still kept and its identifier is unchanged."""
+    if not isinstance(value, str) or _NAME_RE.fullmatch(value) is None:
+        return None
+    if _ACCOUNT_ID_IN_NAME_RE.search(value) is not None:
+        return None
+    return value
+
+
 def _item(
     resource_type: str,
     identifier: Any,
@@ -250,10 +271,15 @@ def _item(
             continue
         if not isinstance(value, str):
             return None
+        if key in _NAME_ATTRIBUTES:
+            cleaned = _clean_name(value)  # an account-ID-shaped role name is dropped; the rest of the item is kept
+            if cleaned is not None:
+                clean_attributes[key] = cleaned
+            continue
         clean_attributes[key] = value
     if not isinstance(identifier, str):
         return None
-    clean_name = name if isinstance(name, str) and _NAME_RE.fullmatch(name) is not None else None
+    clean_name = _clean_name(name)
     try:
         # The status is a placeholder; the run assigns the real one when it knows whether the scan was complete.
         return DiscoveredItem(resource_type, identifier, clean_name, "unverified", clean_attributes)
@@ -292,11 +318,8 @@ def _instance(raw: Mapping[str, Any]) -> DiscoveredItem | None:
 
 def _key_pair(raw: Mapping[str, Any]) -> DiscoveredItem | None:
     # Only the key pair id and its name. The fingerprint and any key material are never read into an item.
-    # The name is user-chosen: a name that carries a 12-digit account ID is dropped, so no row holds one.
-    key_name = raw.get("KeyName")
-    if isinstance(key_name, str) and _ACCOUNT_ID_RE.search(key_name) is not None:
-        key_name = None
-    return _item("key_pair", raw.get("KeyPairId"), key_name, {})
+    # The name is user-chosen: _item drops a name that carries an account ID (R7), the item itself is kept.
+    return _item("key_pair", raw.get("KeyPairId"), raw.get("KeyName"), {})
 
 
 def _instance_profile(raw: Mapping[str, Any]) -> DiscoveredItem | None:
@@ -305,6 +328,10 @@ def _instance_profile(raw: Mapping[str, Any]) -> DiscoveredItem | None:
     if isinstance(roles, list) and roles and isinstance(roles[0], Mapping):
         role_name = roles[0].get("RoleName")
     profile_name = raw.get("InstanceProfileName")
+    # The profile name is the identifier as well as the name, so a profile whose name carries an account ID is
+    # refused as a whole (counted as rejected). Only this converter does that; other identifiers are not names.
+    if isinstance(profile_name, str) and _ACCOUNT_ID_IN_NAME_RE.search(profile_name) is not None:
+        return None
     return _item("instance_profile", profile_name, profile_name, {"role_name": role_name})
 
 
