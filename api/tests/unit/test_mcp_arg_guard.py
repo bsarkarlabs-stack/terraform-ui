@@ -104,3 +104,26 @@ def test_error_message_contains_no_part_of_the_token(caplog: pytest.LogCaptureFi
     assert TOKEN not in rendered
     assert "sbe_agent_" not in rendered
     assert caplog.records == []
+
+
+def test_token_used_as_a_mapping_key_is_refused() -> None:
+    with pytest.raises(SessionCredentialInArgsError):
+        refuse_session_credential_in_args({TOKEN: "value"})
+
+
+def test_token_used_as_a_nested_mapping_key_is_refused() -> None:
+    with pytest.raises(SessionCredentialInArgsError):
+        refuse_session_credential_in_args({"configuration": {"tags": [{TOKEN: 1}]}})
+
+
+def test_key_near_miss_passes() -> None:
+    refuse_session_credential_in_args({"sbe_agent_" + "a" * 32: 1, "The sbe_agent_ prefix": "x"})
+
+
+def test_error_for_a_token_key_echoes_nothing(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(SessionCredentialInArgsError) as excinfo:
+        refuse_session_credential_in_args({"nested": {TOKEN: "x"}})
+    rendered = " | ".join([str(excinfo.value), repr(excinfo.value.args), caplog.text])
+    assert TOKEN not in rendered
+    assert "sbe_agent_" not in rendered

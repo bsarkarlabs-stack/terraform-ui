@@ -1,11 +1,13 @@
 """Refuse agent session credentials in MCP tool arguments (E.23, E23-1, owner decision 3).
 
 A session credential must never be a tool argument or part of model-visible content. This module is the
-pure check that a tool call's arguments do not carry one. It is not wired into any route or MCP tool yet:
-wiring waits for a Tech Lead decision.
+pure check that a tool call's arguments do not carry one. The MCP tool-audit wrapper (mcp_server.py) calls it for
+every tool call before the tool runs. This is the argument side only; the transport of the session credential
+itself (E23-1) is a separate, still open decision.
 
 Rules this module enforces:
-- Every string value in the arguments is checked, at any depth, through nested mappings and sequences.
+- Every string value and every mapping key in the arguments is checked, at any depth, through nested mappings and
+  sequences.
 - A string matches when it contains the session token format from agent_session_auth anywhere in its text:
   the prefix, 32 lowercase hex characters (session id), a dot, then at least 43 url-safe characters
   (the length of the 256-bit secret that issue() produces).
@@ -42,8 +44,8 @@ class SessionCredentialInArgsError(ValueError):
 
 
 def _string_values(args: Mapping[str, object]) -> list[str]:
-    """Collect every string value at any depth. Containers are walked with a stack and a visited set,
-    so a self-referencing argument cannot loop forever."""
+    """Collect every string at any depth: mapping keys and mapping values, and sequence items. Containers are walked
+    with a stack and a visited set, so a self-referencing argument cannot loop forever."""
     found: list[str] = []
     stack: list[object] = [args]
     visited: set[int] = set()
@@ -58,6 +60,7 @@ def _string_values(args: Mapping[str, object]) -> list[str]:
             if id(item) in visited:
                 continue
             visited.add(id(item))
+            stack.extend(item.keys())  # a credential used as a key is refused as well (E23)
             stack.extend(item.values())
         elif isinstance(item, (Sequence, set, frozenset)):
             if id(item) in visited:

@@ -42,6 +42,7 @@ from app.services.activity import ActivityLog
 from app.services.agent_enrollment import EnrollmentError, record_refusal, register_session
 from app.services.audit import record as audit_record
 from app.services.inventory import read_inventory_for_agent
+from app.services.mcp_arg_guard import SessionCredentialInArgsError, refuse_session_credential_in_args
 from app.services.project_context import ProjectNotFound, project_context
 from app.services.request_queue import HOLDER_PATTERN, NOT_IN_SCOPE, RequestQueue, ScopeError
 from app.services.requests_db import create_request, cursor_actor, get_request, target_id_for
@@ -107,6 +108,14 @@ def _audited(
     def wrap(fn: Callable[..., Any]) -> Callable[..., Any]:
         @functools.wraps(fn)
         def inner(*args: Any, **kwargs: Any) -> Any:
+            # E23 (M8): every argument, at any depth, keys included, is checked before the tool runs. A refused call
+            # is logged without its arguments: request_id or holder may be the credential itself.
+            try:
+                refuse_session_credential_in_args({"args": list(args), "kwargs": kwargs})
+            except SessionCredentialInArgsError as exc:
+                activity.record(tool, None, None, "refused", str(exc))
+                _audit_refusal(engine, tool, None, exc)
+                raise
             request_id = kwargs.get("request_id") or kwargs.get("resource_type") or kwargs.get("project_slug")
             holder = kwargs.get("holder")
             try:
@@ -494,15 +503,26 @@ def _audit_agent_denial(conn: Any, project_id: uuid.UUID, holder: str, target_ke
 
 
 class BearerTokenGate:
-    """Pure ASGI wrapper: only `Authorization: Bearer <SBE_MCP_TOKEN>` reaches the MCP app."""
+    """Pure ASGI wrapper: only `Authorization: Bearer <SBE_MCP_TOKEN>` reaches the MCP app.
+
+    Only HTTP requests are served. A websocket is closed before it is accepted, and any other client scope is
+    dropped, so no connection type can skip the token check (M7). The lifespan scope is the server's own startup
+    and shutdown signal, not a client connection, so it is passed through unchanged."""
 
     def __init__(self, app: ASGIApp, expected_token: str | None) -> None:
         self._app = app
         self._expected = expected_token
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":
+        scope_type = scope["type"]
+        if scope_type == "lifespan":
             await self._app(scope, receive, send)
+            return
+        if scope_type == "websocket":
+            await send({"type": "websocket.close", "code": 1008})  # policy violation: the endpoint has no socket
+            return
+        if scope_type != "http":  # any other client scope has no token rule: refused as unauthenticated
+            await _send_401(send)
             return
         expected = self._expected
         if not expected or not _bearer_matches(scope, expected):

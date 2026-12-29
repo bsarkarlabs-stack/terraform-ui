@@ -38,6 +38,7 @@ from app.db.schema import (
     requests,
     targets,
 )
+from app.discovery.config import has_account_id
 from app.domain.secret_check import contains_secret
 from app.registry.catalog_policy import BLOCKED_PREFIXES, ENABLED
 from app.services.audit import record
@@ -90,6 +91,34 @@ def canonical(payload: Any) -> str:
 
 def input_hash(payload: Any) -> str:
     return hashlib.sha256(canonical(payload).encode()).hexdigest()
+
+
+def contains_account_id(value: Any) -> bool:
+    """True when a 12-digit AWS account ID appears in any string of value: a mapping key, a string value, or any
+    string nested in a mapping or a list (M3). Only the boolean leaves this function; the value is never echoed."""
+    if isinstance(value, dict):
+        return any(contains_account_id(key) or contains_account_id(item) for key, item in value.items())
+    if isinstance(value, list | tuple):
+        return any(contains_account_id(item) for item in value)
+    if isinstance(value, str):
+        return has_account_id(value)
+    return False
+
+
+ACCOUNT_ID_REFUSAL = "an AWS account ID is not allowed in a request; use a reference name instead"
+
+
+def check_account_ids(*fields: Any) -> None:
+    """Refuse a request whose fields carry an AWS account ID anywhere (M3, D1-1). Every field of a request is passed
+    here: target key, resource type, summary and configuration, nested values included."""
+    if any(contains_account_id(field) for field in fields):
+        raise HTTPException(status_code=400, detail=ACCOUNT_ID_REFUSAL)
+
+
+def check_summary(summary: str) -> None:
+    """A summary is shown to the agent and the dashboard, so it gets the secret rule as well."""
+    if contains_secret(summary):
+        raise HTTPException(status_code=400, detail="summary contains a secret-looking value")
 
 
 def check_configuration(configuration: dict[str, Any]) -> None:
@@ -192,6 +221,8 @@ def create_request(
     existing_item_id (D.7) names an inventory item of this project and target for a modify request. It is stored in
     the same transaction as the request; a refused reference raises ModifyReferenceError and nothing is written.
     """
+    check_account_ids(target_key, resource_type, summary, configuration)
+    check_summary(summary)
     check_resource_type(resource_type)
     check_configuration(configuration)
     if operation == "create" and REFERENCE_KEY in configuration:
