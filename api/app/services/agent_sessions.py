@@ -165,7 +165,12 @@ def verify_session(conn: Connection, project_id: uuid.UUID, credential: str, now
 
 
 def revoke_session(conn: Connection, project_id: uuid.UUID, session_id: uuid.UUID, now: datetime) -> int:
-    """Admin action. Closes the session and releases its open leases. Returns how many leases were released."""
+    """Admin action. Closes the session and releases the open leases of its agent. Returns how many were released.
+
+    A claim opens its own session row (Stage B), so a lease is held by a claim session, not by the credential session.
+    The lease proof is per agent (renew_lease checks the same agent), so the release is by agent: every open lease of
+    the agent in this project ends with the revocation, whichever session opened it.
+    """
     closed = conn.execute(
         update(agent_sessions)
         .where(
@@ -174,13 +179,16 @@ def revoke_session(conn: Connection, project_id: uuid.UUID, session_id: uuid.UUI
             agent_sessions.c.status != "closed",
         )
         .values(status="closed", ended_at=now, revoked_reason=REVOKED_BY_ADMIN)
-        .returning(agent_sessions.c.id)
+        .returning(agent_sessions.c.agent_id)
     ).first()
     if closed is None:
         return 0
+    agent_sessions_of_agent = select(agent_sessions.c.id).where(
+        agent_sessions.c.agent_id == closed.agent_id, agent_sessions.c.project_id == project_id
+    )
     released = conn.execute(
         update(leases)
-        .where(leases.c.agent_session_id == session_id, leases.c.released_at.is_(None))
+        .where(leases.c.agent_session_id.in_(agent_sessions_of_agent), leases.c.released_at.is_(None))
         .values(released_at=now, release_reason=SESSION_RELEASE_REASON)
     )
     return int(released.rowcount or 0)
