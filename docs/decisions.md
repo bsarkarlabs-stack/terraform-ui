@@ -211,3 +211,14 @@ These decisions come from the owner's direction of 29 Dec 2026. They supersede t
    - Deployment status and Terraform ownership are never inferred from names or tags alone.
 5. **After the pilot.** Resource-level and dependency-level verification, so that an unrelated partial discovery failure does not block a valid request. Not in scope now.
 6. **Open.** The owner's message ended at "Keep deployment status". The last rule is incomplete and is not recorded. The owner should resend it.
+
+## Stage C and D closure: routine engineering decisions (owner approved, 29 Dec 2026)
+
+The owner approved these and delegated routine SSE and test decisions to the Tech Lead. Each one keeps the approved architecture, security rules and acceptance criteria.
+
+1. **SSE late-commit delivery (C6-5, B.7).** The stream keeps the approved replay contract. T-B7-05 is unchanged. A newly visible event is held while any transaction that was running when the event was first seen is still open. Events go out in id order, and a held event holds back the later ones. There is no lookback window, and no new infrastructure.
+   - Trade-off accepted for the pilot: a long open transaction delays live events for its project until it ends.
+   - Revisit in Stage I if discovery or import transactions become long.
+2. **Selector test data (Stage C and D acceptance).** The seeded inventory has a managed, deployed test VPC `vpc-mock-01` in `unified-uat`. The Stage C subnet specs choose their VPC through the real selector. A separate target with no VPC covers the empty and disabled state. T-D10-03's exact VPC list includes `vpc-mock-01`. No app bypass was added.
+3. **Modify identity is enforced by the backend** (the approved rule for dashboard, REST and MCP). The caller's `existing_item_id` is authoritative. `resource_reference` is derived from the item's stored Terraform address, and a caller-supplied value is accepted only on an exact match.
+4. **T-D10-02 is repeatable.** Its `beforeAll` resets only the test-only `client-sandbox` discovery runs of `proj-demo` that nothing references. No assertion changed.
