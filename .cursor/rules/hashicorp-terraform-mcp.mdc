@@ -1,0 +1,24 @@
+---
+description: Rules for the official HashiCorp Terraform MCP server (MCP server name terraform, provider docs only)
+alwaysApply: true
+---
+
+# HashiCorp Terraform MCP: rules for the agent
+
+The `terraform` MCP server answers provider documentation and resource argument questions. It is a reference, not an
+action tool. The `sbe-infrastructure` server stays the only way to claim, edit, submit, or read request context.
+
+1. Use the `terraform` MCP only for provider documentation, resource and data source argument references, module
+   discovery, and version information.
+2. Never call HCP Terraform or Terraform Enterprise operations (plan, apply, workspace, run, or any private registry
+   tool). Those toolsets are off. If a tool named like one of them appears, stop and report it; do not use it.
+3. Never change a provider or module version. Do not edit `required_providers`, `.terraform.lock.hcl`, or a module
+   `version` line. A version change is a separate owner-approved request and is never part of a normal diff.
+4. Follow the lock file in the source repository. Generated code must match the provider constraints and the locked
+   versions.
+5. If an argument is unknown or the documentation does not confirm it, report it back as an error with the argument
+   name and the resource type. Do not guess an argument, a block, or a default.
+6. Do not paste tokens, account IDs, ARNs, or any secret into a file or a tool argument, including when looking up
+   documentation.
+7. The platform writes no Terraform itself. The Cursor Agent writes resource configuration and import blocks only
+   through the `sbe-infrastructure` submit path, and only for items the request marks as eligible.
