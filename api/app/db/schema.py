@@ -269,6 +269,9 @@ agent_sessions = Table(
     Column("status", _str(16), nullable=False, server_default="active"),
     Column("last_heartbeat_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
     Column("ended_at", DateTime(timezone=True), nullable=True),
+    # Stage E (0006): the session credential is stored as a SHA-256 digest only. Sessions opened by a claim (Stage B)
+    # have no credential, so the column is nullable and those rows can never pass the session check.
+    Column("credential_digest", _str(64), nullable=True),
     # E.12: sessions expire after SBE_AGENT_SESSION_HOURS and can be revoked by a project admin.
     Column("expires_at", DateTime(timezone=True), nullable=False, server_default=text("now() + interval '12 hours'")),
     Column("revoked_at", DateTime(timezone=True), nullable=True),
@@ -280,10 +283,19 @@ agent_sessions = Table(
         ["agent_id", "project_id"], ["agents.id", "agents.project_id"], name="fk_agent_sessions_agent"
     ),
     CheckConstraint("(status = 'closed') = (ended_at IS NOT NULL)", name="ck_agent_sessions_ended_matches_status"),
+    CheckConstraint(
+        "credential_digest IS NULL OR char_length(credential_digest) = 64", name="ck_agent_sessions_digest"
+    ),
     _in("agent_sessions", "execution_mode", EXECUTION_MODES),
     _in("agent_sessions", "source", AGENT_SOURCES),
     _in("agent_sessions", "status", SESSION_STATUS),
     Index("ix_agent_sessions_project_status", "project_id", "status", "last_heartbeat_at"),
+    Index(
+        "uq_agent_sessions_credential",
+        "credential_digest",
+        unique=True,
+        postgresql_where=text("credential_digest IS NOT NULL"),
+    ),
 )
 
 # E.12: enrollment codes. Only the SHA-256 digest is stored; the code is shown once. Single use, one project.
