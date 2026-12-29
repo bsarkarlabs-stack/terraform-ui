@@ -376,24 +376,24 @@ phase file; G14-1 passes with the run link in `status.md`; the owner signs off i
 
 ## 8. Owner decisions needed
 
-Every item below is **PENDING**. No item is decided. The leader's notes are suggestions only and do not lock anything.
+Decided on 29 Dec 2026 by the Senior Tech Lead, on the owner's instruction, for P-1 to P-12 where the item was technical or a recorded default. Each DECIDED item needs owner confirmation, and nothing in Stage G touches AWS before P-19. Each PENDING item says why it is still open.
 
 ### 8.1 Pending decisions
 
 | ID | Decision needed | Options or note | Blocks |
 |---|---|---|---|
-| P-1 | **PENDING.** Which refs may assume the plan role, and how the saved plan reaches the apply job. | Apply trusts `main` only (recorded). The source change lives on a request branch, and merge automation is deferred. Options: (a) plan from request branch refs with a plan-only role, apply from automation `main` with the saved plan artifact referenced by run ID; (b) plan only after a merge to `main` (conflicts with the current direct flow). | G3-2, G7-2, T-G3-04 |
-| P-2 | **PENDING.** Automation repository name (open in decisions.md, item S2). | Owner input. | G1-1, G3-1, G7-1 |
-| P-3 | **PENDING.** Who may approve or reject. Can the requester approve their own request? Who approves a destructive change? | Options: project admin only; project admin plus auditor; separate approver for destroy and replace. | G2-2, G11-1 |
-| P-4 | **PENDING.** Approval expiry window. | A number of hours. The value is for the owner. | G2-3 |
-| P-5 | **PENDING.** UAT auto-apply stack list: which stacks and targets, and who maintains the policy file. | Default deny applies until the owner lists a stack. | G1-1 |
-| P-6 | **PENDING.** What counts as an "unexpected" replacement, and whether any replacement may be pre-approved in the policy. | The rule that any replace needs approval is recorded (owner item 2). Only the definition is open. | G11-1 |
-| P-7 | **PENDING.** Write-once enforcement for approvals: application rule only, or a database rule as well. | Technical choice. The leader proposes, the owner is informed. | G2-1 |
-| P-8 | **PENDING.** Plan artifact storage and retention: how long the saved plan file lives, whether the plan JSON is stored in the portal or only the counts. | Storage of plan files must never be in the repository or in logs. | G3-5 |
-| P-9 | **PENDING.** GitHub environment claim for OIDC. GitHub Free has no environment reviewers, and the approval gate is in the portal (decisions.md, Q4). | Use an environment without reviewers, or no environment claim. Relates to L-3. | G3-2, G12-2 |
-| P-10 | **PENDING.** Method for "affected dependents" in the impact view: plan graph only, or also the Stage D inventory. | The plan JSON alone may not show every dependent. | G4-1 |
-| P-11 | **PENDING.** Post-apply verification scope beyond the subnet (EC2, EKS, security group). | Owner input. | G8-1 |
-| P-12 | **PENDING.** GitHub connection for Stage G: GitHub App (O-5 recommended in the secrets design) or a fine-grained token. Key store for the pilot (O-7: Compose file secret, owner-placed). | Recorded recommendation only. | G12-1 |
+| P-1 | **DECIDED.** Which refs may assume the plan role, and how the saved plan reaches apply. | **Decision (option a):** the plan role is assumed only from request branch refs, is read-only and cannot apply. The apply role is assumed only from `main` and applies only the saved plan artifact referenced by run ID. Merge automation stays deferred. Owner confirms before the first AWS change (P-19). | G3-2, G7-2, T-G3-04 |
+| P-2 | **PENDING.** Automation repository name (decisions.md item S2). | **Why not decided:** the repository name is a fact only the owner knows. | G1-1, G3-1, G7-1 |
+| P-3 | **PENDING.** Who may approve or reject. | **Why not decided:** this is a governance choice. Tech lead proposal for the owner: the requester may not approve their own request, and destroy or replace needs a second approver. | G2-2, G11-1 |
+| P-4 | **PENDING.** Approval expiry window. | **Why not decided:** the number of hours is an owner policy value. Only G2-3 waits on it. | G2-3 |
+| P-5 | **DECIDED (default).** UAT auto-apply stack list. | **Decision:** no auto-apply stacks are listed. Default deny stays until the owner lists stacks and the policy file is maintained. | G1-1 |
+| P-6 | **DECIDED.** What counts as an unexpected replacement, and whether a replacement may be pre-approved. | **Decision:** every replace needs approval. Pre-approval of replacements is not allowed in v1. | G11-1 |
+| P-7 | **DECIDED.** Write-once enforcement for approvals. | **Decision:** both an application rule and a database trigger, the same pattern as the append-only event tables. | G2-1 |
+| P-8 | **PENDING.** Plan artifact storage and retention. | **Why not decided:** retention length is a compliance and policy choice. Fixed until then: plan files are never stored in the repository or in logs. | G3-5 |
+| P-9 | **DECIDED.** GitHub environment claim for OIDC. | **Decision:** no environment claim. The approval gate stays in the portal (decisions.md Q4), because GitHub Free has no environment reviewers. | G3-2, G12-2 |
+| P-10 | **DECIDED.** Method for affected dependents in the impact view. | **Decision for v1:** plan graph only. The Stage D inventory cross-check is a later step. | G4-1 |
+| P-11 | **PENDING.** Post-apply verification scope beyond the subnet. | **Why not decided:** scope is an owner call. Recommendation: subnet only for the UAT pilot. | G8-1 |
+| P-12 | **DECIDED (recommendation).** GitHub connection for Stage G, and the pilot key store. | **Decision:** GitHub App (O-5 recommendation). Pilot key store: a Compose file secret placed by the owner (O-7). The owner creates the App and places the secret; the tech lead does not. | G12-1 |
 | P-13 | **PENDING.** Migration number and name for Stage G (proposed `0007_stage_g_approval`, down revision to be verified), and whether the Stage G event types need an event-type migration. | Technical choice, reversible. | G2-1, G10-1 |
 | P-14 | **PENDING.** Pinned Terraform CLI version for plan and apply, and the Terraform version that supports configuration-driven import. | Owner input (the version pin is an owner decision, as with O-2 for the provider). | G3-3, G5 |
 | P-15 | **PENDING.** Activation of the GitHub push of request commits to the source repository (Stage F keeps it inactive), and the commit identity (open item Q-D). | Needed before the first plan. | DEP-F4, G3-1 |
