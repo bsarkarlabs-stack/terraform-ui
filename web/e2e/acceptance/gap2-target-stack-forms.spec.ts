@@ -168,9 +168,8 @@ test("refusal: an AWS account reference the API does not know (400 object detail
   await fillTarget(form, "staging-network", "Staging network", "eu-west-2");
   await form.getByRole("button", { name: "Add environment target", exact: true }).click();
 
-  const reason = "Choose an AWS account reference that exists in this project.";
-  await expect(fieldIn(page, form, "AWS account reference").getByText(reason)).toBeVisible();
-  await expect(form.getByRole("alert")).toHaveText(reason);
+  await expect(fieldIn(page, form, "AWS account reference").getByText("Check this value.")).toBeVisible();
+  await expect(form.getByRole("alert")).toHaveText("The platform did not accept these values.");
   expect(mock.scenario.targets).toHaveLength(1);
 });
 
@@ -250,8 +249,8 @@ test("stack refusal: a folder that is not a root stack of the verified source sh
   await form.getByLabel("Source folder", { exact: true }).fill("stacks/missing");
   await form.getByRole("button", { name: "Add stack", exact: true }).click();
 
-  await expect(fieldIn(page, form, "Source folder").getByText(reason)).toBeVisible();
-  await expect(form.getByRole("alert")).toHaveText(reason);
+  await expect(fieldIn(page, form, "Source folder").getByText("Check this value.")).toBeVisible();
+  await expect(form.getByRole("alert")).toHaveText("The platform did not accept these values.");
 });
 
 test("stack refusal: a target removed after load is refused on target_key (400)", async ({ page }) => {
@@ -262,9 +261,8 @@ test("stack refusal: a target removed after load is refused on target_key (400)"
   await form.getByLabel("Source folder", { exact: true }).fill("stacks/network");
   await form.getByRole("button", { name: "Add stack", exact: true }).click();
 
-  const reason = "Choose an environment target of this project.";
-  await expect(fieldIn(page, form, "Environment target").getByText(reason)).toBeVisible();
-  await expect(form.getByRole("alert")).toHaveText(reason);
+  await expect(fieldIn(page, form, "Environment target").getByText("Check this value.")).toBeVisible();
+  await expect(form.getByRole("alert")).toHaveText("The platform did not accept these values.");
 });
 
 test("stack refusal: a repository removed after load is refused on repository_label (400)", async ({ page }) => {
@@ -276,9 +274,8 @@ test("stack refusal: a repository removed after load is refused on repository_la
   await form.getByLabel("Repository (optional)", { exact: true }).selectOption("platform-terraform");
   await form.getByRole("button", { name: "Add stack", exact: true }).click();
 
-  const reason = "Choose a repository of this project.";
-  await expect(fieldIn(page, form, "Repository (optional)").getByText(reason)).toBeVisible();
-  await expect(form.getByRole("alert")).toHaveText(reason);
+  await expect(fieldIn(page, form, "Repository (optional)").getByText("Check this value.")).toBeVisible();
+  await expect(form.getByRole("alert")).toHaveText("The platform did not accept these values.");
 });
 
 test("stack conflict: a duplicate (target, folder) (409, string detail) is a form message", async ({ page }) => {

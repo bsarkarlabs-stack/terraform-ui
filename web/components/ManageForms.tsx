@@ -14,7 +14,8 @@ export function AwsAccountForm({ slug }: { slug: string }) {
   const [accountRef, setAccountRef] = useState("");
   const [readRoleRef, setReadRoleRef] = useState("");
   const { pending, message, success, fields, run } = useSubmit();
-  // The same rule the action and the API apply, shown while typing. The API's own reason wins after a refusal.
+  // The same rule the action and the API apply, shown while typing. After a refusal the field shows the fixed copy
+  // ("Check this value."), never the API's reason.
   const roleError = roleRefRefusal(readRoleRef) ?? fields.read_role_ref ?? null;
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
