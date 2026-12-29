@@ -6,6 +6,9 @@
   path in SBE_SOURCE_REPO. A URL or an SSH address is refused, because the GitHub connection is not part of this
   stage. The public view never returns the local path.
 - D1-3 SBE_DISCOVERY_MINUTES is read once in app/config.py (0 disables the scheduled discovery).
+- H5 `resolve_project_source`: a project reads the Terraform source of its own repository connection only.
+  SBE_SOURCE_REPO is the local development default (APP_ENV=local) for a project without a connection, and is never
+  used for a project that has one.
 
 Error messages name the field and the reason, never the rejected value, so an account ID is not echoed into logs or
 responses.
@@ -118,6 +121,73 @@ def local_source_path(source_repo: str | None) -> Path | None:
 def source_repo_from_environ(environ: Mapping[str, str]) -> str | None:
     """The raw SBE_SOURCE_REPO value. Validation happens in `local_source_path`."""
     return environ.get("SBE_SOURCE_REPO")
+
+
+# H5 (architect review, owner direction 29 Dec 2026): the Terraform source is project-scoped. SBE_SOURCE_REPO is no
+# longer the source of every project; it is only the local development default.
+LOCAL_APP_ENV: Final = "local"
+RESOLVED: Final = "resolved"
+
+
+@dataclass(frozen=True)
+class ProjectSource:
+    """The Terraform source one project may read. `path` is None when the source is not configured. `reason` is a
+    short code, never a value. The path is private: `public()` never returns it."""
+
+    path: Path | None = field(repr=False)
+    origin: str | None
+    reason: str
+
+    def public(self) -> dict[str, str | None]:
+        return {
+            "state": "configured" if self.path is not None else "not_configured",
+            "origin": self.origin,
+            "reason": self.reason,
+        }
+
+
+def _not_configured(reason: str) -> ProjectSource:
+    return ProjectSource(path=None, origin=None, reason=reason)
+
+
+def _from_connection(connection_source: str | None) -> ProjectSource:
+    """The connection's own source reference. Blank or invalid is not configured; it never falls back to a global."""
+    if connection_source is None or not connection_source.strip():
+        return _not_configured("connection_without_source")
+    try:
+        path = local_source_path(connection_source)
+    except ConnectionDetailError:
+        return _not_configured("connection_source_invalid")  # the rejected value is never echoed
+    if path is None:
+        return _not_configured("connection_without_source")
+    return ProjectSource(path=path, origin="connection", reason=RESOLVED)
+
+
+def resolve_project_source(
+    *,
+    has_connection: bool,
+    connection_source: str | None,
+    environ: Mapping[str, str],
+) -> ProjectSource:
+    """H5: a project's Terraform source comes only from its own repository connection.
+
+    - A project with a connection reads only that connection's source reference. SBE_SOURCE_REPO is never read for it.
+    - A connection with no source reference, or an invalid one, is not configured. It never falls back to a global
+      value.
+    - A project with no connection is not configured. The one exception is the local development setting
+      (APP_ENV=local), where SBE_SOURCE_REPO is the default sample source (origin `local_default`).
+    """
+    if has_connection:
+        return _from_connection(connection_source)
+    if environ.get("APP_ENV") == LOCAL_APP_ENV:
+        try:
+            local = local_source_path(environ.get("SBE_SOURCE_REPO"))
+        except ConnectionDetailError:
+            return _not_configured("local_default_invalid")
+        if local is None:
+            return _not_configured("no_local_default")
+        return ProjectSource(path=local, origin="local_default", reason=RESOLVED)
+    return _not_configured("no_connection")
 
 
 @dataclass(frozen=True)
