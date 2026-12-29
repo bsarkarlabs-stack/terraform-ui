@@ -178,6 +178,13 @@ def _without_observed_run_column(owner_engine: Engine) -> Iterator[None]:
         yield
     finally:
         with owner_engine.begin() as conn:
+            # A configuration-only reference of such an item keeps it referenced; the owner removes the test rows first.
+            conn.execute(
+                text(
+                    "DELETE FROM request_inventory_refs WHERE item_id IN "
+                    "(SELECT id FROM inventory_items WHERE observed_run_id IS NULL)"
+                )
+            )
             conn.execute(text("DELETE FROM inventory_items WHERE observed_run_id IS NULL"))
             conn.execute(text("ALTER TABLE inventory_items ALTER COLUMN observed_run_id SET NOT NULL"))
 
