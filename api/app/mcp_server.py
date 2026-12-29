@@ -19,6 +19,7 @@ import re
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, MutableMapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException
@@ -35,7 +36,9 @@ from app.integrations.interfaces import (
     NotConfiguredError,
 )
 from app.registry.catalog import CatalogError, pinned_catalog
+from app.services import agent_sessions as sessions
 from app.services.activity import ActivityLog
+from app.services.agent_sessions import AgentAuthError
 from app.services.audit import record as audit_record
 from app.services.inventory import read_inventory_for_agent
 from app.services.project_context import ProjectNotFound, project_context
@@ -86,6 +89,8 @@ def _reason(exc: BaseException) -> str:
         return "scope"
     if isinstance(exc, LeaseError):
         return "lease"
+    if isinstance(exc, AgentAuthError):
+        return "auth"
     if isinstance(exc, NotConfiguredError):
         return "not_configured"
     if isinstance(exc, WorkspaceError):
@@ -143,7 +148,20 @@ def _to_value_error(exc: HTTPException) -> ValueError:
     return ValueError(str(exc.detail))
 
 
-def build_mcp(queue: RequestQueue, activity: ActivityLog, engine: Engine | None = None) -> FastMCP:
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def build_mcp(
+    queue: RequestQueue,
+    activity: ActivityLog,
+    engine: Engine | None = None,
+    *,
+    lease_ttl: timedelta = timedelta(minutes=15),
+    lease_max: timedelta = timedelta(hours=2),
+    session_ttl: timedelta = timedelta(hours=12),
+    clock: Callable[[], datetime] = _utc_now,
+) -> FastMCP:
     # Stateless, plain JSON replies: the simplest mode for one local client (Cursor).
     # streamable_http_path="/" because the app is mounted at /mcp.
     # DNS-rebinding protection stays on. Only localhost hosts are allowed, because the
@@ -367,6 +385,55 @@ def build_mcp(queue: RequestQueue, activity: ActivityLog, engine: Engine | None 
             "changed_files": list(record.changed_files),
             "diff_ref": record.diff_ref,
         }
+
+    @mcp.tool()
+    @tool_audit("register_agent")
+    def register_agent(project_slug: str, enrollment_code: str, agent_name: str) -> dict[str, Any]:
+        """Register this IDE agent with one enrollment code from the project admin. Returns session_credential, shown
+        once: keep it. Every later renew_lease call needs it. The code works once and only for its project."""
+        require_project(project_slug)
+        if engine is None:
+            raise ValueError("Registration needs the persistent store.")
+        if not HOLDER_PATTERN.fullmatch(agent_name):
+            raise ValueError("agent_name must be 1 to 64 letters, digits, dots, dashes or underscores.")
+        with engine.begin() as conn:
+            project_id = conn.execute(select(projects.c.id).where(projects.c.slug == project_slug)).scalar_one_or_none()
+            if project_id is None:
+                raise ScopeError(NOT_IN_SCOPE)
+            registered = sessions.register_agent(conn, project_id, enrollment_code, agent_name, clock(), session_ttl)
+        return {
+            "project_slug": project_slug,
+            "agent": registered.agent_name,
+            "session_credential": registered.credential,
+            "session_expires_at": registered.expires_at.isoformat(),
+        }
+
+    @mcp.tool()
+    @tool_audit("renew_lease")
+    def renew_lease(
+        request_id: str,
+        lease_token: str,
+        fencing_epoch: int,
+        session_credential: str,
+    ) -> dict[str, Any]:
+        """Extend the active lease of a request you hold by one lease TTL. Needs the lease token, the current
+        fencing epoch and your session credential. Renewal stops at the maximum total duration: then the lease expires
+        and the request returns to Pending. A heartbeat never extends a lease."""
+        queue.ensure_in_scope(request_id)
+        if engine is None:
+            raise ValueError("Lease renewal needs the persistent store.")
+        with engine.begin() as conn:
+            renewed = sessions.renew_lease(
+                conn,
+                session_credential=session_credential,
+                request_code=request_id,
+                lease_token=lease_token,
+                fencing_epoch=fencing_epoch,
+                now=clock(),
+                lease_ttl=lease_ttl,
+                lease_max=lease_max,
+            )
+        return {"request_id": request_id, "lease_expires_at": renewed.expires_at.isoformat(), "renewed": True}
 
     return mcp
 

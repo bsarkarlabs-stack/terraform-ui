@@ -265,15 +265,46 @@ agent_sessions = Table(
     Column("status", _str(16), nullable=False, server_default="active"),
     Column("last_heartbeat_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
     Column("ended_at", DateTime(timezone=True), nullable=True),
+    # Stage E: the session credential is stored as a SHA-256 digest only. Sessions opened by a claim (Stage B)
+    # have no credential, so the column is nullable and those rows can never pass the session check.
+    Column("credential_digest", _str(64), nullable=True),
+    Column("expires_at", DateTime(timezone=True), nullable=True),
+    Column("revoked_reason", _str(64), nullable=True),
     _created(),
     UniqueConstraint("id", "project_id", name="uq_agent_sessions_id_project"),
     ForeignKeyConstraint(
         ["agent_id", "project_id"], ["agents.id", "agents.project_id"], name="fk_agent_sessions_agent"
     ),
     CheckConstraint("(status = 'closed') = (ended_at IS NOT NULL)", name="ck_agent_sessions_ended_matches_status"),
+    CheckConstraint(
+        "credential_digest IS NULL OR char_length(credential_digest) = 64", name="ck_agent_sessions_digest"
+    ),
+    CheckConstraint("revoked_reason IS NULL OR status = 'closed'", name="ck_agent_sessions_revoked_closed"),
     _in("agent_sessions", "execution_mode", EXECUTION_MODES),
     _in("agent_sessions", "status", SESSION_STATUS),
     Index("ix_agent_sessions_project_status", "project_id", "status", "last_heartbeat_at"),
+    Index(
+        "uq_agent_sessions_credential",
+        "credential_digest",
+        unique=True,
+        postgresql_where=text("credential_digest IS NOT NULL"),
+    ),
+)
+
+# Stage E: a project admin creates a single-use, project-bound enrollment code. Only its digest is stored.
+agent_enrollment_codes = Table(
+    "agent_enrollment_codes",
+    metadata,
+    _id(),
+    _project(),
+    Column("code_digest", _str(64), nullable=False),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
+    Column("used_at", DateTime(timezone=True), nullable=True),
+    Column("created_by_user_id", Uuid, nullable=True),
+    _created(),
+    UniqueConstraint("code_digest", name="uq_agent_enrollment_digest"),
+    ForeignKeyConstraint(["created_by_user_id"], ["users.id"], name="fk_agent_enrollment_user"),
+    CheckConstraint("char_length(code_digest) = 64", name="ck_agent_enrollment_digest_len"),
 )
 
 requests = Table(

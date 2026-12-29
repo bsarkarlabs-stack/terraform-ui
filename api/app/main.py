@@ -16,6 +16,7 @@ from app.config import AppSettings, ConfigError
 from app.db.engine import make_engine
 from app.mcp_server import build_mcp, mcp_lifespan, mount_mcp
 from app.routers import (
+    agent_api,
     catalog,
     events_api,
     inventory_api,
@@ -94,7 +95,14 @@ def create_app(
         heartbeat_timeout=base.heartbeat_timeout,
     )
     # Cursor-origin requests and project context need the database. Without it they are refused, not faked.
-    mcp = build_mcp(queue, ActivityLog(cfg.work_dir), engine)
+    mcp = build_mcp(
+        queue,
+        ActivityLog(cfg.work_dir),
+        engine,
+        lease_ttl=cfg.lease_ttl,
+        lease_max=cfg.lease_max,
+        session_ttl=cfg.session_ttl,
+    )
     mcp_ctx = mcp_lifespan(mcp)
 
     @asynccontextmanager
@@ -133,6 +141,7 @@ def create_app(
     app.include_router(platform_api.router)
     app.include_router(events_api.router)
     app.include_router(inventory_api.router)
+    app.include_router(agent_api.router)
     mount_mcp(app, mcp, cfg.token)
 
     @app.get("/health", tags=["system"])
