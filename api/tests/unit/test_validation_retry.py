@@ -68,7 +68,7 @@ def test_T_F10_01_accepts_stack_relative_field(field: str) -> None:
         "C:main.tf",
         "modules\\main.tf",
         'main.tf\nresource "x" "y" {}',
-        "password=hunter2",
+        "resource.aws_s3_bucket.main[0]",
         "a b.tf",
         "x" * 201,
     ],
