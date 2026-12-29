@@ -35,12 +35,13 @@ async function ResourceForm({ params }: { params: Promise<{ type: string }> }) {
     <>
       <h1>{form.resource_type}</h1>
       <p className="subtitle">
-        Generated from AWS provider {form.provider_version}. Creating a request waits for the database step (D3).
+        Generated from AWS provider {form.provider_version}. Creating a request from this form is not connected yet. Use{" "}
+        <Link href="/requests/new">New change</Link> to create one.
       </p>
 
       <div className="notice warn" role="note">
         <strong>Temporary.</strong> The prompt builder below is a stopgap for testing with Cursor. It creates no request.
-        Once requests are stored (phase B), the form creates a request and Cursor claims it through the queue.
+        Requests are stored, and Cursor claims them through the queue, when you use New change. This form does not create a request yet.
       </div>
 
       <ResourceRequestForm form={form} />

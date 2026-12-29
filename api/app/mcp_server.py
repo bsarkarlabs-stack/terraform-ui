@@ -277,9 +277,13 @@ def build_mcp(
         summary: str,
         configuration: dict[str, Any],
         idempotency_key: str,
+        existing_item_id: str | None = None,
     ) -> dict[str, Any]:
         """Create a request from Cursor (origin cursor). Same rules as the dashboard: catalog policy, secret refusal,
-        size limit and idempotency. Restricted targets are not open to agents. Returns the request code and state."""
+        size limit and idempotency. Restricted targets are not open to agents. Returns the request code and state.
+
+        A modify needs existing_item_id: the inventory item of this project and target that it changes (D.7).
+        The same refusal applies as on the dashboard and the REST API."""
         require_project(project_slug)
         if engine is None:
             raise ValueError("Requests from Cursor need the persistent store.")
@@ -287,6 +291,12 @@ def build_mcp(
             raise ValueError("holder must be 1 to 64 letters, digits, dots, dashes or underscores.")
         if not IDEMPOTENCY_PATTERN.fullmatch(idempotency_key):
             raise ValueError("idempotency_key must be 8 to 128 letters, digits, dots, colons, dashes or underscores.")
+        item_uuid: uuid.UUID | None = None
+        if existing_item_id is not None:
+            try:
+                item_uuid = uuid.UUID(existing_item_id)
+            except ValueError as exc:
+                raise ValueError("existing_item_id must be an inventory item id.") from exc
         with engine.begin() as conn:
             project_id = conn.execute(select(projects.c.id).where(projects.c.slug == project_slug)).scalar_one_or_none()
             if project_id is None:
@@ -308,6 +318,7 @@ def build_mcp(
                         resource_type=resource_type,
                         summary=summary,
                         configuration=configuration,
+                        existing_item_id=item_uuid,
                     )
                     detail = get_request(conn, project_id, code)
             except HTTPException as exc:

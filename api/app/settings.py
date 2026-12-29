@@ -8,7 +8,7 @@ and the Cursor side reads SBE_MCP_TOKEN from the Windows user environment.
 | SBE_MCP_TOKEN          | Bearer token for /mcp/. Unset means every call is 401 | unset (fail closed)          |
 | SBE_MCP_PROJECTS       | Comma-separated project ids this agent may act for    | empty (nothing is visible)   |
 | SBE_WORK_DIR           | Folder for disposable clones and diffs               | ~/.sbe-platform/work         |
-| SBE_SOURCE_REPO        | Git URL or local path of the Terraform source        | unset (claim is refused)     |
+| SBE_SOURCE_REPO        | Absolute local path of the Terraform source (D.1: no URL) | unset (claim is refused) |
 | SBE_LEASE_MINUTES      | Lease length, 1 to 240                               | 15                           |
 | SBE_LEASE_MAX_HOURS    | Longest total lease, renewals included, 1 to 24      | 2                            |
 | SBE_AGENT_SESSION_HOURS| Agent session credential lifetime, 1 to 72           | 12                           |
