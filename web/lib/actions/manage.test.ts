@@ -13,9 +13,9 @@ vi.mock("../api/references", () => ({
   PROJECT_ROLES: ["viewer", "requester", "approver", "auditor", "admin"],
 }));
 
-// Fixture values only. The 12-digit number is fake.
-const FAKE_ACCOUNT_ID = "123456789012";
-const FAKE_ARN = "arn:aws:iam::123456789012:role/example";
+// Fixture values only. The 12-digit value is a placeholder of ones, not an account.
+const FAKE_ACCOUNT_ID = "1".repeat(12);
+const FAKE_ARN = `arn:aws:iam::${FAKE_ACCOUNT_ID}:role/example`;
 
 function accountInput(readRoleRef: string) {
   return { slug: "payments", label: "UAT account", environment: "uat", accountRef: "uat-ref", readRoleRef };

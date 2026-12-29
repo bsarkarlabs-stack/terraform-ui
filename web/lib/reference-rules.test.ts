@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { REFERENCE_REFUSAL, ROLE_REF_FORMAT_REFUSAL, referenceRefusal, roleRefRefusal } from "./reference-rules";
 
 // Fixture values only. The 12-digit numbers are fake and never a real account.
-const FAKE_ACCOUNT_ID = "123456789012";
-const FAKE_ARN = "arn:aws:iam::123456789012:role/example";
+const FAKE_ACCOUNT_ID = "1".repeat(12);
+const FAKE_ARN = `arn:aws:iam::${FAKE_ACCOUNT_ID}:role/example`;
 
 describe("role reference rules (GAP-3, UI part)", () => {
   it("accepts a short reference name", () => {

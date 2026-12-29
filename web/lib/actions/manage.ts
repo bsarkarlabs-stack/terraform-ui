@@ -13,11 +13,11 @@ import {
   type ProjectRoleName,
 } from "../api/references";
 import { roleRefRefusal } from "../reference-rules";
+import { ENVIRONMENTS } from "../target-stack-form";
 import { explainFailure, fail, type ManageResult } from "./result";
 
 export type { ManageResult } from "./result";
 
-const ENVIRONMENTS = ["uat", "staging", "production", "other"] as const;
 const REPO_REF = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const BRANCH = /^[A-Za-z0-9._/-]{1,100}$/;
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
