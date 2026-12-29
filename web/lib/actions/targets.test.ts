@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { postStack, postTarget } from "../api/targets";
 import { REFERENCE_REFUSAL } from "../reference-rules";
 import { createStackAction, createTargetAction } from "./targets";
+import { FIELD_REFUSED_TEXT, REFUSED_VALUES_TEXT } from "./result";
 
 // The API client is mocked: these tests check what the action decides before the call and what it shows after it.
 // The bodies follow the GAP-1 contract confirmed on gap/backend-followup (f551fcc).
@@ -11,6 +12,15 @@ vi.mock("../api/targets", () => ({
 }));
 
 const FAKE_ACCOUNT_ID = "1".repeat(12);
+
+// The API's reason goes to the server log only (web security review, low item 3). The spy keeps the test output clean.
+let serverLog: ReturnType<typeof vi.spyOn>;
+beforeEach(() => {
+  serverLog = vi.spyOn(console, "error").mockImplementation(() => {});
+});
+afterEach(() => {
+  serverLog.mockRestore();
+});
 
 const target = {
   slug: "payments",
@@ -78,7 +88,7 @@ describe("createTargetAction (GAP-2, GAP-1 contract)", () => {
     expect(vi.mocked(postTarget).mock.calls[0][1]).not.toHaveProperty("state_key_ref");
   });
 
-  it("shows the API's 400 refusal for an unknown AWS account reference next to that field", async () => {
+  it("shows fixed copy next to the field for an unknown AWS account reference, and logs the API reason", async () => {
     const reason = "Choose an AWS account reference that exists in this project.";
     vi.mocked(postTarget).mockResolvedValue({
       ok: false,
@@ -88,12 +98,13 @@ describe("createTargetAction (GAP-2, GAP-1 contract)", () => {
     });
     expect(await createTargetAction(target)).toEqual({
       ok: false,
-      message: reason,
-      fields: { aws_account_label: reason },
+      message: REFUSED_VALUES_TEXT,
+      fields: { aws_account_label: FIELD_REFUSED_TEXT },
     });
+    expect(serverLog).toHaveBeenCalledWith(expect.stringContaining(reason));
   });
 
-  it("shows the API's branch refusal next to the branch field", async () => {
+  it("shows fixed copy next to the branch field, and logs the API reason", async () => {
     const reason = "Use a plain branch name.";
     vi.mocked(postTarget).mockResolvedValue({
       ok: false,
@@ -103,9 +114,10 @@ describe("createTargetAction (GAP-2, GAP-1 contract)", () => {
     });
     expect(await createTargetAction({ ...target, branch: "feature/x" })).toEqual({
       ok: false,
-      message: reason,
-      fields: { branch: reason },
+      message: REFUSED_VALUES_TEXT,
+      fields: { branch: FIELD_REFUSED_TEXT },
     });
+    expect(serverLog).toHaveBeenCalledWith(expect.stringContaining(reason));
   });
 
   it("shows the form-level duplicate-key wording on a 409, with no field marked", async () => {
@@ -202,7 +214,7 @@ describe("createStackAction (GAP-2, GAP-1 contract)", () => {
     });
   });
 
-  it("shows the API's 400 reason when the folder is not a root stack of the verified source", async () => {
+  it("shows fixed copy for a folder that is not a root stack, and logs the API reason", async () => {
     const reason = "The folder is not a root stack of the verified source.";
     vi.mocked(postStack).mockResolvedValue({
       ok: false,
@@ -210,10 +222,15 @@ describe("createStackAction (GAP-2, GAP-1 contract)", () => {
       fields: { source_dir: "Check this value." },
       refusal: { field: "source_dir", reason },
     });
-    expect(await createStackAction(stack)).toEqual({ ok: false, message: reason, fields: { source_dir: reason } });
+    expect(await createStackAction(stack)).toEqual({
+      ok: false,
+      message: REFUSED_VALUES_TEXT,
+      fields: { source_dir: FIELD_REFUSED_TEXT },
+    });
+    expect(serverLog).toHaveBeenCalledWith(expect.stringContaining(reason));
   });
 
-  it("shows the API's 400 reason for an invalid state key reference next to its field", async () => {
+  it("shows fixed copy next to the state key field for an invalid reference, and logs the API reason", async () => {
     const reason = "Use a reference name, not an ID or ARN.";
     vi.mocked(postStack).mockResolvedValue({
       ok: false,
@@ -223,9 +240,10 @@ describe("createStackAction (GAP-2, GAP-1 contract)", () => {
     });
     expect(await createStackAction({ ...stack, stateKeyRef: "uat/network" })).toEqual({
       ok: false,
-      message: reason,
-      fields: { state_key_ref: reason },
+      message: REFUSED_VALUES_TEXT,
+      fields: { state_key_ref: FIELD_REFUSED_TEXT },
     });
+    expect(serverLog).toHaveBeenCalledWith(expect.stringContaining(reason));
   });
 
   it("keeps the fixed wording for a refusal with no reason", async () => {
@@ -273,17 +291,19 @@ describe("createStackAction (GAP-2, GAP-1 contract)", () => {
     });
   });
 
-  it("shows the API field error on target_key when the chosen target is unknown", async () => {
+  it("shows fixed copy on target_key when the chosen target is unknown, and logs the API reason", async () => {
+    const reason = "Choose an environment target of this project.";
     vi.mocked(postStack).mockResolvedValue({
       ok: false,
       kind: "invalid",
       fields: { target_key: "Check this value." },
-      refusal: { field: "target_key", reason: "Choose an environment target of this project." },
+      refusal: { field: "target_key", reason },
     });
     expect(await createStackAction(stack)).toEqual({
       ok: false,
-      message: "Choose an environment target of this project.",
-      fields: { target_key: "Choose an environment target of this project." },
+      message: REFUSED_VALUES_TEXT,
+      fields: { target_key: FIELD_REFUSED_TEXT },
     });
+    expect(serverLog).toHaveBeenCalledWith(expect.stringContaining(reason));
   });
 });
