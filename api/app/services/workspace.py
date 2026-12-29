@@ -28,6 +28,23 @@ REQUEST_ID_PATTERN = re.compile(r"^req-[a-z0-9][a-z0-9-]{0,58}$")
 DIFFS_FOLDER = "_diffs"  # starts with "_", so it can never be a request folder
 GIT_TIMEOUT_SECONDS = 120
 MAX_CHANGED_FILES = 200
+# H4: file names that are never staged. Matched case-insensitively at any depth by git's own pathspec magic.
+# A change to one of these files refuses the submission and names its path; it is never dropped silently.
+SECRET_FILE_PATTERNS: tuple[str, ...] = (
+    ".env",
+    ".env.*",
+    "*.tfvars",
+    "*.tfvars.json",
+    "*.pem",
+    "*.key",
+    "id_rsa*",
+    "*.p12",
+    "credentials*",
+    "*.tfstate",  # terraform.tfstate and terraform.tfstate.backup
+    "*.tfstate.*",
+    "*.tfplan",
+    ".terraform/**",
+)
 
 
 class WorkspaceError(RuntimeError):
@@ -117,7 +134,14 @@ class Workspaces:
         path = self.path_for(request_id)
         if not path.is_dir():
             raise WorkspaceError("Workspace for this request does not exist.")
-        _run_git(["add", "-A"], cwd=path)
+        secret_changes = _secret_file_changes(path)
+        if secret_changes:
+            raise WorkspaceError(
+                "Submission refused: a changed file has a secret-like name and cannot be submitted: "
+                f"{', '.join(secret_changes)}. Nothing was stored. Remove the change and submit again."
+            )
+        # The exclusion is git's own pathspec magic: git does not stage a secret-named file at all.
+        _run_git(["add", "-A", "--", ".", *_secret_pathspecs(exclude=True)], cwd=path)
         names = _run_git(["diff", "--cached", "--name-only", "-z"], cwd=path)
         files = tuple(name for name in names.split("\0") if name)
         if len(files) > MAX_CHANGED_FILES:
@@ -152,6 +176,25 @@ def _make_writable_and_retry(func: Callable[[str], object], path: str, exc: Base
     # execute on Linux, so the retry could not list the folder ("Permission denied" on .git).
     os.chmod(path, os.stat(path).st_mode | stat.S_IWRITE)
     func(path)
+
+
+def _secret_pathspecs(*, exclude: bool) -> list[str]:
+    """git pathspecs for SECRET_FILE_PATTERNS. exclude=True makes them exclusions for `git add`."""
+    magic = "exclude,glob,icase" if exclude else "glob,icase"
+    return [f":({magic})**/{pattern}" for pattern in SECRET_FILE_PATTERNS]
+
+
+def _secret_file_changes(path: Path) -> tuple[str, ...]:
+    """Paths of secret-named files that the agent created, changed or deleted (untracked files included).
+
+    Unchanged tracked secret-named files are not listed: they are not a change, and git does not stage them.
+    """
+    output = _run_git(
+        ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", *_secret_pathspecs(exclude=False)],
+        cwd=path,
+    )
+    # Porcelain v1 -z: each entry is "XY <path>" followed by NUL. Staging has not run yet, so no rename entries.
+    return tuple(entry[3:] for entry in output.split("\0") if len(entry) > 3)
 
 
 def _check_relative(name: str) -> None:
