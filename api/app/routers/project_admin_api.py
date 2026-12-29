@@ -25,11 +25,27 @@ from sqlalchemy.exc import IntegrityError
 
 from app.auth.identity import Identity, current_identity, runtime_engine
 from app.auth.rbac import ProjectContext, require_project
-from app.db.schema import aws_accounts, project_memberships, projects, repository_connections, users
+from app.db.schema import (
+    aws_accounts,
+    project_memberships,
+    projects,
+    repository_connections,
+    stacks,
+    targets,
+    users,
+)
 from app.discovery.config import ConnectionDetailError, check_default_branch, check_repo_ref, has_account_id
 from app.domain.secret_check import contains_secret
-from app.routers.projects_api import ProjectOut
+from app.integrations.aws_discovery import DiscoveryConfigError, validate_region, validate_role_ref
+from app.routers.projects_api import ProjectOut, TargetOut
 from app.services.audit import record
+from app.services.inventory import configured_source_root
+from app.services.stack_admin import (
+    check_source_dir,
+    check_state_key_ref,
+    require_stack_in_source,
+    stack_dirs_in_source,
+)
 
 router = APIRouter(prefix="/api/v1/projects", tags=["project-admin"])
 
@@ -37,6 +53,7 @@ SLUG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$")
 LOGIN_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 POLICY_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 BRANCH_PATTERN = re.compile(r"^[A-Za-z0-9._/-]{1,120}$")
+TARGET_KEY_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 PROJECT_ROLES = Literal["viewer", "requester", "approver", "auditor", "admin"]
 
 
@@ -85,6 +102,33 @@ class RepositoryIn(_Strict):
     default_branch: str = Field(default="main", pattern=BRANCH_PATTERN.pattern)
 
 
+class TargetIn(_Strict):
+    """GAP-1: a target is an AWS account + region + environment. `key` is the target's name, unique per project."""
+
+    key: str = Field(pattern=TARGET_KEY_PATTERN.pattern)
+    label: str = Field(min_length=1, max_length=120)
+    aws_account_label: str = Field(min_length=1, max_length=120)
+    environment: Literal["uat", "staging", "production", "other"]
+    region_label: str = Field(min_length=1, max_length=64)
+    branch: str = Field(default="main", pattern=BRANCH_PATTERN.pattern)
+
+
+class StackIn(_Strict):
+    """GAP-1: a stack is a root folder of the verified Terraform source, under one target of the project."""
+
+    target_key: str = Field(pattern=TARGET_KEY_PATTERN.pattern)
+    source_dir: str = Field(min_length=1, max_length=200)
+    repository_label: str | None = Field(default=None, min_length=1, max_length=120)
+    state_key_ref: str | None = Field(default=None, min_length=1, max_length=120)
+
+
+class StackOut(BaseModel):
+    target_key: str
+    source_dir: str
+    state_key_ref: str | None
+    status: str
+
+
 class ReferenceOut(BaseModel):
     label: str
     status: str
@@ -102,6 +146,18 @@ def _refuse_reference(value: str, field: str) -> None:
             status_code=400, detail={"field": field, "reason": "Use a reference name, not an ID or ARN."}
         )
     _refuse_secret(value, field)
+
+
+def _refuse_role_ref(value: str, field: str) -> None:
+    """GAP-3: a role reference is a name in the short name format only. An ARN and a 12-digit account ID are refused
+    by the same check, so the reason stays generic and never echoes the value."""
+    try:
+        validate_role_ref(value)
+    except DiscoveryConfigError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"field": field, "reason": "Use a short role reference name, not an ARN or account ID."},
+        ) from exc
 
 
 @router.post("", response_model=ProjectOut, status_code=201)
@@ -375,7 +431,7 @@ def add_aws_account(
     _refuse_reference(body.label, "label")
     _refuse_reference(body.account_ref, "account_ref")
     if body.read_role_ref is not None:
-        _refuse_reference(body.read_role_ref, "read_role_ref")
+        _refuse_role_ref(body.read_role_ref, "read_role_ref")
     try:
         with engine.begin() as conn:
             conn.execute(
@@ -446,3 +502,152 @@ def add_repository(
     except IntegrityError as exc:
         raise HTTPException(status_code=409, detail="A repository with this label already exists.") from exc
     return ReferenceOut(label=body.label, status="unverified")
+
+
+@router.post("/{slug}/targets", response_model=TargetOut, status_code=201)
+def add_target(
+    body: TargetIn,
+    request: Request,
+    ctx: ProjectContext = Depends(require_project("manage_project")),
+) -> TargetOut:
+    """GAP-1: a project administrator creates a target (AWS account + region + environment) in the project named in
+    the path. `key` is unique per project; the account must be an account of the same project (by label)."""
+    engine = runtime_engine(request)
+    _refuse_reference(body.label, "label")
+    try:
+        validate_region(body.region_label)
+    except DiscoveryConfigError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"field": "region_label", "reason": "must look like an AWS region name"},
+        ) from exc
+    try:
+        check_default_branch(body.branch)
+    except ConnectionDetailError as exc:
+        raise HTTPException(status_code=400, detail={"field": exc.field, "reason": exc.reason}) from exc
+    try:
+        with engine.begin() as conn:
+            account_id = conn.execute(
+                select(aws_accounts.c.id).where(
+                    aws_accounts.c.project_id == ctx.project_id,
+                    aws_accounts.c.label == body.aws_account_label,
+                )
+            ).scalar_one_or_none()
+            if account_id is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail={"field": "aws_account_label", "reason": "No AWS account with this label in the project."},
+                )
+            conn.execute(
+                targets.insert().values(
+                    project_id=ctx.project_id,
+                    aws_account_id=account_id,
+                    key=body.key,
+                    label=body.label,
+                    environment=body.environment,
+                    region_label=body.region_label,
+                    branch=body.branch,
+                    status="active",
+                )
+            )
+            record(
+                conn,
+                project_id=ctx.project_id,
+                actor_type="user",
+                actor_id=ctx.identity.login,
+                action="target.create",
+                outcome="allowed",
+                target_type="target",
+                target_id=body.key,
+                detail={"environment": body.environment},
+            )
+    except IntegrityError as exc:
+        raise HTTPException(status_code=409, detail="A target with this key already exists.") from exc
+    return TargetOut(
+        key=body.key,
+        label=body.label,
+        environment=body.environment,
+        region_label=body.region_label,
+        status="active",
+    )
+
+
+STACK_STATE_KEY_CONSTRAINT = "uq_stacks_project_state_key"
+
+
+@router.post("/{slug}/stacks", response_model=StackOut, status_code=201)
+def add_stack(
+    body: StackIn,
+    request: Request,
+    ctx: ProjectContext = Depends(require_project("manage_project")),
+) -> StackOut:
+    """GAP-1: a project administrator creates a stack under a target of the project. The source folder must be a root
+    stack of the verified Terraform source (files only). A state key is unique per project (GAP-4)."""
+    engine = runtime_engine(request)
+    if body.state_key_ref is not None:
+        _refuse_secret(body.state_key_ref, "state_key_ref")
+    try:
+        source_dir = check_source_dir(body.source_dir)
+        state_key = check_state_key_ref(body.state_key_ref) if body.state_key_ref is not None else None
+        require_stack_in_source(source_dir, stack_dirs_in_source(configured_source_root))
+    except ConnectionDetailError as exc:
+        raise HTTPException(status_code=400, detail={"field": exc.field, "reason": exc.reason}) from exc
+    try:
+        with engine.begin() as conn:
+            target_id = conn.execute(
+                select(targets.c.id).where(
+                    targets.c.project_id == ctx.project_id,
+                    targets.c.key == body.target_key,
+                )
+            ).scalar_one_or_none()
+            if target_id is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail={"field": "target_key", "reason": "No target with this key in the project."},
+                )
+            repository_id = None
+            if body.repository_label is not None:
+                repository_id = conn.execute(
+                    select(repository_connections.c.id).where(
+                        repository_connections.c.project_id == ctx.project_id,
+                        repository_connections.c.label == body.repository_label,
+                    )
+                ).scalar_one_or_none()
+                if repository_id is None:
+                    raise HTTPException(
+                        status_code=400,
+                        detail={"field": "repository_label", "reason": "No repository with this label in the project."},
+                    )
+            conn.execute(
+                stacks.insert().values(
+                    project_id=ctx.project_id,
+                    target_id=target_id,
+                    repository_connection_id=repository_id,
+                    source_dir=source_dir,
+                    state_key_ref=state_key,
+                    status="active",
+                )
+            )
+            record(
+                conn,
+                project_id=ctx.project_id,
+                actor_type="user",
+                actor_id=ctx.identity.login,
+                action="stack.create",
+                outcome="allowed",
+                target_type="stack",
+                target_id=body.target_key,
+                detail={"source_dir": source_dir},
+            )
+    except IntegrityError as exc:
+        if STACK_STATE_KEY_CONSTRAINT in str(exc.orig):
+            raise HTTPException(status_code=409, detail="A stack with this state key already exists.") from exc
+        raise HTTPException(
+            status_code=409, detail="A stack with this source folder already exists for this target."
+        ) from exc
+    return StackOut(
+        target_key=body.target_key,
+        source_dir=source_dir,
+        state_key_ref=state_key,
+        status="active",
+    )
