@@ -3,7 +3,12 @@
 // Submits a create request to the platform API (C4-1, C4-2). Server-only: the browser sends the form values here,
 // and this action checks them against the catalog form before the API is called.
 import { createRequest } from "@/lib/api/requests";
-import { createRequestBody, usesTypedReference } from "@/lib/change-payload";
+import {
+  ITEM_NOT_AVAILABLE,
+  createRequestBody,
+  itemRefusalMessage,
+  usesTypedReference,
+} from "@/lib/change-payload";
 import { referenceExample, referenceMatches } from "@/lib/change-reference";
 import { fetchResourceForm } from "@/lib/catalog-api";
 import { projectQuery } from "@/lib/project-session";
@@ -29,11 +34,6 @@ export type ChangeResult =
 const SUMMARY_MAX = 200;
 const KEY_PATTERN = /^[A-Za-z0-9-]{8,64}$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-// Fixed text for an inventory refusal. The API's own detail text is never shown (see lib/api/client.ts).
-const ITEM_NOT_AVAILABLE = "This resource is not available to you for a change. Choose another resource from the list.";
-const ITEM_REFUSED =
-  "This resource cannot be changed. A direct change needs a Terraform-managed resource that is deployed. A configuration-only change needs a Terraform-managed resource that is not yet deployed. Unmanaged or unverified resources cannot be changed. Choose another resource.";
 
 export async function submitChange(input: ChangeInput): Promise<ChangeResult> {
   const fail = (message: string, fields: Record<string, string> = {}): ChangeResult => ({
@@ -102,13 +102,9 @@ export async function submitChange(input: ChangeInput): Promise<ChangeResult> {
   });
   const created = await createRequest(input.slug, body, input.idempotencyKey);
   if (!created.ok) {
-    // A refusal of the chosen item has no field list (the API names the reason in plain text), so it is shown as fixed text.
-    if (existingItemId !== null && created.kind === "not_found") {
-      return fail(ITEM_NOT_AVAILABLE, { existing_item_id: ITEM_NOT_AVAILABLE });
-    }
-    if (existingItemId !== null && created.kind === "invalid" && created.fields === null) {
-      return fail(ITEM_REFUSED, { existing_item_id: ITEM_REFUSED });
-    }
+    // A refusal of the chosen item is shown as fixed text. The API's detail text is never shown.
+    const itemMessage = existingItemId !== null ? itemRefusalMessage(created) : null;
+    if (itemMessage) return fail(itemMessage, { existing_item_id: itemMessage });
     if (created.kind === "conflict") {
       return fail(
         "This change is already open for this target, or this attempt was sent with different values. Change the values, or start again.",

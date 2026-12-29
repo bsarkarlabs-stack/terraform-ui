@@ -43,6 +43,7 @@ export function inventoryTypeFor(catalogType: string): string | null {
 }
 
 // One item a modify request may start from. The label is built here, so no ARN or account id reaches the browser.
+// No AWS run id is carried: a configuration-only change to a not-deployed item is verified from its Git source.
 export type ModifyChoice = { id: string; label: string; deployed: boolean };
 
 // A name or identifier that looks like an ARN or a 12-digit account id is not shown.
@@ -55,14 +56,18 @@ function choiceLabel(item: InventoryItem): string {
   return name ?? identifier ?? "Unnamed item";
 }
 
-// The items a modify request may start from (D.10-3, owner rules). Only Terraform-managed items with a verified
-// deployment are listed: a deployed item takes a direct change, a not-deployed item takes a configuration-only change.
-// Unmanaged and unverified items are never listed. The API enforces the same rules.
+// The items a modify request may start from (D.10-3, owner rules). Only verified Terraform-managed items are listed:
+// - deployed and managed: a direct change;
+// - verified Terraform-defined and not yet deployed: a configuration-only change (no AWS run id is needed);
+// - unmanaged, unverified, pending or from a source that was not read fully: never listed. Unmanaged AWS resources
+//   go through the controlled Import workflow instead.
+// The API enforces the same rules.
 export function modifyChoices(items: readonly InventoryItem[]): ModifyChoice[] {
   return items
     .filter(
       (item) =>
         item.ownership_status === "managed" &&
+        item.source_status === "ok" &&
         (item.deployment_status === "deployed" || item.deployment_status === "not_deployed"),
     )
     .map((item) => ({ id: item.id, label: choiceLabel(item), deployed: item.deployment_status === "deployed" }));
