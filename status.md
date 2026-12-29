@@ -235,3 +235,4 @@ Local commits not yet pushed. Push waits for the owner's word.
 - **Stage E:** the E.0 design is on gent/dev-02/e0-design (dcf2fc1), based on the D.7 checkpoint, awaiting review. It needs the decisions above applied.
 - **Import tasks added:** D12 (Stage D), E22 and E23 (Stage E), G-IMP (Stage G), H-IMP (Stage H), all in the phase files.
 - **Owner inputs still needed:** the data-sharing conflict (written reconciliation), the HashiCorp image approval, the validation retry limit (F10-2), and whether an unmanaged item may be a modify target (the decision says no).
+- **Lock file rule (29 Dec 2026, owner approved):** `.terraform.lock.hcl` must exist in each applicable root stack, and Cursor must never modify or delete it. Recorded in [docs/decisions.md](docs/decisions.md) and phase 02f (F1-1, F7-3). Code is not yet written: the F.1 branch `25d4eb2` refuses changed lock files, and the F.7 presence check is still to be built.

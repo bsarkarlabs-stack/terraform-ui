@@ -51,7 +51,7 @@ How the diagram's top box "Lint and Security Scan" is placed: its checks (tflint
 - [ ] F0-2 Event types `request.validated`, `request.committed` and the `validation` payload format (short codes only).
 
 ### F.1 Static checks (no Terraform execution)
-- [ ] F1-1 Path, type, size and symlink checks.
+- [ ] F1-1 Path, type, size and symlink checks. The lock file `.terraform.lock.hcl` is protected: any add, modify or delete by the agent is refused (owner decision, 29 Dec 2026). The F.1 rule refuses it as a changed file, and the F.7 presence check requires it to exist.
 - [ ] F1-2 Deny-list scan with `python-hcl2`.
 - [ ] F1-3 Tests: T-F1-01 valid subnet change passes; T-F1-02 provider block rejected; T-F1-03 path outside the stack rejected; T-F1-04 `local-exec` rejected; T-F1-05 oversize diff rejected; T-F1-06 symlink rejected; T-F1-07 secret-looking value rejected.
 
@@ -93,7 +93,7 @@ Stage F keeps every task above. These requirements are added. Schema changes for
 ### F.7 Trusted sources and locked versions
 - [ ] F7-1 Providers: only `registry.terraform.io/hashicorp/aws` at the pinned version in the platform (not the agent). Any other provider block is refused (also in F.1).
 - [ ] F7-2 Modules: only local paths inside the repository, or sources on an allowlist. Anything else refused.
-- [ ] F7-3 `.terraform.lock.hcl` is required in the stack. Its provider hash must match the pinned version. Missing or changed lock file: refused, with the reason.
+- [ ] F7-3 `.terraform.lock.hcl` is required in each applicable Terraform root stack (owner decision, 29 Dec 2026). A missing file is refused with the reason. The validator checks that its provider hash matches the pinned version. Cursor must never create, modify or delete the lock file: any such change is refused by F.1 (see F1-1). Provider upgrades are never automatic; they need a separate, owner-approved validator action.
 - [ ] F7-4 Offline provider mirror: the validator image carries the pinned provider binary (filesystem mirror), verified by its SHA-256 at image build. The validator does not download providers at run time.
 - [ ] F7-5 Tests: T-F7-01 module source outside allowlist refused; T-F7-02 missing lock file refused; T-F7-03 provider version other than the pinned one refused; T-F7-04 `init` succeeds with the network disabled, using only the mirror.
 
