@@ -102,7 +102,7 @@ export async function submitChange(input: ChangeInput): Promise<ChangeResult> {
   });
   const created = await createRequest(input.slug, body, input.idempotencyKey);
   if (!created.ok) {
-    // A refusal of the chosen item is shown as fixed text. The API's detail text is never shown.
+    // A refusal of the chosen item is shown as fixed text. Only the API's known refusal texts are shown verbatim.
     const itemMessage = existingItemId !== null ? itemRefusalMessage(created) : null;
     if (itemMessage) return fail(itemMessage, { existing_item_id: itemMessage });
     if (created.kind === "conflict") {
