@@ -91,6 +91,18 @@ def test_gap6_key_pair_collector_returns_the_id_and_the_name_only(session: Any) 
     assert created["KeyMaterial"] not in repr(items)
 
 
+def test_gap6_a_key_pair_name_with_an_account_id_is_not_stored(session: Any) -> None:
+    ec2 = session.client("ec2", region_name=REGION)
+    ec2.create_key_pair(KeyName="ops-123456789012")
+
+    result = discover_aws_inventory(session, REGION, ami_name_pattern=AMI_PATTERN)
+
+    items = [item for item in result.items if item.resource_type == "key_pair"]
+    assert len(items) == 1
+    assert items[0].name is None
+    assert "123456789012" not in repr(items)
+
+
 def test_gap6_instance_types_are_a_catalog_and_never_an_inventory_item(session: Any) -> None:
     result = discover_aws_inventory(session, REGION, ami_name_pattern=AMI_PATTERN)
 
