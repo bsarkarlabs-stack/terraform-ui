@@ -27,7 +27,7 @@ from sqlalchemy import Engine, func, insert, select
 from app.db.inventory import discovery_runs, inventory_items
 from app.db.schema import metadata
 from tests.db.helpers import uid
-from tests.db.stage_b_support import make_project, make_user
+from tests.db.stage_b_support import make_project, make_target, make_user
 from tests.db.test_inventory_api import _client, _connected_target, _foreign_item
 
 
@@ -110,6 +110,7 @@ def test_T_D12_01_an_unmanaged_item_with_a_verified_identity_is_eligible(tmp_pat
         ("not_verified", "ok", "ownership_unclear"),
         ("unmanaged", "not_run", "source_not_scanned"),
         ("unmanaged", "partial", "source_not_scanned"),
+        ("unmanaged", "failed", "source_not_scanned"),
     ],
 )
 def test_unclear_ownership_or_an_unscanned_source_is_unknown_never_eligible(
@@ -234,14 +235,146 @@ def test_T_D12_05_the_endpoint_makes_no_aws_call_and_writes_no_state(
 
     monkeypatch.setattr("boto3.Session", refuse_aws)
     monkeypatch.setattr("boto3.client", refuse_aws)
+    # The app's startup scheduler may write its own run and events; it is not the endpoint, so it is off here.
+    monkeypatch.setattr("app.main.start_scheduler", lambda *_args, **_kwargs: None)
     project = make_project(app_engine)
     user = make_user(app_engine, project, "requester")
     target = _connected_target(app_engine, project)
     item = _item(app_engine, project, target, identifier=f"subnet-{uid()}")
-    before = _row_counts(app_engine)
+
+    with _client(tmp_path, app_engine, user["login"]) as client:
+        before = _row_counts(app_engine)  # after startup, before the one request under test
+        response = _eligibility(client, project["slug"], item)
+        after = _row_counts(app_engine)
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "eligible"
+    assert after == before
+
+
+# --- access: a non-member and a target-restricted user get 404 -------------------------------------------------------
+
+
+def test_T_D12_04_a_non_member_gets_404_on_the_import_eligibility_route(tmp_path: Path, app_engine: Engine) -> None:
+    project = make_project(app_engine)
+    target = _connected_target(app_engine, project)
+    item = _item(app_engine, project, target, identifier=f"subnet-{uid()}")
+    outsider = make_user(app_engine, make_project(app_engine), "requester")  # a member of another project only
+
+    with _client(tmp_path, app_engine, outsider["login"]) as client:
+        response = _eligibility(client, project["slug"], item)
+        unknown = _eligibility(client, project["slug"], uuid.uuid4())
+    assert response.status_code == 404
+    assert response.json() == unknown.json()
+
+
+def test_T_D12_04_a_target_restricted_user_gets_404_for_another_targets_item(
+    tmp_path: Path, app_engine: Engine
+) -> None:
+    project = make_project(app_engine)
+    user = make_user(app_engine, project, "requester")
+    other = make_user(app_engine, project, "requester")
+    make_target(app_engine, project, restricted_to=[(user, "requester")])
+    hidden = make_target(app_engine, project, restricted_to=[(other, "requester")])
+    item = _item(app_engine, project, {"id": hidden["id"]}, identifier=f"subnet-{uid()}")
 
     with _client(tmp_path, app_engine, user["login"]) as client:
         response = _eligibility(client, project["slug"], item)
-    assert response.status_code == 200, response.text
-    assert response.json()["status"] == "eligible"
-    assert _row_counts(app_engine) == before
+        unknown = _eligibility(client, project["slug"], uuid.uuid4())
+    assert response.status_code == 404
+    assert response.json() == unknown.json()
+
+
+# --- T-D12-03 (access): only items in targets the caller can read count as a match ------------------------------
+
+
+def test_T_D12_03_a_match_in_a_hidden_target_is_not_revealed_and_does_not_block(
+    tmp_path: Path, app_engine: Engine
+) -> None:
+    project = make_project(app_engine)
+    user = make_user(app_engine, project, "requester")
+    other = make_user(app_engine, project, "requester")
+    visible = make_target(app_engine, project, restricted_to=[(user, "requester")])
+    hidden = make_target(app_engine, project, restricted_to=[(other, "requester")])
+    identifier = f"subnet-{uid()}"
+    item = _item(app_engine, project, {"id": visible["id"]}, identifier=identifier)
+    _item(app_engine, project, {"id": hidden["id"]}, identifier=identifier)
+
+    with _client(tmp_path, app_engine, user["login"]) as client:
+        body = _eligibility(client, project["slug"], item).json()
+    assert (body["status"], body["reason"]) == ("eligible", None)
+
+
+def test_T_D12_03_a_match_in_a_visible_target_is_ambiguous_for_a_restricted_user(
+    tmp_path: Path, app_engine: Engine
+) -> None:
+    project = make_project(app_engine)
+    user = make_user(app_engine, project, "requester")
+    first = make_target(app_engine, project, restricted_to=[(user, "requester")])
+    second = make_target(app_engine, project, restricted_to=[(user, "requester")])
+    identifier = f"subnet-{uid()}"
+    item = _item(app_engine, project, {"id": first["id"]}, identifier=identifier)
+    _item(app_engine, project, {"id": second["id"]}, identifier=identifier)
+
+    with _client(tmp_path, app_engine, user["login"]) as client:
+        body = _eligibility(client, project["slug"], item).json()
+    assert (body["status"], body["reason"]) == ("unknown", "ambiguous_identity")
+
+
+# --- the fixed messages are exact ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("ownership", "source", "deployment", "status", "reason", "message"),
+    [
+        (
+            "managed",
+            "ok",
+            "deployed",
+            "locked",
+            "already_managed",
+            "this item is already managed by Terraform, so it cannot be imported again",
+        ),
+        (
+            "unknown",
+            "ok",
+            "unknown",
+            "unknown",
+            "ownership_unclear",
+            "the Terraform ownership of this item is not clear, so it cannot be imported yet",
+        ),
+        (
+            "unmanaged",
+            "failed",
+            "deployed",
+            "unknown",
+            "source_not_scanned",
+            "the Terraform source of this target has not been scanned, so it cannot be imported yet",
+        ),
+    ],
+)
+def test_the_fixed_message_for_each_reason_is_exact(
+    tmp_path: Path,
+    app_engine: Engine,
+    ownership: str,
+    source: str,
+    deployment: str,
+    status: str,
+    reason: str,
+    message: str,
+) -> None:
+    project = make_project(app_engine)
+    user = make_user(app_engine, project, "requester")
+    target = _connected_target(app_engine, project)
+    item = _item(
+        app_engine,
+        project,
+        target,
+        identifier=f"subnet-{uid()}",
+        ownership=ownership,
+        source=source,
+        deployment=deployment,
+    )
+
+    with _client(tmp_path, app_engine, user["login"]) as client:
+        body = _eligibility(client, project["slug"], item).json()
+    assert body == {"item_id": str(item), "status": status, "reason": reason, "message": message}

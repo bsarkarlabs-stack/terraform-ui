@@ -192,6 +192,21 @@ class SourceFacts:
     metadata: dict[tuple[str, str], dict[str, str]] = field(default_factory=dict)
 
 
+def _stack_scan_states(stacks: list[str], errors: list[Any]) -> dict[str, str]:
+    """The source scan state of each stack. An error inside a stack's folder makes only that stack partial. An error
+    that no stack folder owns (a shared module, a file outside the stacks) cannot be attributed, so every stack is
+    partial: a finding there is not proof that another stack is clean."""
+    owned = sorted((stack for stack in stacks if stack != "."), key=len, reverse=True)
+    states = dict.fromkeys(stacks, "ok")
+    for error in errors:
+        path = str(error.file).replace("\\", "/")
+        owner = next((stack for stack in owned if path.startswith(stack + "/")), None)
+        if owner is None:
+            return dict.fromkeys(stacks, "partial")
+        states[owner] = "partial"
+    return states
+
+
 def _source_facts(scope: ReconcileScope, source_root: Path | None) -> SourceFacts:
     """Read the Terraform source once for the run. No source, or a source that fails, gives no declarations."""
     if source_root is None:
@@ -204,8 +219,6 @@ def _source_facts(scope: ReconcileScope, source_root: Path | None) -> SourceFact
         discovered = discover_terraform_source(source_root)
     except (ValueError, NotADirectoryError):
         return SourceFacts()  # the stacks stay not_run (D.4 rule 4)
-    # Any problem in the source marks every stack partial: a finding in one file is not proof about another.
-    state = "partial" if discovered.errors else "ok"
     declarations: list[TerraformDeclaration] = []
     metadata: dict[tuple[str, str], dict[str, str]] = {}
     for resource in discovered.resources:
@@ -225,7 +238,7 @@ def _source_facts(scope: ReconcileScope, source_root: Path | None) -> SourceFact
         metadata[(resource.stack, resource.address)] = {"source_file": resource.file, "declared_name": resource.name}
     return SourceFacts(
         declarations=tuple(declarations),
-        source_scan={stack: state for stack in discovered.stacks},
+        source_scan=_stack_scan_states(discovered.stacks, discovered.errors),
         revision=read_source_revision(source_root),
         metadata=metadata,
     )
@@ -589,7 +602,6 @@ IMPORT_REASON_MESSAGES: Final[dict[str, str]] = {
     "terraform_defined": "this item is defined in the Terraform source; change it with a modify request",
     "ownership_unclear": "the Terraform ownership of this item is not clear, so it cannot be imported yet",
     "source_not_scanned": "the Terraform source of this target has not been scanned, so it cannot be imported yet",
-    "identity_not_verified": "this item has no verified cloud identifier, so it cannot be imported yet",
     "ambiguous_identity": "more than one inventory item matches this resource, so it cannot be imported yet",
 }
 
@@ -609,9 +621,9 @@ def import_eligibility(conn: Connection, ctx: ProjectContext, item_id: uuid.UUID
       (terraform_defined): they change through a modify request;
     - ownership that is not clearly unmanaged is unknown (ownership_unclear); unmanaged items stay import-only;
     - a Terraform source that was not scanned (source_status other than ok) is unknown (source_not_scanned);
-    - an item without a cloud identifier is unknown (identity_not_verified);
-    - another item of this project with the same type and identifier is unknown (ambiguous_identity);
-    - otherwise the item is eligible.
+    - another item of this project, in a target the caller can read, with the same type and identifier is unknown
+      (ambiguous_identity). Items in targets the caller cannot read are not counted: they must not be revealed;
+    - otherwise the item is eligible. The identifier column is NOT NULL, so every stored item has one.
     """
     item = get_item(conn, ctx, item_id)
     if item is None:
@@ -624,9 +636,8 @@ def import_eligibility(conn: Connection, ctx: ProjectContext, item_id: uuid.UUID
         return ImportEligibility(item_id, "unknown", "ownership_unclear")
     if item.source_status != "ok":
         return ImportEligibility(item_id, "unknown", "source_not_scanned")
-    if not item.identifier:
-        return ImportEligibility(item_id, "unknown", "identity_not_verified")
-    matches = conn.execute(
+    visible = visible_target_ids(conn, ctx, "read")
+    query = (
         select(func.count())
         .select_from(inventory_items)
         .where(
@@ -635,7 +646,10 @@ def import_eligibility(conn: Connection, ctx: ProjectContext, item_id: uuid.UUID
             inventory_items.c.identifier == item.identifier,
             inventory_items.c.id != item.id,
         )
-    ).scalar_one()
+    )
+    if visible is not None:
+        query = query.where(inventory_items.c.target_id.in_(visible))
+    matches = conn.execute(query).scalar_one()
     if matches:
         return ImportEligibility(item_id, "unknown", "ambiguous_identity")
     return ImportEligibility(item_id, "eligible", None)
