@@ -60,19 +60,21 @@ async function DashboardContent({ searchParams }: { searchParams: SearchParams }
 
       <div className="cards">
         <Kpi label="Targets" value={targets.ok ? targets.data.length : "-"} hint="Accounts and environments" />
+        {/* The request list has no total count, so these KPIs count only the first 100 requests and say so. */}
         <Kpi
           label="Open requests"
           value={requests.ok ? requests.data.filter((r) => !CLOSED.includes(r.state)).length : "-"}
-          hint="Not yet completed"
+          hint="Not yet completed. Counted over the first 100 requests"
         />
         <Kpi
           label="Needs correction"
           value={requests.ok ? requests.data.filter((r) => r.state === "NeedsCorrection").length : "-"}
-          hint="Agent must fix and resubmit"
+          hint="Agent must fix and resubmit. Counted over the first 100 requests"
         />
         <Kpi
           label="Failed"
           value={requests.ok ? requests.data.filter((r) => r.state === "Failed").length : "-"}
+          hint="Counted over the first 100 requests"
         />
         <Kpi
           label="Agents with a fresh heartbeat"

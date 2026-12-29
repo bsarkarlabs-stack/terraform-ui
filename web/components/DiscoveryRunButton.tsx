@@ -5,6 +5,9 @@
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { startDiscoveryRunAction } from "@/lib/actions/discovery";
+import { newIdempotencyKey } from "./idempotency-key";
+
+const UNAVAILABLE = "The discovery run could not be started. Try again in a moment.";
 
 export function DiscoveryRunButton({
   slug,
@@ -26,16 +29,22 @@ export function DiscoveryRunButton({
     if (pending || disabled) return;
     setPending(true);
     setMessage(null);
-    attemptKey.current ??= crypto.randomUUID();
-    const result = await startDiscoveryRunAction({ slug, targetKey, idempotencyKey: attemptKey.current });
-    setPending(false);
-    if (!result.ok && result.retryable) {
+    attemptKey.current ??= newIdempotencyKey();
+    try {
+      const result = await startDiscoveryRunAction({ slug, targetKey, idempotencyKey: attemptKey.current });
+      if (!result.ok && result.retryable) {
+        setMessage(result.message);
+        return;
+      }
+      attemptKey.current = null;
       setMessage(result.message);
-      return;
+      if (result.ok) router.refresh();
+    } catch {
+      // No answer is known, so the key is kept: a retry with it cannot start a second run.
+      setMessage(UNAVAILABLE);
+    } finally {
+      setPending(false);
     }
-    attemptKey.current = null;
-    setMessage(result.message);
-    if (result.ok) router.refresh();
   }
 
   return (

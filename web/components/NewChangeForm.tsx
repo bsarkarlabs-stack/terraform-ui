@@ -11,6 +11,7 @@ import type { FormField, ResourceForm } from "@/lib/catalog-api";
 import type { SelectorOption } from "@/lib/api/inventory";
 import { OWNERSHIP_LABELS, labelOf } from "@/lib/inventory-view";
 import { selectorKindFor, type ModifyChoice, type SelectorKind } from "@/lib/selector-fields";
+import { newIdempotencyKey } from "@/components/idempotency-key";
 
 type Values = Record<string, string | boolean>;
 
@@ -79,28 +80,36 @@ export function NewChangeForm({
       values,
     });
     if (!attempt.current || attempt.current.payload !== payload) {
-      attempt.current = { payload, key: crypto.randomUUID() };
+      attempt.current = { payload, key: newIdempotencyKey() };
     }
     setPending(true);
     setMessage(null);
-    const result = await submitChange({
-      slug,
-      targetKey,
-      resourceType: form.resource_type,
-      operation,
-      resourceReference: chosenReference,
-      existingItemId,
-      summary,
-      values,
-      idempotencyKey: attempt.current.key,
-    });
-    if (result.ok) {
-      router.push(result.href);
-      return;
+    let navigating = false;
+    try {
+      const result = await submitChange({
+        slug,
+        targetKey,
+        resourceType: form.resource_type,
+        operation,
+        resourceReference: chosenReference,
+        existingItemId,
+        summary,
+        values,
+        idempotencyKey: attempt.current.key,
+      });
+      if (result.ok) {
+        // Stays pending until the next page opens, so a second click cannot send the form again.
+        navigating = true;
+        router.push(result.href);
+        return;
+      }
+      setErrors(result.fields);
+      setMessage(result.message);
+    } catch {
+      setMessage("The change request could not be sent. Try again in a moment.");
+    } finally {
+      if (!navigating) setPending(false);
     }
-    setPending(false);
-    setErrors(result.fields);
-    setMessage(result.message);
   }
 
   return (

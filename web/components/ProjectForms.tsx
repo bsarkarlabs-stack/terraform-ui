@@ -8,6 +8,8 @@ import { createProjectAction, updateProjectAction } from "@/app/projects/actions
 import { Alert } from "@/components/ui";
 import { withProject } from "@/lib/onboarding";
 
+const UNAVAILABLE = "The change could not be saved. Try again in a moment.";
+
 function Field({
   id,
   label,
@@ -51,14 +53,22 @@ export function ProjectCreateForm({ continueTo }: { continueTo?: string }) {
     if (pending) return;
     setPending(true);
     setMessage(null);
-    const result = await createProjectAction({ slug, name, description });
-    if (result.ok) {
-      router.push(continueTo ? withProject(continueTo, slug.trim()) : result.href);
-      return;
+    let navigating = false;
+    try {
+      const result = await createProjectAction({ slug, name, description });
+      if (result.ok) {
+        // Stays pending until the next page opens, so the form cannot be sent twice.
+        navigating = true;
+        router.push(continueTo ? withProject(continueTo, slug.trim()) : result.href);
+        return;
+      }
+      setErrors(result.fields);
+      setMessage(result.message);
+    } catch {
+      setMessage(UNAVAILABLE);
+    } finally {
+      if (!navigating) setPending(false);
     }
-    setPending(false);
-    setErrors(result.fields);
-    setMessage(result.message);
   }
 
   return (
@@ -121,15 +131,20 @@ export function ProjectSettingsForm({
     setPending(true);
     setMessage(null);
     setSaved(false);
-    const result = await updateProjectAction({ slug, name, description, policyLabel });
-    setPending(false);
-    if (result.ok) {
-      setSaved(true);
-      setErrors({});
-      return;
+    try {
+      const result = await updateProjectAction({ slug, name, description, policyLabel });
+      if (result.ok) {
+        setSaved(true);
+        setErrors({});
+        return;
+      }
+      setErrors(result.fields);
+      setMessage(result.message);
+    } catch {
+      setMessage(UNAVAILABLE);
+    } finally {
+      setPending(false);
     }
-    setErrors(result.fields);
-    setMessage(result.message);
   }
 
   return (
