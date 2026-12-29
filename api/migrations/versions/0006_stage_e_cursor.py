@@ -1,7 +1,7 @@
 """Stage E: agent session credentials, session expiry and revocation, and enrollment codes (phase 02e).
 
-Revision ID: 0005_stage_e
-Revises: 0004c
+Revision ID: 0006_stage_e
+Revises: 0005_stage_e_cursor
 
 Mirrors app/db/schema.py. A session opened by registration gets a SHA-256 credential digest (the plain value is shown
 once and never stored), an expiry and, when an admin revokes it, a revoked_reason. Enrollment codes are single-use,
@@ -16,8 +16,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0005_stage_e"
-down_revision: str | None = "0004c"
+revision: str = "0006_stage_e"
+down_revision: str | None = "0005_stage_e_cursor"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
