@@ -15,7 +15,7 @@ function item(overrides: Partial<InventoryItem>): InventoryItem {
     target: "unified-uat",
     account_ref: "uat",
     region: "eu-west-1",
-    stack: null,
+    stack: "network",
     terraform_address: "aws_subnet.web",
     resource_type: "subnet",
     identifier: "subnet-0abc",
@@ -39,6 +39,7 @@ const NOT_DEPLOYED = item({
 });
 const UNMANAGED = item({ id: "33333333-3333-4333-8333-333333333333", ownership_status: "unmanaged", name: "legacy" });
 const UNVERIFIED = item({ id: "44444444-4444-4444-8444-444444444444", deployment_status: "not_verified", name: "maybe" });
+const UNKNOWN_DEPLOYMENT = item({ id: "45454545-4545-4545-8545-454545454545", deployment_status: "unknown", name: "tbd-deploy" });
 const UNKNOWN_OWNER = item({ id: "55555555-5555-4555-8555-555555555555", ownership_status: "unknown", name: "tbd" });
 const PENDING = item({ id: "66666666-6666-4666-8666-666666666666", deployment_status: "pending", name: "queued" });
 
@@ -48,19 +49,30 @@ describe("modify eligibility, the four cases (D.10-3, owner rules)", () => {
     expect(choice).toEqual({ id: DEPLOYED.id, label: "web (subnet-0abc)", deployed: true });
   });
 
-  it("verified Terraform-defined and not yet deployed: listed for a configuration-only change, with no run id", () => {
+  it("verified Git source, not deployed: listed for a configuration-only change, with no run id", () => {
     const [choice] = modifyChoices([NOT_DEPLOYED]);
     expect(choice).toEqual({ id: NOT_DEPLOYED.id, label: "api (subnet-0def)", deployed: false });
     expect(Object.keys(choice)).toEqual(["id", "label", "deployed"]);
+  });
+
+  it("verified Git source with deployment unknown or not verified: listed for a configuration-only change (S4, item 8)", () => {
+    expect(modifyChoices([UNVERIFIED]).map((c) => [c.id, c.deployed])).toEqual([[UNVERIFIED.id, false]]);
+    expect(modifyChoices([UNKNOWN_DEPLOYMENT]).map((c) => [c.id, c.deployed])).toEqual([[UNKNOWN_DEPLOYMENT.id, false]]);
+  });
+
+  it("managed item without a verified source identity (no stack or address): never listed", () => {
+    const noStack = item({ id: "99999999-9999-4999-8999-999999999992", deployment_status: "not_verified", stack: null });
+    const noAddress = item({ id: "99999999-9999-4999-8999-999999999993", deployment_status: "unknown", terraform_address: null });
+    expect(modifyChoices([noStack, noAddress])).toEqual([]);
   });
 
   it("unmanaged AWS resource: never listed (Import workflow only)", () => {
     expect(modifyChoices([UNMANAGED])).toEqual([]);
   });
 
-  it("unverified item: never listed", () => {
-    expect(modifyChoices([UNVERIFIED])).toEqual([]);
+  it("ownership unknown or pending deployment: never listed", () => {
     expect(modifyChoices([UNKNOWN_OWNER])).toEqual([]);
+    expect(modifyChoices([PENDING])).toEqual([]);
   });
 
   it("managed item whose source was not read fully: never listed", () => {
@@ -70,14 +82,14 @@ describe("modify eligibility, the four cases (D.10-3, owner rules)", () => {
 });
 
 describe("modify choices (D.10-3)", () => {
-  it("lists only Terraform-managed items that are deployed or not yet deployed", () => {
+  it("lists managed items with a verified source; excludes unmanaged, unknown ownership and pending", () => {
     const choices = modifyChoices([DEPLOYED, NOT_DEPLOYED, UNMANAGED, UNVERIFIED, UNKNOWN_OWNER, PENDING]);
-    expect(choices.map((c) => c.id)).toEqual([DEPLOYED.id, NOT_DEPLOYED.id]);
+    expect(choices.map((c) => c.id)).toEqual([DEPLOYED.id, NOT_DEPLOYED.id, UNVERIFIED.id]);
   });
 
   it("marks deployed items for a direct change and the rest for a configuration-only change", () => {
-    const choices = modifyChoices([DEPLOYED, NOT_DEPLOYED]);
-    expect(choices.map((c) => c.deployed)).toEqual([true, false]);
+    const choices = modifyChoices([DEPLOYED, NOT_DEPLOYED, UNVERIFIED]);
+    expect(choices.map((c) => c.deployed)).toEqual([true, false, false]);
   });
 
   it("labels an item by its name and identifier, never by an ARN or an account id", () => {

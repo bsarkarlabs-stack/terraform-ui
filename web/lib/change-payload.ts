@@ -36,7 +36,7 @@ export function usesTypedReference(draft: Pick<ChangeDraft, "operation" | "exist
 export const ITEM_NOT_AVAILABLE =
   "This resource is not available to you for this change. Choose another resource from the list.";
 export const ITEM_REFUSED =
-  "This resource cannot be used for this change. Choose a verified resource of this type that fits the change: a deployed resource takes a direct change, and a resource that is not yet deployed takes a configuration-only change. If the same change is already open, change the values instead.";
+  "This resource cannot be used for this change. Choose a verified resource of this type that fits the change: a deployed resource takes a direct change, and a managed resource with a verified Terraform source takes a configuration-only change, whatever its deployment status. If the same change is already open, change the values instead.";
 
 // The message for a failed create call that named an inventory item, or null when the failure is not about the item.
 export function itemRefusalMessage(failure: { kind: string; fields?: Record<string, string> | null }): string | null {

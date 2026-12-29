@@ -56,21 +56,29 @@ function choiceLabel(item: InventoryItem): string {
   return name ?? identifier ?? "Unnamed item";
 }
 
-// The items a modify request may start from (D.10-3, owner rules). Only verified Terraform-managed items are listed:
-// - deployed and managed: a direct change;
-// - verified Terraform-defined and not yet deployed: a configuration-only change (no AWS run id is needed);
-// - unmanaged, unverified, pending or from a source that was not read fully: never listed. Unmanaged AWS resources
-//   go through the controlled Import workflow instead.
-// The API enforces the same rules.
+// Deployment states that still allow a configuration-only change when the Git source identity is verified
+// (decisions.md item 8, owner 29 Dec 2026). Deployment is never guessed: `unknown` and `not_verified` are kept as shown.
+const CONFIG_ONLY_DEPLOYMENT: ReadonlySet<string> = new Set(["not_deployed", "unknown", "not_verified"]);
+
+// The items a modify request may start from (D.10-3, owner rules). Only Terraform-managed items from a fully read
+// source are listed:
+// - deployed and managed: a direct change (needs an AWS run id on the server);
+// - managed Git-defined items with a verified source identity (stack and Terraform address) whatever their deployment
+//   status is (not_deployed, unknown or not_verified): a configuration-only change, with no AWS run id or cloud id;
+// - unmanaged, pending, or any item whose source identity is incomplete: never listed. Unmanaged AWS resources go
+//   through the controlled Import workflow instead.
+// The API enforces the same rules and checks the repository and the source revision as well.
 export function modifyChoices(items: readonly InventoryItem[]): ModifyChoice[] {
-  return items
-    .filter(
-      (item) =>
-        item.ownership_status === "managed" &&
-        item.source_status === "ok" &&
-        (item.deployment_status === "deployed" || item.deployment_status === "not_deployed"),
-    )
-    .map((item) => ({ id: item.id, label: choiceLabel(item), deployed: item.deployment_status === "deployed" }));
+  return items.flatMap((item): ModifyChoice[] => {
+    if (item.ownership_status !== "managed" || item.source_status !== "ok") return [];
+    const label = choiceLabel(item);
+    if (item.deployment_status === "deployed") return [{ id: item.id, label, deployed: true }];
+    const sourceVerified = item.stack !== null && item.terraform_address !== null;
+    if (sourceVerified && CONFIG_ONLY_DEPLOYMENT.has(item.deployment_status)) {
+      return [{ id: item.id, label, deployed: false }];
+    }
+    return [];
+  });
 }
 
 export function isModifyChoice(items: readonly InventoryItem[], itemId: string): boolean {

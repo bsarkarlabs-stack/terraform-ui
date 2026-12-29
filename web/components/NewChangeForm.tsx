@@ -169,13 +169,13 @@ export function NewChangeForm({
               </option>
               {(modifyChoices ?? []).map((choice) => (
                 <option key={choice.id} value={choice.id}>
-                  {choice.label} ({choice.deployed ? "deployed: direct change" : "not deployed: configuration-only change"})
+                  {choice.label} ({choice.deployed ? "deployed: direct change" : "configuration-only change"})
                 </option>
               ))}
             </select>
             <small id="f-item-help" style={{ display: "block" }}>
               Only resources that Terraform manages are listed. A deployed resource takes a direct change. A resource that
-              is not yet deployed takes a configuration-only change. Unmanaged and unverified resources cannot be chosen.
+              takes a configuration-only change when its Terraform source is verified, whatever its deployment status. Unmanaged resources cannot be chosen here; they use the Import workflow.
             </small>
             {errors.existing_item_id && (
               <span id="f-item-error" className="error" style={{ display: "block" }}>
