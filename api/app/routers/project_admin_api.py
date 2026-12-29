@@ -18,8 +18,9 @@ import re
 import uuid
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import Connection, Row, func, select, update
 from sqlalchemy.exc import IntegrityError
 
@@ -106,12 +107,15 @@ def _refuse_reference(value: str, field: str) -> None:
 
 @router.post("", response_model=ProjectOut, status_code=201)
 def create_project(
-    body: ProjectCreateIn,
     request: Request,
+    raw: Any = Body(...),
     identity: Identity = Depends(current_identity),
 ) -> ProjectOut:
+    # The body is validated only after the permission check, so a caller without platform rights gets 403 and an
+    # audit row whatever the body contains (a schema error would otherwise answer 400 with no audit).
     engine = runtime_engine(request)
     if not identity.platform_admin:
+        raw_slug = raw.get("slug") if isinstance(raw, dict) else None
         with engine.begin() as conn:
             record(
                 conn,
@@ -121,10 +125,14 @@ def create_project(
                 action="access.denied",
                 outcome="denied",
                 target_type="project",
-                target_id=body.slug,
+                target_id=raw_slug if isinstance(raw_slug, str) else None,
                 detail={"permission": "create_project"},
             )
         raise HTTPException(status_code=403, detail="not allowed for your role")
+    try:
+        body = ProjectCreateIn.model_validate(raw)
+    except ValidationError as exc:
+        raise RequestValidationError(exc.errors()) from exc
     _refuse_secret(body.name, "name")
     _refuse_secret(body.description, "description")
     try:
