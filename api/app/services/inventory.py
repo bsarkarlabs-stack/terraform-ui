@@ -81,8 +81,41 @@ class StartResult:
     run_id: uuid.UUID | None = None
 
 
+def visible_active_target_id(conn: Connection, ctx: ProjectContext, target_key: str) -> uuid.UUID | None:
+    """The active target of this project with this key, when the caller may read it. None when the key is unknown,
+    the target is inactive, or the target is hidden from the caller (B.2). The three cases are not told apart."""
+    target_id = visible_target_id_for_key(conn, ctx, target_key)
+    if target_id is None:
+        return None
+    status = conn.execute(select(targets.c.status).where(targets.c.id == target_id)).scalar_one()
+    return target_id if status == "active" else None
+
+
+def refuse_hidden_target(conn: Connection, ctx: ProjectContext, target_key: str, permission: str) -> None:
+    """Audit a request for a target the caller cannot see (unknown, inactive or hidden). The route answers 404 for all
+    of them, so the caller learns nothing; the audit row is written in the same transaction (B.2, B.8)."""
+    record(
+        conn,
+        project_id=ctx.project_id,
+        actor_type="user",
+        actor_id=ctx.identity.login,
+        action="access.denied",
+        outcome="denied",
+        target_type="target",
+        target_id=target_key,
+        detail={"permission": permission, "role": "none"},
+    )
+
+
 def start_run(conn: Connection, ctx: ProjectContext, target_key: str, idempotency_key: str) -> StartResult:
-    """Record a new run for the target, or return the existing run for the same key (see the module rules)."""
+    """Record a new run for the target, or return the existing run for the same key (see the module rules).
+
+    Visibility comes first: an unknown or hidden target is not_found (404) whatever the caller's role. Only a visible
+    target can answer denied (403), and only when the role lacks the permission."""
+    target_id = visible_active_target_id(conn, ctx, target_key)
+    if target_id is None:
+        refuse_hidden_target(conn, ctx, target_key, "start_discovery")
+        return StartResult("not_found")
     if ctx.role not in RUN_ROLES:
         record(
             conn,
@@ -97,13 +130,9 @@ def start_run(conn: Connection, ctx: ProjectContext, target_key: str, idempotenc
         )
         return StartResult("denied")
     target = conn.execute(
-        select(targets.c.id, targets.c.aws_account_id, targets.c.region_label).where(
-            targets.c.project_id == ctx.project_id,
-            targets.c.key == target_key,
-            targets.c.status == "active",
-        )
+        select(targets.c.id, targets.c.aws_account_id, targets.c.region_label).where(targets.c.id == target_id)
     ).first()
-    if target is None:
+    if target is None:  # the target was visible a moment ago; keep the answer the same as an unknown key
         return StartResult("not_found")
     if not target_allowed(conn, ctx, target.id, "create_request", target_key):
         return StartResult("denied")

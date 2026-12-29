@@ -41,6 +41,7 @@ from app.integrations.aws_discovery import DiscoveryConfigError, validate_region
 from app.routers.projects_api import ProjectOut, TargetOut
 from app.services.audit import record
 from app.services.inventory import configured_source_root
+from app.services.requests_db import contains_account_id
 from app.services.stack_admin import (
     check_source_dir,
     check_state_key_ref,
@@ -140,6 +141,16 @@ def _refuse_secret(value: str, field: str) -> None:
         raise HTTPException(status_code=400, detail={"field": field, "reason": "Value looks like a secret."})
 
 
+def _refuse_account_ids(body: BaseModel) -> None:
+    """M3 and D1-1: no 12-digit AWS account ID in any field of a body, keys and nested values included. The reason is
+    generic and the value is never echoed."""
+    for field, value in body.model_dump().items():
+        if contains_account_id(value):
+            raise HTTPException(
+                status_code=400, detail={"field": field, "reason": "Use a reference name, not an AWS account ID."}
+            )
+
+
 def _refuse_reference(value: str, field: str) -> None:
     """References only: no 12-digit account ID anywhere (D1-1), no ARNs, nothing that looks like a secret."""
     if has_account_id(value) or "arn:" in value.lower():
@@ -189,6 +200,7 @@ def create_project(
         body = ProjectCreateIn.model_validate(raw)
     except ValidationError as exc:
         raise RequestValidationError(exc.errors()) from exc
+    _refuse_account_ids(body)
     _refuse_secret(body.name, "name")
     _refuse_secret(body.description, "description")
     try:
@@ -233,6 +245,7 @@ def update_project(
     changes = body.model_dump(exclude_none=True)
     if not changes:
         raise HTTPException(status_code=400, detail="No settings to change.")
+    _refuse_account_ids(body)
     for field in ("name", "description"):
         if field in changes:
             _refuse_secret(changes[field], field)
@@ -309,6 +322,7 @@ def add_member(
     ctx: ProjectContext = Depends(require_project("manage_project")),
 ) -> MemberOut:
     engine = runtime_engine(request)
+    _refuse_account_ids(body)
     if body.login == ctx.identity.login:
         _self_refused(engine, ctx)
     with engine.begin() as conn:
@@ -436,6 +450,7 @@ def add_aws_account(
     ctx: ProjectContext = Depends(require_project("manage_project")),
 ) -> ReferenceOut:
     engine = runtime_engine(request)
+    _refuse_account_ids(body)
     _refuse_reference(body.label, "label")
     _refuse_reference(body.account_ref, "account_ref")
     if body.read_role_ref is not None:
@@ -476,6 +491,7 @@ def add_repository(
     ctx: ProjectContext = Depends(require_project("manage_project")),
 ) -> ReferenceOut:
     engine = runtime_engine(request)
+    _refuse_account_ids(body)
     _refuse_reference(body.label, "label")
     try:
         check_repo_ref(body.repo_ref)
@@ -521,6 +537,7 @@ def add_target(
     """GAP-1: a project administrator creates a target (AWS account + region + environment) in the project named in
     the path. `key` is unique per project; the account must be an account of the same project (by label)."""
     engine = runtime_engine(request)
+    _refuse_account_ids(body)
     _refuse_reference(body.label, "label")
     try:
         validate_region(body.region_label)
@@ -592,6 +609,7 @@ def add_stack(
     """GAP-1: a project administrator creates a stack under a target of the project. The source folder must be a root
     stack of the verified Terraform source (files only). A state key is unique per project (GAP-4)."""
     engine = runtime_engine(request)
+    _refuse_account_ids(body)
     if body.state_key_ref is not None:
         _refuse_secret(body.state_key_ref, "state_key_ref")
     try:

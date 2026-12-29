@@ -24,7 +24,7 @@ from app.integrations.aws_discovery import AwsDiscoveryResult, CollectorOutcome,
 from app.main import create_app
 from app.settings import McpSettings
 from tests.db.helpers import uid
-from tests.db.stage_b_support import make_project, make_user
+from tests.db.stage_b_support import make_project, make_target, make_user
 
 
 def _client(tmp_path: Path, engine: Engine, login: str) -> TestClient:
@@ -221,6 +221,23 @@ def test_T_D5_03_roles_other_than_admin_or_requester_cannot_start_a_run(
     assert _run_rows(app_engine, project["id"]) == []
     assert "access.denied" in _actions(app_engine, project["id"])
     assert "discovery.run.start" not in _actions(app_engine, project["id"])
+
+
+def test_m4_a_hidden_and_an_unknown_target_get_the_same_run_answer(app_engine: Engine, tmp_path: Path) -> None:
+    """M4: a restricted target the requester is not on is hidden, so the run start answers exactly as it does for an
+    unknown key (404, same body), and no run is created."""
+    project = make_project(app_engine)
+    admin = make_user(app_engine, project, "admin")
+    requester = make_user(app_engine, project, "requester")
+    hidden = make_target(app_engine, project, restricted_to=[(admin, "requester")])
+    client = _client(tmp_path, app_engine, requester["login"])
+    url = f"/api/v1/projects/{project['slug']}/discovery/runs"
+
+    hidden_answer = client.post(url, json={"target": hidden["key"]}, headers={"Idempotency-Key": f"idem-{uid()}"})
+    unknown_answer = client.post(url, json={"target": "no-such-target"}, headers={"Idempotency-Key": f"idem-{uid()}"})
+    assert hidden_answer.status_code == unknown_answer.status_code == 404
+    assert hidden_answer.json() == unknown_answer.json() == {"detail": "not found"}
+    assert _run_rows(app_engine, project["id"]) == []
 
 
 def test_T_D5_03_an_admin_may_start_a_run(app_engine: Engine, tmp_path: Path) -> None:

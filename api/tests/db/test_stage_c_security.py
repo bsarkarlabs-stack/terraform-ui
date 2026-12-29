@@ -122,8 +122,9 @@ def test_t_c17_a_target_key_from_another_project_is_unknown_here(app_engine: Eng
         },
         headers={"Idempotency-Key": f"xtarget-{uuid.uuid4().hex}"},
     )
-    assert response.status_code == 400
-    assert response.json()["detail"] == "unknown target"
+    # M4: a target of another project is unknown here, so it is 404 "not found", the same as any unknown key.
+    assert response.status_code == 404
+    assert response.json()["detail"] == "not found"
 
 
 def test_t_c17_mcp_tools_refuse_data_outside_the_agent_scope(app_engine: Engine, tmp_path: Path) -> None:

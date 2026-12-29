@@ -21,6 +21,13 @@ from datetime import timedelta
 from pathlib import Path
 
 
+def _token(raw: str | None) -> str | None:
+    """SBE_MCP_TOKEN with surrounding whitespace removed. An empty or whitespace-only value is no token at all,
+    so the endpoint fails closed (every call is 401) instead of accepting a blank bearer value."""
+    token = (raw or "").strip()
+    return token or None
+
+
 @dataclass(frozen=True)
 class McpSettings:
     token: str | None
@@ -39,7 +46,7 @@ class McpSettings:
             raise ValueError("SBE_LEASE_MINUTES must be between 1 and 240.")
         work = env.get("SBE_WORK_DIR") or str(Path.home() / ".sbe-platform" / "work")
         return cls(
-            token=env.get("SBE_MCP_TOKEN") or None,
+            token=_token(env.get("SBE_MCP_TOKEN")),
             projects=projects,
             work_dir=Path(work),
             source_repo=env.get("SBE_SOURCE_REPO") or None,

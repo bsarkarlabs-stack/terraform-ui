@@ -171,13 +171,41 @@ def test_t_b3_06_refused_input_is_not_stored(tmp_path: Path, app_engine: Engine)
         "secret value": GOOD_BODY | {"configuration": {"note": "AKIA" + "X" * 16}},
         "blocked type": GOOD_BODY | {"resource_type": "aws_iam_role"},
         "unknown type": GOOD_BODY | {"resource_type": "aws_made_up"},
-        "unknown target": GOOD_BODY | {"target_key": "no-such-target"},
         "oversize": GOOD_BODY | {"configuration": {"blob": "a" * 20000}},
     }
     with _client(tmp_path, app_engine, project["login"]) as client:
         for label, body in cases.items():
             response = client.post(url, json=body, headers=_headers(label.replace(" ", "")))
             assert response.status_code == 400, label
+        # M4: an unknown target is 404, the same answer as a hidden one.
+        unknown = client.post(url, json=GOOD_BODY | {"target_key": "no-such-target"}, headers=_headers("unknown"))
+        assert unknown.status_code == 404
+        assert unknown.json() == {"detail": "not found"}
+    with app_engine.connect() as conn:
+        stored = conn.execute(
+            text("SELECT count(*) FROM requests WHERE project_id = :p"), {"p": project["project_id"]}
+        ).scalar_one()
+    assert stored == 0
+
+
+def test_m3_an_account_id_is_refused_in_every_request_field(tmp_path: Path, app_engine: Engine) -> None:
+    """M3: the placeholder account ID is refused in the target key, the resource type, the summary, and a configuration
+    value, key or nested value. Each refusal is a 400 and nothing is stored."""
+    account = "123456789012"  # the documented placeholder, not a real account
+    project = _project(app_engine, "requester")
+    url = f"/api/v1/projects/{project['slug']}/requests"
+    cases = {
+        "target key": GOOD_BODY | {"target_key": account},
+        "summary": GOOD_BODY | {"summary": f"Subnet for account {account}"},
+        "configuration value": GOOD_BODY | {"configuration": {"vpc": account}},
+        "configuration key": GOOD_BODY | {"configuration": {account: "vpc-ref"}},
+        "configuration nested": GOOD_BODY | {"configuration": {"options": {"tags": ["web", {"vpc": account}]}}},
+    }
+    with _client(tmp_path, app_engine, project["login"]) as client:
+        for label, body in cases.items():
+            response = client.post(url, json=body, headers=_headers(label.replace(" ", "")))
+            assert response.status_code == 400, label
+            assert account not in response.text, label  # the refusal never echoes the value
     with app_engine.connect() as conn:
         stored = conn.execute(
             text("SELECT count(*) FROM requests WHERE project_id = :p"), {"p": project["project_id"]}

@@ -20,10 +20,10 @@ from typing import Any
 import pytest
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
-from sqlalchemy import Engine, insert, select
+from sqlalchemy import Engine, insert, select, update
 
 from app.db.inventory import discovery_runs, inventory_items
-from app.db.schema import audit_events
+from app.db.schema import audit_events, targets
 from app.mcp_server import build_mcp
 from app.services.activity import ActivityLog
 from app.services.inventory import AGENT_ITEM_FIELDS
@@ -140,7 +140,8 @@ def test_T_D9_01_a_target_key_from_another_project_is_not_a_hint(
     make_target(app_engine, mine)
     mcp = _mcp(app_engine, tmp_path, source, [mine["slug"]])
 
-    with pytest.raises(ToolError, match="unknown target"):
+    # M4 rule for MCP: an unknown target answers exactly as an out-of-scope one.
+    with pytest.raises(ToolError, match=NOT_IN_SCOPE):
         call_tool(mcp, "get_aws_inventory", project_slug=mine["slug"], target_key=foreign_target["key"])
 
 
@@ -151,8 +152,101 @@ def test_T_D9_01_a_restricted_target_is_not_open_to_the_agent(app_engine: Engine
     _item(app_engine, project, target, "subnet")
     mcp = _mcp(app_engine, tmp_path, source, [project["slug"]])
 
-    with pytest.raises(ToolError, match="not open to agents"):
+    # M4 rule for MCP: a hidden (restricted) target answers exactly as an unknown one.
+    with pytest.raises(ToolError, match=NOT_IN_SCOPE):
         call_tool(mcp, "get_aws_inventory", project_slug=project["slug"], target_key=target["key"])
+
+
+def _denied_target_keys(engine: Engine, project_id: uuid.UUID) -> set[str]:
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(audit_events.c.target_id).where(
+                audit_events.c.project_id == project_id,
+                audit_events.c.action == "access.denied",
+                audit_events.c.target_type == "target",
+            )
+        ).all()
+    return {str(row.target_id) for row in rows}
+
+
+def _set_status(engine: Engine, project: dict[str, Any], key: str, status: str) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            update(targets).where(targets.c.project_id == project["id"], targets.c.key == key).values(status=status)
+        )
+
+
+def _refusal_text(error: ToolError) -> str:
+    return str(error).split(": ", 1)[1]
+
+
+@pytest.mark.parametrize("case", ["hidden", "unknown", "inactive"])
+def test_m4_get_aws_inventory_hidden_unknown_and_inactive_get_one_answer(
+    app_engine: Engine, tmp_path: Path, source: Path, case: str
+) -> None:
+    project = make_project(app_engine)
+    user = make_user(app_engine, project, "requester")
+    visible = make_target(app_engine, project)
+    if case == "hidden":
+        key = make_target(app_engine, project, restricted_to=[(user, "requester")])["key"]
+    elif case == "inactive":
+        key = make_target(app_engine, project)["key"]
+        _set_status(app_engine, project, key, "inactive")
+    else:
+        key = f"no-such-{uid()}"
+    _item(app_engine, project, visible, "subnet")
+    mcp = _mcp(app_engine, tmp_path, source, [project["slug"]])
+
+    with pytest.raises(ToolError) as refused:
+        call_tool(mcp, "get_aws_inventory", project_slug=project["slug"], target_key=key)
+    assert _refusal_text(refused.value) == NOT_IN_SCOPE
+    # Each refusal leaves an access.denied row for the target key (kept, though the call failed).
+    assert key in _denied_target_keys(app_engine, project["id"])
+
+
+def test_m4_get_aws_inventory_a_visible_target_is_still_answered(
+    app_engine: Engine, tmp_path: Path, source: Path
+) -> None:
+    project = make_project(app_engine)
+    target = make_target(app_engine, project)
+    _item(app_engine, project, target, "subnet")
+    mcp = _mcp(app_engine, tmp_path, source, [project["slug"]])
+
+    items = call_tool(mcp, "get_aws_inventory", project_slug=project["slug"], target_key=target["key"])
+    assert len(items) == 1
+
+
+@pytest.mark.parametrize("case", ["hidden", "unknown", "inactive"])
+def test_m4_create_request_from_cursor_hidden_unknown_and_inactive_get_one_answer(
+    app_engine: Engine, tmp_path: Path, source: Path, case: str
+) -> None:
+    project = make_project(app_engine)
+    user = make_user(app_engine, project, "requester")
+    visible = make_target(app_engine, project)
+    if case == "hidden":
+        key = make_target(app_engine, project, restricted_to=[(user, "requester")])["key"]
+    elif case == "inactive":
+        key = make_target(app_engine, project)["key"]
+        _set_status(app_engine, project, key, "inactive")
+    else:
+        key = f"no-such-{uid()}"
+    mcp = _mcp(app_engine, tmp_path, source, [project["slug"]])
+    arguments = {
+        "project_slug": project["slug"],
+        "holder": "agent-m4",
+        "target_key": key,
+        "operation": "create",
+        "resource_type": "aws_subnet",
+        "summary": "Subnet for the web tier",
+        "configuration": {"vpc_id": "vpc-mock-01", "cidr_block": "10.10.4.0/24", "availability_zone": "mock-az-a"},
+        "idempotency_key": f"m4-{uid()}-key",
+    }
+
+    with pytest.raises(ToolError) as refused:
+        call_tool(mcp, "create_request_from_cursor", **arguments)
+    assert _refusal_text(refused.value) == NOT_IN_SCOPE
+    assert key in _denied_target_keys(app_engine, project["id"])
+    assert visible["key"] not in _denied_target_keys(app_engine, project["id"])  # the visible target is not refused
 
 
 # --- T-D9-02: the output is allowlisted ------------------------------------------------------------------------------

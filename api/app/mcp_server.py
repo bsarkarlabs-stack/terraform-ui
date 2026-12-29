@@ -28,7 +28,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from sqlalchemy import Engine, select
 
 from app.db.inventory import RESOURCE_TYPES
-from app.db.schema import projects, target_memberships
+from app.db.schema import projects, target_memberships, targets
 from app.domain.agent_source import DEFAULT_SOURCE, SOURCE_HEADER, mcp_source
 from app.domain.leases import LeaseError
 from app.domain.request_state import RequestState
@@ -42,9 +42,10 @@ from app.services.activity import ActivityLog
 from app.services.agent_enrollment import EnrollmentError, record_refusal, register_session
 from app.services.audit import record as audit_record
 from app.services.inventory import read_inventory_for_agent
+from app.services.mcp_arg_guard import SessionCredentialInArgsError, refuse_session_credential_in_args
 from app.services.project_context import ProjectNotFound, project_context
 from app.services.request_queue import HOLDER_PATTERN, NOT_IN_SCOPE, RequestQueue, ScopeError
-from app.services.requests_db import create_request, cursor_actor, get_request, target_id_for
+from app.services.requests_db import create_request, cursor_actor, get_request
 from app.services.workspace import WorkspaceError
 from app.store.requests import RequestRecord
 
@@ -107,6 +108,14 @@ def _audited(
     def wrap(fn: Callable[..., Any]) -> Callable[..., Any]:
         @functools.wraps(fn)
         def inner(*args: Any, **kwargs: Any) -> Any:
+            # E23 (M8): every argument, at any depth, keys included, is checked before the tool runs. A refused call
+            # is logged without its arguments: request_id or holder may be the credential itself.
+            try:
+                refuse_session_credential_in_args({"args": list(args), "kwargs": kwargs})
+            except SessionCredentialInArgsError as exc:
+                activity.record(tool, None, None, "refused", str(exc))
+                _audit_refusal(engine, tool, None, exc)
+                raise
             request_id = kwargs.get("request_id") or kwargs.get("resource_type") or kwargs.get("project_slug")
             holder = kwargs.get("holder")
             try:
@@ -346,12 +355,9 @@ def build_mcp(
             project_id = conn.execute(select(projects.c.id).where(projects.c.slug == project_slug)).scalar_one_or_none()
             if project_id is None:
                 raise ScopeError(NOT_IN_SCOPE)
-            try:
-                target_uuid = target_id_for(conn, project_id, target_key)
-                restricted = _target_is_restricted(conn, project_id, target_uuid)
-                if restricted:
-                    _audit_agent_denial(conn, project_id, holder, target_key)
-                else:
+            target_uuid = _agent_target(conn, project_id, target_key, holder, "create_request")
+            if target_uuid is not None:
+                try:
                     actor = cursor_actor(conn, project_id, holder)
                     _, code, created = create_request(
                         conn,
@@ -366,10 +372,10 @@ def build_mcp(
                         existing_item_id=item_uuid,
                     )
                     detail = get_request(conn, project_id, code)
-            except HTTPException as exc:
-                raise _to_value_error(exc) from exc
-        if restricted:  # the denial is committed above; the agent is refused now
-            raise ScopeError("Target is not open to agents in this project.")
+                except HTTPException as exc:
+                    raise _to_value_error(exc) from exc
+        if target_uuid is None:  # the denial is committed above; unknown, inactive and hidden look the same
+            raise ScopeError(NOT_IN_SCOPE)
         return {
             "code": code,
             "state": detail["state"],
@@ -393,13 +399,11 @@ def build_mcp(
             project_id = conn.execute(select(projects.c.id).where(projects.c.slug == project_slug)).scalar_one_or_none()
             if project_id is None:
                 raise ScopeError(NOT_IN_SCOPE)
-            try:
-                target_uuid = target_id_for(conn, project_id, target_key)
-            except HTTPException as exc:
-                raise _to_value_error(exc) from exc
-            if _target_is_restricted(conn, project_id, target_uuid):
-                raise ScopeError("Target is not open to agents in this project.")
-            return read_inventory_for_agent(conn, project_id, target_uuid, target_key, resource_type)
+            target_uuid = _agent_target(conn, project_id, target_key, "mcp", "read")
+            if target_uuid is not None:
+                # Returned inside the block, so the transaction commits. Refusals below raise after the audit commit.
+                return read_inventory_for_agent(conn, project_id, target_uuid, target_key, resource_type)
+        raise ScopeError(NOT_IN_SCOPE)  # unknown, inactive and hidden targets: the same answer as an out-of-scope one
 
     @mcp.tool()
     @tool_audit("get_deployment_result")
@@ -479,7 +483,20 @@ def _target_is_restricted(conn: Any, project_id: uuid.UUID, target_uuid: uuid.UU
     )
 
 
-def _audit_agent_denial(conn: Any, project_id: uuid.UUID, holder: str, target_key: str) -> None:
+def _agent_target(conn: Any, project_id: uuid.UUID, target_key: str, actor: str, permission: str) -> uuid.UUID | None:
+    """The active target an agent may use, or None. Agents are never members, so a restricted target is hidden from
+    them. Unknown, inactive and hidden targets return the same None and write the same access.denied row (M4 rule).
+    The caller raises the refusal after the transaction commits, so the audit row is kept."""
+    row = conn.execute(
+        select(targets.c.id, targets.c.status).where(targets.c.project_id == project_id, targets.c.key == target_key)
+    ).first()
+    if row is None or row.status != "active" or _target_is_restricted(conn, project_id, uuid.UUID(str(row.id))):
+        _audit_agent_denial(conn, project_id, actor, target_key, permission)
+        return None
+    return uuid.UUID(str(row.id))
+
+
+def _audit_agent_denial(conn: Any, project_id: uuid.UUID, holder: str, target_key: str, permission: str) -> None:
     audit_record(
         conn,
         project_id=project_id,
@@ -489,20 +506,31 @@ def _audit_agent_denial(conn: Any, project_id: uuid.UUID, holder: str, target_ke
         outcome="denied",
         target_type="target",
         target_id=target_key,
-        detail={"permission": "create_request", "role": "agent"},
+        detail={"permission": permission, "role": "agent"},
     )
 
 
 class BearerTokenGate:
-    """Pure ASGI wrapper: only `Authorization: Bearer <SBE_MCP_TOKEN>` reaches the MCP app."""
+    """Pure ASGI wrapper: only `Authorization: Bearer <SBE_MCP_TOKEN>` reaches the MCP app.
+
+    Only HTTP requests are served. A websocket is closed before it is accepted, and any other client scope is
+    dropped, so no connection type can skip the token check (M7). The lifespan scope is the server's own startup
+    and shutdown signal, not a client connection, so it is passed through unchanged."""
 
     def __init__(self, app: ASGIApp, expected_token: str | None) -> None:
         self._app = app
         self._expected = expected_token
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":
+        scope_type = scope["type"]
+        if scope_type == "lifespan":
             await self._app(scope, receive, send)
+            return
+        if scope_type == "websocket":
+            await send({"type": "websocket.close", "code": 1008})  # policy violation: the endpoint has no socket
+            return
+        if scope_type != "http":  # any other client scope has no token rule: refused as unauthenticated
+            await _send_401(send)
             return
         expected = self._expected
         if not expected or not _bearer_matches(scope, expected):

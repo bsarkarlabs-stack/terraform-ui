@@ -15,8 +15,14 @@ from app.auth.identity import runtime_engine
 from app.auth.rbac import ProjectContext, require_project, target_allowed, visible_target_ids
 from app.db.schema import code_revisions, requests
 from app.domain.secret_check import contains_secret
-from app.services.inventory import ModifyReferenceError
-from app.services.requests_db import create_request, dashboard_actor, get_request, list_requests, target_id_for
+from app.services.inventory import ModifyReferenceError, refuse_hidden_target, visible_active_target_id
+from app.services.requests_db import (
+    check_account_ids,
+    create_request,
+    dashboard_actor,
+    get_request,
+    list_requests,
+)
 from app.services.workspace import DIFFS_FOLDER
 
 router = APIRouter(prefix="/api/v1/projects/{slug}/requests", tags=["requests"])
@@ -151,14 +157,21 @@ def create(
     idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=128)],
     ctx: ProjectContext = Depends(require_project("create_request")),
 ) -> dict[str, Any]:
+    # M3: input is refused first, before any target lookup, so an account ID is a 400 whatever the target.
+    check_account_ids(body.target_key, body.resource_type, body.summary, body.configuration)
     # A refused inventory reference is raised outside the transaction block, so the request is rolled back with it.
+    outcome = "created"
     try:
         with runtime_engine(request).begin() as conn:
-            target_uuid = target_id_for(conn, ctx.project_id, body.target_key)
-            if not target_allowed(conn, ctx, target_uuid, "create_request", body.target_key):
-                allowed = False
+            # Visibility first (B.2): an unknown, inactive or hidden target is 404, whatever the role. Only a visible
+            # target can answer 403, and only when the role lacks create_request on it.
+            target_uuid = visible_active_target_id(conn, ctx, body.target_key)
+            if target_uuid is None:
+                refuse_hidden_target(conn, ctx, body.target_key, "create_request")
+                outcome = "not_found"
+            elif not target_allowed(conn, ctx, target_uuid, "create_request", body.target_key):
+                outcome = "denied"
             else:
-                allowed = True
                 _, code, created = create_request(
                     conn,
                     project_id=ctx.project_id,
@@ -177,7 +190,10 @@ def create(
         # An item without an observed run is a conflict (409), never a server error.
         status = {"not_found": 404, "no_observed_run": 409}.get(refused.code, 400)
         raise HTTPException(status_code=status, detail=str(refused)) from refused
-    if not allowed:  # the denial is already committed above
+    # The audit row of a refusal is committed above; only the answer is decided here.
+    if outcome == "not_found":
+        raise HTTPException(status_code=404, detail="not found")
+    if outcome == "denied":
         raise HTTPException(status_code=403, detail="not allowed on this target")
     if not created:
         response.status_code = 200  # idempotent replay: the same request, not a new one

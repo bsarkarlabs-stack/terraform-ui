@@ -79,12 +79,38 @@ def test_t_b2_11_restricted_target_refuses_a_project_member_who_is_not_on_it(
     restricted = make_target(app_engine, project, restricted_to=[(admin, "requester")])
 
     client = _client(tmp_path, app_engine, requester["login"])
+    # M4: a restricted target the caller is not on is hidden, so it answers 404 like an unknown target (no leak).
     refused = _post(client, project["slug"], restricted["key"], "b211-key-restricted")
-    assert refused.status_code == 403
+    assert refused.status_code == 404
     assert restricted["key"] in _denials(app_engine, requester["login"])  # the denial is committed, not rolled back
 
     allowed = _post(client, project["slug"], open_target["key"], "b211-key-open")
     assert allowed.status_code == 201
+
+
+def test_m4_a_hidden_target_and_an_unknown_target_get_the_same_answer(app_engine: Engine, tmp_path: Path) -> None:
+    project = make_project(app_engine)
+    admin = make_user(app_engine, project, "admin")
+    requester = make_user(app_engine, project, "requester")
+    restricted = make_target(app_engine, project, restricted_to=[(admin, "requester")])
+
+    client = _client(tmp_path, app_engine, requester["login"])
+    hidden = _post(client, project["slug"], restricted["key"], "m4-key-hidden")
+    unknown = _post(client, project["slug"], "no-such-target", "m4-key-unknown")
+    assert hidden.status_code == unknown.status_code == 404
+    assert hidden.json() == unknown.json() == {"detail": "not found"}
+    # Both refusals are audited, so the audit trail does not tell the two cases apart either.
+    assert restricted["key"] in _denials(app_engine, requester["login"])
+    assert "no-such-target" in _denials(app_engine, requester["login"])
+
+
+def test_m4_a_viewer_on_a_visible_target_still_gets_403(app_engine: Engine, tmp_path: Path) -> None:
+    project = make_project(app_engine)
+    requester = make_user(app_engine, project, "requester")
+    target = make_target(app_engine, project, restricted_to=[(requester, "viewer")])
+
+    client = _client(tmp_path, app_engine, requester["login"])
+    assert _post(client, project["slug"], target["key"], "m4-key-viewer").status_code == 403
 
 
 def test_t_b2_12_target_role_is_checked_not_only_project_role(app_engine: Engine, tmp_path: Path) -> None:
