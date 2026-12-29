@@ -275,6 +275,6 @@ def test_combine_keeps_every_refusal_in_order() -> None:
 
 
 def test_reason_codes_are_stable_strings() -> None:
-    assert RefusalReason.LOCK_FILE_MISSING == "lock-file-missing"
-    assert RefusalReason.MODULE_SOURCE_NOT_ALLOWED == "module-source-not-allowed"
-    assert RefusalReason.PROVIDER_VERSION_NOT_PINNED == "provider-version-not-pinned"
+    assert RefusalReason.LOCK_FILE_MISSING.value == "lock-file-missing"
+    assert RefusalReason.MODULE_SOURCE_NOT_ALLOWED.value == "module-source-not-allowed"
+    assert RefusalReason.PROVIDER_VERSION_NOT_PINNED.value == "provider-version-not-pinned"
