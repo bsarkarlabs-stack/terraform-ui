@@ -1,12 +1,19 @@
-"""Stage E: agent session credentials, session expiry and revocation, and enrollment codes (phase 02e).
+"""Stage E (E.0 E0-4): agent session credential digest.
 
-Revision ID: 0006_stage_e
+Revision ID: 0006_stage_e_cursor
 Revises: 0005_stage_e_cursor
 
-Mirrors app/db/schema.py. A session opened by registration gets a SHA-256 credential digest (the plain value is shown
-once and never stored), an expiry and, when an admin revokes it, a revoked_reason. Enrollment codes are single-use,
-project-bound and stored as digests only. Sessions created by claims in Stage B keep a NULL digest and cannot pass
-the session check. Only the owner role runs migrations.
+Adds to agent_sessions: credential_digest (String(64), nullable), a partial unique index on it (only rows that have a
+digest are indexed) and the check constraint ck_agent_sessions_digest (a digest is NULL or exactly 64 characters).
+A session opened by registration gets a SHA-256 digest of its credential. The plain value is shown once and never
+stored. Sessions created by claims in Stage B keep a NULL digest and cannot pass the session check.
+
+Not in this revision: agent_enrollments, agent_sessions.expires_at, agent_sessions.revoked_at and
+agent_sessions.revoked_reason. Revision 0005_stage_e_cursor already creates or adds them, so this revision does not
+add them again.
+
+Downgrade: drops the index, the check constraint and the credential_digest column. The digests are lost. Only the owner
+role runs migrations.
 """
 
 from __future__ import annotations
@@ -16,66 +23,32 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0006_stage_e"
+revision: str = "0006_stage_e_cursor"
 down_revision: str | None = "0005_stage_e_cursor"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+DIGEST_CHECK = "ck_agent_sessions_digest"
+CREDENTIAL_INDEX = "uq_agent_sessions_credential"
+
 
 def upgrade() -> None:
     op.add_column("agent_sessions", sa.Column("credential_digest", sa.String(64), nullable=True))
-    op.add_column("agent_sessions", sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True))
-    op.add_column("agent_sessions", sa.Column("revoked_reason", sa.String(64), nullable=True))
     op.create_check_constraint(
-        "ck_agent_sessions_digest",
+        DIGEST_CHECK,
         "agent_sessions",
         "credential_digest IS NULL OR char_length(credential_digest) = 64",
     )
-    op.create_check_constraint(
-        "ck_agent_sessions_revoked_closed",
-        "agent_sessions",
-        "revoked_reason IS NULL OR status = 'closed'",
-    )
     op.create_index(
-        "uq_agent_sessions_credential",
+        CREDENTIAL_INDEX,
         "agent_sessions",
         ["credential_digest"],
         unique=True,
         postgresql_where=sa.text("credential_digest IS NOT NULL"),
     )
-    op.create_table(
-        "agent_enrollment_codes",
-        sa.Column("id", sa.Uuid(), primary_key=True, server_default=sa.text("gen_random_uuid()")),
-        sa.Column("project_id", sa.Uuid(), sa.ForeignKey("projects.id"), nullable=False),
-        sa.Column("code_digest", sa.String(64), nullable=False),
-        sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("used_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("created_by_user_id", sa.Uuid(), sa.ForeignKey("users.id"), nullable=True),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
-        sa.UniqueConstraint("code_digest", name="uq_agent_enrollment_digest"),
-        sa.CheckConstraint("char_length(code_digest) = 64", name="ck_agent_enrollment_digest_len"),
-    )
-    # Runtime role grants, skipped when the role does not exist (bare test database), as in 0004.
-    # Enrollment codes are read, created and marked used. They are never deleted by the runtime role.
-    op.execute(
-        """
-        DO $$
-        BEGIN
-          IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sbe_app') THEN
-            GRANT SELECT, INSERT, UPDATE ON agent_enrollment_codes TO sbe_app;
-          END IF;
-        END
-        $$;
-        """
-    )
 
 
 def downgrade() -> None:
-    # Session credentials and enrollment codes cannot be kept in the Stage D shape. The table goes first.
-    op.drop_table("agent_enrollment_codes")
-    op.drop_index("uq_agent_sessions_credential", table_name="agent_sessions")
-    op.drop_constraint("ck_agent_sessions_revoked_closed", "agent_sessions", type_="check")
-    op.drop_constraint("ck_agent_sessions_digest", "agent_sessions", type_="check")
-    op.drop_column("agent_sessions", "revoked_reason")
-    op.drop_column("agent_sessions", "expires_at")
+    op.drop_index(CREDENTIAL_INDEX, table_name="agent_sessions")
+    op.drop_constraint(DIGEST_CHECK, "agent_sessions", type_="check")
     op.drop_column("agent_sessions", "credential_digest")
