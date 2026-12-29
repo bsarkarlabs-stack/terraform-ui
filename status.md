@@ -1,9 +1,9 @@
 # Status: SBE AI Terraform Platform
 
-Last updated: 2026-12-29. Stage B backend implemented on PostgreSQL 16. All Stage B acceptance tests pass: 188 pytest in the Compose `tests` container; ruff and mypy strict clean. Not pushed: owner review first.
+Last updated: 2026-12-29 (Tech Lead, after the 03:41 audit). Stage B accepted by the owner for the local pilot. Stage C is in closure. Stage D runs in parallel with Stage C closure on the owner's instruction (see decisions.md, 29 Dec). Local `main` is at `20359a1`. Nothing after `cd00e4a` is pushed: owner authorisation is needed first.
 Repo: https://github.com/bsarkarlabs-stack/terraform-ui (private, `main`)
 Latest pushed commit: `cd00e4a` (Stage A review fixes). Stage A accepted by the owner.
-Current work: Stage B (backend foundation). Plan: [.claude/tasks/02b-stage-b-backend.md](.claude/tasks/02b-stage-b-backend.md). Architecture: section 17 of [SBE_AI_Terraform_Platform_Architecture.md](SBE_AI_Terraform_Platform_Architecture.md).
+Current work: Stage C closure (T-C11/T-C12 fix, sbe-e2e acceptance run, QA) and Stage D (D.7 API, D.10 web), in parallel. Plan: [.claude/tasks/02b-stage-b-backend.md](.claude/tasks/02b-stage-b-backend.md). Architecture: section 17 of [SBE_AI_Terraform_Platform_Architecture.md](SBE_AI_Terraform_Platform_Architecture.md).
 
 ## How this file is used
 
@@ -129,7 +129,7 @@ Plan: [.claude/tasks/02b-stage-b-backend.md](.claude/tasks/02b-stage-b-backend.m
 | B.1 Database | Done (local verification; not pushed) | Migration `0002_stage_b_schema` (19 tables, composite FKs, CHECKs, partial unique indexes, append-only triggers, runtime grants for `sbe_app`). Demo seed `app/seed.py` (local only, idempotent). Tests on PostgreSQL 16: T-B1-01 cross-project FK, T-B1-02 idempotency and open-input uniqueness, T-B1-03 append-only (owner blocked by trigger, runtime role by privilege), T-B1-04 runtime role has no DDL or DELETE, T-B1-05 migration round-trip, T-B1-06 CHECK constraints, plus one-open-job, one-active-attempt, one-active-lease and unique-epoch tests, seed idempotency. Full API suite 126 pytest passed; ruff clean; mypy strict clean. Stack rebuilt: migrate exit 0, api healthy | Done |
 | Stage C plan | Done (plan only, with owner additions A1 to A10) | [.claude/tasks/02c-stage-c-frontend-integration.md](.claude/tasks/02c-stage-c-frontend-integration.md): page-by-page target, tasks C.0 to C.10, tests T-C1 to T-C18, owner additions, dependencies, stop rules | Not started; starts after Stage B acceptance |
 | Roadmap (owner, 28 Dec) | Done | Architecture section 17.13: stages B, C, D (AWS discovery and inventory), F (validation and local branch), G and H later with owner approval. Security hardening runs through all stages | Documentation |
-| Stage D plan | Done (documentation only) | [.claude/tasks/02d-stage-d-aws-discovery-inventory.md](.claude/tasks/02d-stage-d-aws-discovery-inventory.md): read-only Boto3 discovery, Terraform source discovery, unified inventory and reconciliation, selectors, modify from existing resources, background sync and SSE, MCP tools | Not started; starts after Stage C acceptance |
+| Stage D plan | Done (documentation only) | [.claude/tasks/02d-stage-d-aws-discovery-inventory.md](.claude/tasks/02d-stage-d-aws-discovery-inventory.md): read-only Boto3 discovery, Terraform source discovery, unified inventory and reconciliation, selectors, modify from existing resources, background sync and SSE, MCP tools | In progress, parallel with Stage C closure (owner, 29 Dec). D.1 to D.6, D.8 and D.9 merged to local `main`; D.7 and D.10 active; D.11 testing summary not started. Stage D acceptance waits for Stage C acceptance |
 | Stage E plan | Done (documentation only, owner corrections 1 to 9 added) | [.claude/tasks/02e-stage-e-cursor-integration.md](.claude/tasks/02e-stage-e-cursor-integration.md): tasks E.0 to E.21 with tests T-E1 to T-E21. E.21 adds the official HashiCorp Terraform MCP as a second server (self-hosted Docker, public registry tools only, HCP Terraform off, no provider or module version changes). Covers enrollment and revocation, workspace path mapping and base commit, sanitized single-commit workspace, no per-diff owner approval, `renew_lease` with fencing, structured validation feedback (stub), history preservation, subnet, EC2 and security-group scenarios, execution status. Migration `0005_stage_e_cursor` (renumbered from `0004`; see decisions.md, 29 Dec). Real Cursor tests stay pending for owner setup | Not started; starts after Stage D acceptance |
 | Stage F plan | Done (documentation only) | [.claude/tasks/02f-stage-f-validation-and-local-branch.md](.claude/tasks/02f-stage-f-validation-and-local-branch.md): tasks F.1 to F.13 with test IDs T-F1 to T-F13 (static checks, context detection, trusted sources and lock, tflint plus one IaC scanner against the baseline, environment config without secrets, structured MCP errors, retry limits, advisory-lock concurrency, base verification, idempotent branch, SSE progress, restart recovery, isolated validator). Complete acceptance requires Stage E real Cursor tests. Plan, approval and apply stay in Stage G. Flow follows the owner diagram ([docs/design/stage-f-flow.png](docs/design/stage-f-flow.png), architecture 17.14) | Not started; F.1 to F.4 may start after Stage E simulated tests pass |
 | Roadmap A to J | Done (documentation only) | [SBE_AI_Terraform_Platform_Architecture.md](SBE_AI_Terraform_Platform_Architecture.md) section 17.13: full sequence A → B → C → D → E → F → G → H → J, gate I before real AWS or GitHub use; acceptance rule "built, awaiting real test" for connection-dependent work | Owner review |
@@ -140,25 +140,50 @@ Plan: [.claude/tasks/02b-stage-b-backend.md](.claude/tasks/02b-stage-b-backend.m
 | B.6 Reliability | Done (simulated restart and expiry; no real Cursor) | Background lease sweep every `SBE_SWEEP_SECONDS`, with a first pass at startup. Expired claims go back to Pending (or FAILED at the retry limit, `SBE_MAX_ATTEMPTS`, default 3). Heartbeat timeout (`SBE_HEARTBEAT_TIMEOUT_SECONDS`, default 120) marks the session lost but keeps the claim until lease expiry. Orphan clone folders without a live claim are removed by the sweep. Restart keeps the claim, and submit still works afterwards. Heartbeat does not extend the lease (renewal is Stage E.16). Concurrent sweepers: the state is written before the clone is removed, and a sweeper that loses the compare-and-set skips the request (no crash, no deleted clone). Limitation: the lock that serializes claim, submit, status and sweep is per process; across several API processes the store's compare-and-set and lease fencing decide, and the clone removal can still race a claim in another process. The pilot runs one API process | T-B4-02, T-B4-05, T-B6-04..11 pass |
 | B.7 Live sync (SSE) | Backend done; web not connected | `GET /api/v1/projects/{slug}/events/stream`: project-scoped (member read permission), replay after `Last-Event-ID` from the persistent `platform_events` table, keep-alive comments, bad cursor 400. Events written today: created, claimed, attempt started, released, lease expired, diff submitted. Progress and retry events come with B.5 and B.6. The web proxy and dashboard update are Stage C | T-B7-01..04 pass; live curl check returned 200 `text/event-stream` |
 | B.8 Security and audit | Done for Stage B scope | `audit_events` is append-only (trigger, runtime role has no UPDATE or DELETE). Audit rows are written in the same transaction as the state change for claim, lease expiry, release, fail, submit (new revision) and request create, plus denials and refused MCP calls. A test forces the audit insert to fail and checks that the state change rolls back (T-B8-03). Payloads are allowlisted. Secrets are rejected at input and never stored (lease digest only) | T-B1-03, T-B2-05, T-B2-09, T-B3-06, T-B8-01..03, T-B5 refusals pass |
-| B.9 Testing on PostgreSQL | Done | Full suite runs in the Compose `tests` container against PostgreSQL 16 as the runtime role: 188 passed, with ruff format and lint clean and mypy strict clean (46 files). Covered: project and target isolation, concurrent claim with one winner, lease expiry, stale and superseded tokens, retries, restart recovery, SSE replay. Live SSE reconnect is tested over a real uvicorn server (T-B7-05: missed events once after reconnect, then live push without refresh). Sweep concurrency is tested with two sweepers on PostgreSQL (T-B6-10, T-B6-11). Demo-seed and persistent-mode safeguards are tested (test_seed, test_store_mode). Real Cursor tests stay in Stage E | 188 passed |
+| B.9 Testing on PostgreSQL | Done (owner accepted Stage B for the local pilot) | Full suite runs in the Compose `tests` container against PostgreSQL 16 as the runtime role: 188 passed, with ruff format and lint clean and mypy strict clean (46 files). Covered: project and target isolation, concurrent claim with one winner, lease expiry, stale and superseded tokens, retries, restart recovery, SSE replay. Live SSE reconnect is tested over a real uvicorn server (T-B7-05: missed events once after reconnect, then live push without refresh). Sweep concurrency is tested with two sweepers on PostgreSQL (T-B6-10, T-B6-11). Demo-seed and persistent-mode safeguards are tested (test_seed, test_store_mode). Real Cursor tests stay in Stage E | 188 passed |
 
-**Stage C (in progress, not pushed):**
+**Stage C (closure in progress, not pushed). Implementation is complete; the table below is partly out of date and is refreshed at closure.**
+
+Closure state at 29 Dec, 03:41 onward:
+- Merged: bug fixes BUG-1 to BUG-3 and LEASE-1 (`68ad890`), lease follow-up and memory-store parity (`a1cf52f`), permanent mobile project (`87d4913`).
+- Fresh browser run on the `sbe-platform` stack (pages and flow specs, desktop and mobile): 28 passed, 1 failed. The failure is real: `/catalog` scrolls sideways at 390 px (T-C11/T-C12). Developer-01 is fixing it.
+- Acceptance specs (T-C4, T-C5, T-C7, T-C8, T-C9) were run on `sbe-platform` by mistake. They need the `sbe-e2e` stack. Those 14 results are obsolete and do not count.
+- Still open: the 10 skipped e2e tests on `sbe-e2e`, the final regression on `20359a1` (running), the QA verification, and the Stage C closure record.
+- The 2 host contract tests passed earlier (2 of 2).
+
 
 | Sub-stage | Status | What is done | Tests / evidence |
 |---|---|---|---|
 | C.0 Contracts | Done (C0-1); C0-2 types done, contract test not yet; C0-3 not needed yet | [docs/design/api-contract.md](docs/design/api-contract.md): every endpoint the web uses, existing and missing, with status codes. Decision: keep FastAPI `{detail}` error shape, web never shows it (plan had `{error, message}`; recorded as provisional) | Doc review |
 | C.1 Server data layer | Done | `web/lib/api/client.ts` (server-only, timeout, no-store, status to state mapping, raw API text never returned, path segments encoded), `types.ts` (hand-written), `projects.ts`, `requests.ts`, `audit-and-connections.ts`. No page imports them yet | 15 Vitest tests in `client.test.ts`; lint and tsc clean |
-| C.2 Projects | Blocked on owner | C2-1 and C2-2 use `listProjects` and `getProject` (next). C2-3 create project and C2-4 settings save: settings needs `PATCH` (to add), create needs an owner decision | Stop point, see below |
-| C.3 Connections | Not started | Needs `POST` endpoints for AWS account and repository references | |
-| C.4 to C.10 | Not started | | |
+| C.2 Projects | Done on merged main (owner decisions received 29 Dec) | C2-1 and C2-2 use `listProjects` and `getProject` (next). C2-3 create project and C2-4 settings save: settings needs `PATCH` (to add), create needs an owner decision | Stop point, see below |
+| C.3 to C.10 | Implementation complete on merged main (developer-01). Closure open, see the list above | Connections, requests, diffs, SSE, audit, RBAC and the mobile project. Row-level detail to be refreshed at closure | Targeted acceptance passed on the rebuilt stack; full closure run pending |
 
-**Stop points for the owner (security-sensitive, per the Stage C plan):**
+**Stop points (answered by the owner on 29 Dec; see decisions.md and the approved RBAC rules):**
 1. Who may create projects (C2-3). Proposed default: admin role only, in the local test phase.
 2. Who may add members and what roles they can give (C7-2). Proposed default: admin only, roles from the fixed list, no self-add.
 
 **Limitations today:** the dashboard does not yet read the API or the SSE stream (Stage C). Heartbeat does not extend a lease, so long runs need Stage E.16 renewal. Real Cursor connection is not configured (Stage E). The Terraform MCP (HashiCorp) is planned in Stage E.21 and not set up yet. Demo seed: `req-0101` was claimed and submitted during an earlier MCP check, so it shows CodeReady. `req-0202` and `req-0303` are still Pending. `req-0303` is the security-group demo for the Cursor test.
 
 **Blockers:** none for the remaining local work. Production login, company identity provider and real Cursor setup stay with the owner (see docs/decisions.md). The owner review of Stage B happens before any push.
+
+**Stage D (in progress, parallel with Stage C closure, not pushed):**
+
+| Task | Status | Checkpoint | Evidence |
+|---|---|---|---|
+| D.1 AWS discovery config | Merged | `66506da` | Host gates pass |
+| D.2 AWS discovery (explicit allowlist of EC2 and IAM operations) | Merged | `66506da` | 210 unit tests at merge; sensitive reads refused |
+| D.3 Terraform source discovery (python-hcl2 8.3.0, lark 1.3.1) | Merged | `172bd88` | Unit tests |
+| D.4 Reconciliation (three status fields, verified identity) | Merged | `af33860` | 31 reconcile tests in the regression |
+| D.5 Inventory API (migration `0004_discovery`) | Merged | `b390256` | 375 passed at this merge |
+| D.6 Dynamic selectors | Merged | `80d738f` | Route checks membership and target visibility |
+| D.8 Background sync and SSE event type (migration `0004a`) | Merged | `c679cf3`; wiring `20359a1` | 391 passed on developer-02's PostgreSQL run |
+| D.9 MCP `get_aws_inventory` and `get_project_context` | Merged | `c679cf3` | 397 passed on developer-02's PostgreSQL run |
+| D.7 Modify from inventory (API only) | Active, developer-02 (from 03:41) | | |
+| D.10 Stage D web (selectors, status, live refresh) | Active, developer-01 (from 03:25). Must rebase onto `20359a1` | | |
+| D.11 Testing summary | Not started | | |
+
+Full PostgreSQL regression on `20359a1`: **402 passed, 12 skipped** (330.9 s, 29 Dec). Earlier merged state `af33860`: 362 passed, 8 skipped. `b390256`: 375 passed, 12 skipped.
 
 ## Current work: MCP server for Cursor (test loop)
 

@@ -139,6 +139,7 @@ The owner states that the personal Cursor setup is approved for this use, and th
 | 2026-12-28 | Two database roles only: `sbe_owner` (migrations) and `sbe_app` (API) | Owner: separate roles from local development onward; worker role removed with the worker service |
 | 2026-12-28 | SSE uses polling of `event_history` (1 second) | LISTEN/NOTIFY can replace it without changing the event contract |
 | 2026-12-28 | Legacy mock-registry endpoints require authentication and stay until the registry moves into the database | Keeps Stage B small |
+| 2026-12-29 | Stage D backend and web development runs in parallel with Stage C closure (owner instruction: keep both developers on Stage D). Stage D acceptance and the Stage E start stay gated on Stage C acceptance passing (T-C4, T-C5, T-C7, T-C8, T-C9, T-C11/T-C12, and the 10 skipped e2e tests on the sbe-e2e stack) | Confirmed by the owner on 29 Dec (credential-independent Stage D work may run before Stage C acceptance closes). Stage D acceptance and Stage E still wait for Stage C acceptance. Recorded after the 03:41 audit flagged the gate |
 
 ## Single API process and the multi-process limitation (owner, 29 Dec 2026)
 

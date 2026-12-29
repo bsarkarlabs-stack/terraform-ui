@@ -1,6 +1,6 @@
 # Phase 02d: Stage D AWS discovery, Terraform source discovery and unified inventory (plan)
 
-Status: **planned, not started.** Starts automatically after Stage C acceptance tests pass (owner instruction, 28 Dec 2026).
+Status: **in progress.** Starts automatically after Stage C acceptance tests pass (owner instruction, 28 Dec 2026). On 29 Dec 2026 the owner directed that Stage D development runs in parallel with Stage C closure (see [decisions.md](../../docs/decisions.md)). Stage D acceptance still waits for Stage C acceptance.
 Depends on: Stage C (phase [02c](02c-stage-c-frontend-integration.md)).
 Replaces: the earlier Stage D draft (validation and local branch). Those tasks moved to Stage F ([02f](02f-stage-f-validation-and-local-branch.md)).
 Source: architecture section 17.13 (revised roadmap).
