@@ -1,7 +1,9 @@
 ﻿import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DefinitionList, EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
+import { listAgents } from "@/lib/api/audit-and-connections";
 import { getProject, listTargets } from "@/lib/api/projects";
+import { BACKGROUND_NOT_CONFIGURED, connectionBadgeClass, connectionLabel, executionLabel } from "@/lib/agent-status";
 
 type Params = Promise<{ id: string }>;
 
@@ -15,7 +17,7 @@ export default async function ProjectOverviewPage({ params }: { params: Params }
     if (project.kind === "not_found" || project.kind === "forbidden") notFound();
     return <ErrorState title="This project could not be loaded. Try again in a moment." />;
   }
-  const targets = await listTargets(id);
+  const [targets, agents] = await Promise.all([listTargets(id), listAgents(project.data.slug)]);
   const slug = encodeURIComponent(project.data.slug);
 
   return (
@@ -74,6 +76,42 @@ export default async function ProjectOverviewPage({ params }: { params: Params }
           </table>
         </TableWrap>
       )}
+
+      <h2>Cursor agents</h2>
+      {!agents.ok ? (
+        <ErrorState title="Agent status could not be loaded. Try again in a moment." />
+      ) : agents.data.length === 0 ? (
+        <EmptyState title="No agent has registered yet">
+          Manual Cursor IDE work registers an agent when it first calls the platform.
+        </EmptyState>
+      ) : (
+        <TableWrap caption="Cursor agents for this project">
+          <table>
+            <thead>
+              <tr>
+                <th>Agent</th>
+                <th>Execution</th>
+                <th>Connection</th>
+              </tr>
+            </thead>
+            <tbody>
+              {agents.data.map((a) => {
+                const connection = connectionLabel(a);
+                return (
+                  <tr key={a.name}>
+                    <td>{a.name}</td>
+                    <td>{executionLabel(a.execution_mode)}</td>
+                    <td>
+                      <span className={connectionBadgeClass(connection)}>{connection}</span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </TableWrap>
+      )}
+      <p className="hint">Background execution: {BACKGROUND_NOT_CONFIGURED}. Background agents are a later stage.</p>
     </>
   );
 }

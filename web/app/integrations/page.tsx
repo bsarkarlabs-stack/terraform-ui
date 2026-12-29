@@ -1,6 +1,7 @@
 import { Streamed } from "@/components/Streamed";
 import { UnknownOrForbidden } from "@/components/ApiStates";
 import { EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
+import { connectionBadgeClass, connectionLabel, executionLabel } from "@/lib/agent-status";
 import { getConnections, listAgents } from "@/lib/api/audit-and-connections";
 import { resolveProject } from "@/lib/project-session";
 
@@ -58,19 +59,20 @@ async function IntegrationsContent({ searchParams }: { searchParams: SearchParam
               </tr>
             </thead>
             <tbody>
-              {agents.data.map((a) => (
-                <tr key={a.name}>
-                  <td>{a.name}</td>
-                  <td>{a.execution_mode === "manual" ? "Manual Cursor IDE" : a.execution_mode}</td>
-                  <td>{a.session_status}</td>
-                  <td>{a.last_heartbeat_at}</td>
-                  <td>
-                    <span className={`badge ${a.heartbeat_fresh ? "good" : "neutral"}`}>
-                      {a.heartbeat_fresh ? "Connected" : "Disconnected"}
-                    </span>
-                  </td>
-                </tr>
-              ))}
+              {agents.data.map((a) => {
+                const connection = connectionLabel(a);
+                return (
+                  <tr key={a.name}>
+                    <td>{a.name}</td>
+                    <td>{executionLabel(a.execution_mode)}</td>
+                    <td>{a.session_status}</td>
+                    <td>{a.last_heartbeat_at}</td>
+                    <td>
+                      <span className={connectionBadgeClass(connection)}>{connection}</span>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </TableWrap>
