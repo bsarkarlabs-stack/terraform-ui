@@ -41,6 +41,7 @@ from app.db.schema import (
 from app.domain.secret_check import contains_secret
 from app.registry.catalog_policy import BLOCKED_PREFIXES, ENABLED
 from app.services.audit import record
+from app.services.inventory import record_modify_reference
 
 SCOPE = "request.create"
 MAX_CONFIG_BYTES = 16384
@@ -154,20 +155,29 @@ def create_request(
     resource_type: str,
     summary: str,
     configuration: dict[str, Any],
+    existing_item_id: uuid.UUID | None = None,
 ) -> tuple[uuid.UUID, str, bool]:
-    """Returns (request id, request code, created). created is False for an idempotent replay."""
+    """Returns (request id, request code, created). created is False for an idempotent replay.
+
+    existing_item_id (D.7) names an inventory item of this project and target for a modify request. It is stored in
+    the same transaction as the request; a refused reference raises ModifyReferenceError and nothing is written.
+    """
     check_resource_type(resource_type)
     check_configuration(configuration)
     configuration = prepare_configuration(operation, resource_type, configuration)
     target_uuid = target_id_for(conn, project_id, target_key)
+    if existing_item_id is not None and operation != "modify":
+        raise HTTPException(status_code=400, detail="only a modify request can reference an inventory item")
 
-    payload = {
+    payload: dict[str, Any] = {
         "target": target_key,
         "operation": operation,
         "resource_type": resource_type,
         "summary": summary,
         "configuration": configuration,
     }
+    if existing_item_id is not None:  # added only when given, so earlier idempotency hashes stay the same
+        payload["existing_item_id"] = str(existing_item_id)
     digest = input_hash(payload)
     existing = conn.execute(
         select(idempotency_records.c.request_hash, idempotency_records.c.result_request_id).where(
@@ -210,6 +220,8 @@ def create_request(
             raise HTTPException(status_code=409, detail="an identical request is already open for this target") from exc
         raise
 
+    if existing_item_id is not None:
+        record_modify_reference(conn, project_id, request_id, existing_item_id)
     conn.execute(
         insert(jobs).values(project_id=project_id, request_id=request_id, execution_mode="manual_ide", status="queued")
     )

@@ -3,6 +3,7 @@ on a target go through the target-level check (B.2)."""
 
 from __future__ import annotations
 
+import uuid
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -14,6 +15,7 @@ from app.auth.identity import runtime_engine
 from app.auth.rbac import ProjectContext, require_project, target_allowed, visible_target_ids
 from app.db.schema import code_revisions, requests
 from app.domain.secret_check import contains_secret
+from app.services.inventory import ModifyReferenceError
 from app.services.requests_db import create_request, dashboard_actor, get_request, list_requests, target_id_for
 from app.services.workspace import DIFFS_FOLDER
 
@@ -26,6 +28,9 @@ class CreateRequestIn(BaseModel):
     resource_type: str = Field(min_length=3, max_length=128)
     summary: str = Field(min_length=3, max_length=200)
     configuration: dict[str, Any] = Field(default_factory=dict)
+    # D.7: a modify request may name an inventory item of this project and target. Optional, so the Stage C
+    # typed-reference path (C4-5) still works when it is absent.
+    existing_item_id: uuid.UUID | None = None
 
 
 class RequestOut(BaseModel):
@@ -146,24 +151,31 @@ def create(
     idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=128)],
     ctx: ProjectContext = Depends(require_project("create_request")),
 ) -> dict[str, Any]:
-    with runtime_engine(request).begin() as conn:
-        target_uuid = target_id_for(conn, ctx.project_id, body.target_key)
-        if not target_allowed(conn, ctx, target_uuid, "create_request", body.target_key):
-            allowed = False
-        else:
-            allowed = True
-            _, code, created = create_request(
-                conn,
-                project_id=ctx.project_id,
-                actor=dashboard_actor(ctx.identity),
-                idempotency_key=idempotency_key,
-                target_key=body.target_key,
-                operation=body.operation,
-                resource_type=body.resource_type,
-                summary=body.summary,
-                configuration=body.configuration,
-            )
-            detail = get_request(conn, ctx.project_id, code, visible_target_ids(conn, ctx, "read"))
+    # A refused inventory reference is raised outside the transaction block, so the request is rolled back with it.
+    try:
+        with runtime_engine(request).begin() as conn:
+            target_uuid = target_id_for(conn, ctx.project_id, body.target_key)
+            if not target_allowed(conn, ctx, target_uuid, "create_request", body.target_key):
+                allowed = False
+            else:
+                allowed = True
+                _, code, created = create_request(
+                    conn,
+                    project_id=ctx.project_id,
+                    actor=dashboard_actor(ctx.identity),
+                    idempotency_key=idempotency_key,
+                    target_key=body.target_key,
+                    operation=body.operation,
+                    resource_type=body.resource_type,
+                    summary=body.summary,
+                    configuration=body.configuration,
+                    existing_item_id=body.existing_item_id,
+                )
+                detail = get_request(conn, ctx.project_id, code, visible_target_ids(conn, ctx, "read"))
+    except ModifyReferenceError as refused:
+        # Foreign-project and unknown items share the not_found code and message, so they cannot be told apart.
+        status = 404 if refused.code == "not_found" else 400
+        raise HTTPException(status_code=status, detail=str(refused)) from refused
     if not allowed:  # the denial is already committed above
         raise HTTPException(status_code=403, detail="not allowed on this target")
     if not created:
