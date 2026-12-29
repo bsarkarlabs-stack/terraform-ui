@@ -2,6 +2,7 @@
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { ProjectOut } from "@/lib/api/types";
+import { selectedProjectName } from "@/lib/projects";
 
 // Changes the selected project (C2-1). Projects come from the API (only the caller's memberships).
 // On /projects/<slug>/... the slug is part of the path and is replaced there. Everywhere else it goes into ?project=.
@@ -33,7 +34,13 @@ export function ProjectSwitcher({ projects }: { projects: ProjectOut[] }) {
   return (
     <div className="project-switcher">
       <label htmlFor="project-select">Project</label>
-      <select id="project-select" value={selected} onChange={(event) => choose(event.target.value)}>
+      {/* The sidebar is narrow, so a long name is cut off. The title shows the full name on hover (T-C13 DEF-12). */}
+      <select
+        id="project-select"
+        value={selected}
+        title={selectedProjectName(projects, selected)}
+        onChange={(event) => choose(event.target.value)}
+      >
         {projects.map((p) => (
           <option key={p.slug} value={p.slug}>
             {p.name}
