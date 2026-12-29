@@ -89,12 +89,17 @@ export type AuditOut = {
   detail: Record<string, unknown>;
 };
 
+// GET /agents (developer-02, aefbef5). busy and active_request_code come from the agent's active lease; the lease
+// token is never sent. last_attempt_failed is true when the agent's most recent job attempt ended with status failed.
 export type AgentOut = {
   name: string;
   execution_mode: string;
   session_status: string;
   last_heartbeat_at: string;
   heartbeat_fresh: boolean;
+  busy: boolean;
+  active_request_code: string | null;
+  last_attempt_failed: boolean;
 };
 
 export type AwsAccountOut = { label: string; environment: string; connection_status: string; status: string };

@@ -7,7 +7,13 @@ import {
   executionLabel,
 } from "./agent-status";
 
-const fresh = { session_status: "active", heartbeat_fresh: true };
+// A fresh, active, idle agent whose last attempt did not fail. Each test changes only the field it is about.
+const idle = {
+  session_status: "active",
+  heartbeat_fresh: true,
+  busy: false,
+  last_attempt_failed: false,
+};
 
 describe("executionLabel (E.20)", () => {
   it("shows the stored manual_ide mode as Manual IDE, not the raw value", () => {
@@ -26,25 +32,34 @@ describe("executionLabel (E.20)", () => {
 });
 
 describe("connectionLabel (E.20)", () => {
-  it("is Connected for an active session with a fresh heartbeat and no lease", () => {
-    expect(connectionLabel(fresh)).toBe("Connected");
+  it("is Connected for an active session with a fresh heartbeat, no lease and no failed attempt", () => {
+    expect(connectionLabel(idle)).toBe("Connected");
   });
 
-  it("is Busy when the agent holds an active lease", () => {
-    expect(connectionLabel(fresh, true)).toBe("Busy");
+  it("is Busy when the agent holds an active lease (busy from the API)", () => {
+    expect(connectionLabel({ ...idle, busy: true })).toBe("Busy");
+  });
+
+  it("is Failed when the agent is idle and its last attempt failed", () => {
+    expect(connectionLabel({ ...idle, last_attempt_failed: true })).toBe("Failed");
+  });
+
+  it("is Busy, not Failed, while a new attempt is running after a failed one", () => {
+    expect(connectionLabel({ ...idle, busy: true, last_attempt_failed: true })).toBe("Busy");
   });
 
   it("is Disconnected when the heartbeat is stale, even if the session is still active", () => {
-    expect(connectionLabel({ session_status: "active", heartbeat_fresh: false })).toBe("Disconnected");
+    expect(connectionLabel({ ...idle, heartbeat_fresh: false })).toBe("Disconnected");
   });
 
   it("is Disconnected for a lost or closed session", () => {
-    expect(connectionLabel({ session_status: "lost", heartbeat_fresh: true })).toBe("Disconnected");
-    expect(connectionLabel({ session_status: "closed", heartbeat_fresh: true })).toBe("Disconnected");
+    expect(connectionLabel({ ...idle, session_status: "lost" })).toBe("Disconnected");
+    expect(connectionLabel({ ...idle, session_status: "closed" })).toBe("Disconnected");
   });
 
-  it("keeps Disconnected over Busy: a lost session is never shown as busy", () => {
-    expect(connectionLabel({ session_status: "lost", heartbeat_fresh: true }, true)).toBe("Disconnected");
+  it("keeps Disconnected over Busy and Failed: a dead session shows no working or failed state", () => {
+    expect(connectionLabel({ ...idle, session_status: "lost", busy: true })).toBe("Disconnected");
+    expect(connectionLabel({ ...idle, heartbeat_fresh: false, last_attempt_failed: true })).toBe("Disconnected");
   });
 });
 
@@ -52,6 +67,7 @@ describe("connectionBadgeClass", () => {
   it("maps each label to an existing badge style", () => {
     expect(connectionBadgeClass("Connected")).toBe("badge good");
     expect(connectionBadgeClass("Busy")).toBe("badge working");
+    expect(connectionBadgeClass("Failed")).toBe("badge bad");
     expect(connectionBadgeClass("Disconnected")).toBe("badge neutral");
   });
 });

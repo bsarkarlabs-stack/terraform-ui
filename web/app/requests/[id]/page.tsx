@@ -50,7 +50,8 @@ export default async function RequestDetailPage({ params, searchParams }: { para
   const configEntries = Object.entries(request.configuration);
   // The claiming agent's connection, from the agents list. A holder that is not in the list shows no badge.
   const holder = agentList.ok ? agentList.data.find((a) => a.name === request.lease_holder) : undefined;
-  const holderConnection = holder ? connectionLabel(holder, true) : null;
+  // The holder of this request's lease is busy by definition, whatever the agents list says about other requests.
+  const holderConnection = holder ? connectionLabel({ ...holder, busy: true }) : null;
 
   return (
     <>
