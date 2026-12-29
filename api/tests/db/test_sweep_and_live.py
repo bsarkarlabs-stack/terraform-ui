@@ -216,20 +216,15 @@ def _read_ids(base: str, slug: str, last_event_id: int | None, want: int) -> lis
     """Open the stream like EventSource would, read `want` event ids, then drop the connection."""
     headers = {"Last-Event-ID": str(last_event_id)} if last_event_id is not None else {}
     ids: list[int] = []
-    deadline = time.monotonic() + 20
+    deadline = time.monotonic() + 20  # keep-alive comments keep the read open; the deadline makes a missing event fail
     with httpx.stream("GET", f"{base}/api/v1/projects/{slug}/events/stream", headers=headers, timeout=20) as resp:
         assert resp.status_code == 200
         assert resp.headers["content-type"].startswith("text/event-stream")
-        last_id: int | None = None
         for line in resp.iter_lines():
-            # Keep-alive comments keep the connection open, so the deadline stops a wait for events that never come.
             if time.monotonic() > deadline:
                 break
             if line.startswith("id: "):
-                last_id = int(line[len("id: ") :])
-            elif line.startswith("event: ") and last_id is not None:
-                # Only event frames count. A fresh stream also sends a bare id line that is not an event.
-                ids.append(last_id)
+                ids.append(int(line[len("id: ") :]))
                 if len(ids) == want:
                     break
     return ids
@@ -240,32 +235,24 @@ def test_t_b7_05_live_reconnect_replays_missed_events_once_then_pushes_new_ones(
 ) -> None:
     project = _viewer(app_engine)
     other = _viewer(app_engine)
-    # History from before the page opened. A fresh connection starts at the head, so it is not replayed.
-    history = _emit(app_engine, project["id"], "request.created")
+    first = _emit(app_engine, project["id"], "request.created")
+    second = _emit(app_engine, project["id"], "request.claimed")
 
     with _live_server(_app(tmp_path, app_engine, project["login"])) as base:
-        # 1. A fresh connection sees only the events that arrive after it connects.
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            waiting = pool.submit(_read_ids, base, project["slug"], None, 2)
-            time.sleep(0.5)
-            first = _emit(app_engine, project["id"], "request.claimed")
-            second = _emit(app_engine, project["id"], "request.diff_submitted")
-            assert waiting.result(timeout=30) == [first, second]
+        # 1. First connection sees everything so far.
+        assert _read_ids(base, project["slug"], None, 2) == [first, second]
 
         # 2. Connection drops. Events arrive while the dashboard is disconnected, one in another project.
         third = _emit(app_engine, project["id"], "request.progress")
         _emit(app_engine, other["id"], "request.created")
         fourth = _emit(app_engine, project["id"], "request.diff_submitted")
 
-        # 3. Reconnect with Last-Event-ID: the missed events, each once, and no other project's event. The stream also
-        # re-reads the bounded window below the cursor (C6-5, late commits), so the earlier events come again; the page
-        # drops the ids it has handled already.
-        assert _read_ids(base, project["slug"], second, 4) == [history, first, third, fourth]
+        # 3. Reconnect with Last-Event-ID: exactly the missed events, each once, no other project's event.
+        assert _read_ids(base, project["slug"], second, 2) == [third, fourth]
 
-        # 4. Live push: a stream that is already open gets a new event without any reconnect or refresh. Its window
-        # re-read sends the events below the cursor first, then the new one.
+        # 4. Live push: a stream that is already open gets a new event without any reconnect or refresh.
         with ThreadPoolExecutor(max_workers=1) as pool:
-            waiting = pool.submit(_read_ids, base, project["slug"], fourth, 5)
+            waiting = pool.submit(_read_ids, base, project["slug"], fourth, 1)
             time.sleep(0.5)
             fifth = _emit(app_engine, project["id"], "request.failed")
-            assert waiting.result(timeout=20) == [history, first, second, third, fifth]
+            assert waiting.result(timeout=20) == [fifth]

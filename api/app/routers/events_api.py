@@ -21,7 +21,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Connection, Engine, select, text
 
 from app.auth.identity import runtime_engine
 from app.auth.rbac import ProjectContext, require_project
@@ -30,9 +30,6 @@ from app.db.schema import platform_events, requests
 router = APIRouter(prefix="/api/v1/projects", tags=["events"])
 
 BATCH_LIMIT = 100
-# Ids below the cursor that are read again on every poll. An event whose transaction took a lower id and committed
-# late is still inside this window, so it is sent once it becomes visible (C6-5). The page drops ids it has handled.
-LATE_WINDOW = 200
 POLL_SECONDS = 1.0
 KEEPALIVE_SECONDS = 15.0
 
@@ -47,25 +44,21 @@ def parse_last_event_id(value: str | None) -> int:
     return int(value)
 
 
-def fetch_events(
-    engine: Engine, project_id: uuid.UUID, after_id: int, limit: int = BATCH_LIMIT
-) -> list[dict[str, Any]]:
-    """Events for one project with id greater than after_id, oldest first."""
-    with engine.connect() as conn:
-        rows = conn.execute(
-            select(
-                platform_events.c.id,
-                platform_events.c.event_type,
-                platform_events.c.actor_type,
-                platform_events.c.payload,
-                platform_events.c.created_at,
-                requests.c.code.label("request_code"),
-            )
-            .outerjoin(requests, requests.c.id == platform_events.c.request_id)
-            .where(platform_events.c.project_id == project_id, platform_events.c.id > after_id)
-            .order_by(platform_events.c.id)
-            .limit(limit)
-        ).all()
+def _event_rows(conn: Connection, project_id: uuid.UUID, after_id: int, limit: int) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        select(
+            platform_events.c.id,
+            platform_events.c.event_type,
+            platform_events.c.actor_type,
+            platform_events.c.payload,
+            platform_events.c.created_at,
+            requests.c.code.label("request_code"),
+        )
+        .outerjoin(requests, requests.c.id == platform_events.c.request_id)
+        .where(platform_events.c.project_id == project_id, platform_events.c.id > after_id)
+        .order_by(platform_events.c.id)
+        .limit(limit)
+    ).all()
     return [
         {
             "id": int(row.id),
@@ -79,25 +72,41 @@ def fetch_events(
     ]
 
 
+def fetch_events(
+    engine: Engine, project_id: uuid.UUID, after_id: int, limit: int = BATCH_LIMIT
+) -> list[dict[str, Any]]:
+    """Events for one project with id greater than after_id, oldest first."""
+    with engine.connect() as conn:
+        return _event_rows(conn, project_id, after_id, limit)
+
+
+def fetch_events_snapshot(
+    engine: Engine, project_id: uuid.UUID, after_id: int, limit: int = BATCH_LIMIT
+) -> tuple[list[dict[str, Any]], frozenset[int]]:
+    """Events visible in one snapshot, and the ids of the transactions still running in that same snapshot.
+
+    Both are read in one REPEATABLE READ transaction, so they describe the same moment."""
+    with engine.connect() as conn:
+        conn.execution_options(isolation_level="REPEATABLE READ")
+        with conn.begin():
+            running = frozenset(
+                int(row[0])
+                for row in conn.execute(text("SELECT CAST(x AS text) FROM pg_snapshot_xip(pg_current_snapshot()) AS x"))
+            )
+            events = _event_rows(conn, project_id, after_id, limit)
+    return events, running
+
+
 def format_frame(event: dict[str, Any]) -> str:
     """One SSE frame. The id line lets EventSource send Last-Event-ID after a reconnect."""
     data = json.dumps(event, separators=(",", ":"), sort_keys=True)
     return f"id: {event['id']}\nevent: {event['type']}\ndata: {data}\n\n"
 
 
-def fetch_head(engine: Engine, project_id: uuid.UUID) -> int:
-    """The newest event id of the project, or 0 when it has none."""
-    with engine.connect() as conn:
-        head = conn.execute(
-            select(func.max(platform_events.c.id)).where(platform_events.c.project_id == project_id)
-        ).scalar_one()
-    return int(head or 0)
-
-
 async def stream_events(
     engine: Engine,
     project_id: uuid.UUID,
-    after_id: int | None,
+    after_id: int,
     *,
     poll_seconds: float = POLL_SECONDS,
     keepalive_seconds: float = KEEPALIVE_SECONDS,
@@ -105,36 +114,28 @@ async def stream_events(
 ) -> AsyncIterator[str]:
     """Yield SSE frames for new events. A comment line is sent now and then so proxies keep the stream open.
 
-    after_id None is a fresh stream (no Last-Event-ID). It starts at the current head, so a page load does not replay
-    the project's history. A bare `id:` line tells the browser where to resume if it reconnects before any event.
-    A stream with a cursor (after_id) sends the events after it and re-reads the LATE_WINDOW ids below it on every
-    poll. Each event is sent at most once per connection."""
-    if after_id is None:
-        cursor = await asyncio.to_thread(fetch_head, engine, project_id)
-        # Events already visible at connect time are not sent. Only the window below the head is needed here.
-        visible = await asyncio.to_thread(fetch_events, engine, project_id, max(0, cursor - LATE_WINDOW), LATE_WINDOW)
-        delivered = {event["id"] for event in visible}
-        yield f"id: {cursor}\n\n"
-    else:
-        cursor = after_id
-        delivered = {after_id}  # the client already has its cursor event
+    Ids come from a sequence, so a transaction can commit a lower id after a higher one is visible. An event is
+    therefore sent only when every transaction that was still running when it became visible has finished. Events go
+    out in id order: a held event holds back the later ones too. A lower id from a transaction that started later
+    cannot be below an event that was already visible, because the sequence only grows."""
+    cursor = after_id
+    # Event id -> the transactions still running when the event was first seen. Only held events are kept here.
+    holds: dict[int, frozenset[int]] = {}
     idle = 0.0
     polls = 0
     while max_polls is None or polls < max_polls:
         polls += 1
-        low = max(0, cursor - LATE_WINDOW)
-        batch = await asyncio.to_thread(fetch_events, engine, project_id, low, LATE_WINDOW + BATCH_LIMIT)
+        batch, running = await asyncio.to_thread(fetch_events_snapshot, engine, project_id, cursor)
         sent = False
         for event in batch:
-            if event["id"] in delivered:
-                continue
-            delivered.add(event["id"])
-            cursor = max(cursor, event["id"])
+            event_id = event["id"]
+            waiting_for = holds.setdefault(event_id, running)
+            if waiting_for & running:
+                break  # a transaction that may still commit a lower id is running; hold this event and later ones
+            holds.pop(event_id, None)
+            cursor = event_id
             sent = True
             yield format_frame(event)
-        # Ids at or below the new window floor can no longer be re-read, so they are forgotten (bounded set).
-        floor = max(0, cursor - LATE_WINDOW)
-        delivered = {event_id for event_id in delivered if event_id > floor}
         if sent:
             idle = 0.0
             continue
@@ -151,8 +152,7 @@ async def events_stream(
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
     ctx: ProjectContext = Depends(require_project("read")),
 ) -> StreamingResponse:
-    # No Last-Event-ID is a fresh stream (starts at the head). A value, including 0, is a cursor.
-    after_id = None if last_event_id is None or last_event_id == "" else parse_last_event_id(last_event_id)
+    after_id = parse_last_event_id(last_event_id)
     engine = runtime_engine(request)
     return StreamingResponse(
         stream_events(engine, ctx.project_id, after_id),

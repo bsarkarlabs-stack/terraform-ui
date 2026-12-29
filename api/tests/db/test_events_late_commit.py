@@ -1,9 +1,8 @@
-"""C6-5 / B.7 late commits on real PostgreSQL 16 (runtime role sbe_app).
+"""B.7 live updates with late commits, on real PostgreSQL 16 (runtime role sbe_app).
 
-Event ids come from an identity column, so a transaction that takes a lower id can commit after a higher id has
-already been streamed. The stream must still deliver it. A fresh stream (no cursor) starts at the current head, so a
-page load does not replay the project history. A reconnect re-reads a bounded window below its cursor; the client
-drops what it already handled. The startup recovery pass (B.6) is checked for running when the app starts.
+Event ids come from an identity column, so a transaction can take a lower id and commit after a higher id has already
+been written. The stream must not skip the lower id. The approved replay contract is unchanged (see T-B7-05).
+The startup recovery pass (B.6) is checked for running when the app starts.
 """
 
 from __future__ import annotations
@@ -33,15 +32,15 @@ def _frame_id(frame: str) -> int:
 
 
 def _event_ids(frames: list[str]) -> list[int]:
-    """Ids of the event frames only (keep-alive comments and the bare resume marker are not events)."""
+    """Ids of the event frames only (keep-alive comments are not events)."""
     return [_frame_id(frame) for frame in frames if "\nevent: " in frame]
 
 
-def test_t_b7_06_an_event_committed_after_a_higher_id_is_still_streamed(app_engine: Engine) -> None:
+def test_t_b7_06_a_higher_id_is_held_until_the_lower_id_commits(app_engine: Engine) -> None:
     project = _project(app_engine)["id"]
     with app_engine.connect() as slow:
         transaction = slow.begin()
-        # The slow transaction takes the lower id and does not commit yet.
+        # A slow transaction takes the lower id and does not commit yet.
         late_id = int(
             slow.execute(
                 insert(platform_events)
@@ -59,55 +58,21 @@ def test_t_b7_06_an_event_committed_after_a_higher_id_is_still_streamed(app_engi
         early_id = _event(app_engine, project)
         assert early_id > late_id
 
-        async def scenario() -> list[str]:
-            stream = stream_events(app_engine, project, 0, poll_seconds=0.001, keepalive_seconds=60, max_polls=4)
-            frames = [await stream.__anext__()]  # the higher id is sent first
-            transaction.commit()  # the lower id becomes visible after the stream has moved past it
-            frames += [frame async for frame in stream]
-            return frames
+        async def scenario() -> tuple[list[str], list[str]]:
+            # keepalive_seconds is tiny, so each empty poll yields a keep-alive comment and the test can observe the
+            # stream while the lower id is still uncommitted.
+            stream = stream_events(app_engine, project, 0, poll_seconds=0.001, keepalive_seconds=0.001, max_polls=60)
+            before = [await stream.__anext__() for _ in range(3)]
+            transaction.commit()  # the lower id becomes visible
+            after = [frame async for frame in stream]
+            return before, after
 
-        frames = asyncio.run(scenario())
+        before, after = asyncio.run(scenario())
 
-    assert _event_ids(frames) == [early_id, late_id]
-
-
-def test_t_b7_07_a_fresh_stream_starts_at_the_head_and_sends_only_new_events(app_engine: Engine) -> None:
-    project = _project(app_engine)["id"]
-    _event(app_engine, project)  # history from before the page opened: must not be replayed
-
-    async def scenario() -> list[str]:
-        # keepalive_seconds is tiny, so the stream yields a comment while it waits. That gives the test a point
-        # at which to write a new event after the stream has started.
-        stream = stream_events(app_engine, project, None, poll_seconds=0.001, keepalive_seconds=0.001, max_polls=6)
-        frames = [await stream.__anext__()]
-        new_id = _event(app_engine, project, "request.progress")
-        frames += [frame async for frame in stream]
-        assert _event_ids(frames) == [new_id]
-        return frames
-
-    asyncio.run(scenario())
-
-
-def test_t_b7_08_reconnect_rereads_a_bounded_window_once_and_skips_the_cursor(app_engine: Engine) -> None:
-    project = _project(app_engine)["id"]
-    before = _event(app_engine, project)
-    cursor = _event(app_engine, project, "request.claimed")
-    after = _event(app_engine, project, "request.diff_submitted")
-    other_project = _project(app_engine)["id"]
-    _event(app_engine, other_project)  # ids in the window that belong to another project are never sent
-
-    async def collect(from_cursor: int) -> list[str]:
-        return [
-            frame
-            async for frame in stream_events(
-                app_engine, project, from_cursor, poll_seconds=0.001, keepalive_seconds=60, max_polls=4
-            )
-        ]
-
-    # The client already has `cursor`. The earlier event is re-read (the client drops it if it was handled), the
-    # cursor itself is not sent again, and each event is sent once even though the window is read on every poll.
-    frames = asyncio.run(collect(cursor))
-    assert _event_ids(frames) == [before, after]
+    # While the lower id was not committed, the higher id was not sent (no event frame, only keep-alives).
+    assert _event_ids(before) == []
+    # After the commit the lower id is sent first, then the higher one, and nothing is skipped.
+    assert _event_ids(after) == [late_id, early_id]
 
 
 def test_t_b6_12_app_startup_runs_the_recovery_pass(app_engine: Engine, tmp_path: Path) -> None:

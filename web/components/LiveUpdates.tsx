@@ -35,7 +35,6 @@ export function LiveUpdates() {
     const handled = new Set<number>();
     let highest = 0;
     let attempt = 0;
-    let wasDisconnected = false;
     let closedByPage = false;
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     let reopenTimer: ReturnType<typeof setTimeout> | undefined;
@@ -67,16 +66,9 @@ export function LiveUpdates() {
       current.onopen = () => {
         attempt = 0;
         report("live");
-        if (wasDisconnected) {
-          // Events written while the stream was down are not replayed to a page that has handled none of them
-          // yet (a fresh stream starts at the head). One refresh reads the database, so the page catches up.
-          wasDisconnected = false;
-          refreshSoon();
-        }
       };
       current.onerror = () => {
         if (closedByPage) return;
-        wasDisconnected = true;
         const decision = decideAfterError(current.readyState, attempt);
         if (decision.kind === "reopen") {
           // The browser gave up. Close it and open a new stream after the backoff delay.
