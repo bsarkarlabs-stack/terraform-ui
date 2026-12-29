@@ -158,9 +158,11 @@ Seed data (`app/seed.py`: demo projects, the local identity, demo targets, demo 
 | T-B1-05 | `upgrade head`, `downgrade base`, `upgrade head` | Pass |
 | T-B1-06 | Invalid state or role, origin without its actor, oversize payload, open job with finished_at | Rejected by CHECK |
 | T-B4-01 | Ten concurrent claims on one request | Exactly one winner; one lease; one active attempt |
-| T-B6-04 | Stale agent write after re-claim | Refused (fencing) |
-| T-B6-05 | Agent with no heartbeat past the timeout | Marked lost; lease expired; request Pending |
-| T-B6-06 | API restart with an expired lease | Startup sweep recovers it |
+| DB-B6-01 | Stale agent write after re-claim | Refused (fencing) |
+| DB-B6-02 | Agent with no heartbeat past the timeout | Marked lost; lease expired; request Pending |
+| DB-B6-03 | API restart with an expired lease | Startup sweep recovers it |
+
+The DB-B6 rows are design labels. The executable test IDs for Stage B.6 are T-B6-01 to T-B6-03 in `.claude/tasks/02b-stage-b-backend.md` (line 72), and `status.md` cites T-B6-04 to T-B6-11 for other tests. The old labels T-B6-04 to T-B6-06 were removed from this doc to avoid the clash. Test IDs T-B6-02 (line 119 above) is unchanged.
 
 ## 10. Open questions for the owner (do not block the local pilot)
 

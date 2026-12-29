@@ -10,7 +10,7 @@ Owner request (28 Dec 2026): the portal must not hardcode resources. If the owne
 ## 1. Problem today
 
 - `web/app/catalog/page.tsx` has a fixed list of four rows. Only the subnet row has a form.
-- The subnet form is written by hand (`web/app/catalog/subnet/page.tsx`, `web/lib/subnet-validation.ts`, `web/lib/subnet-hcl.ts`).
+- The subnet form is written by hand (`web/app/catalog/subnet/page.tsx`, `web/components/SubnetForm.tsx`, `web/lib/subnet-hcl.ts`). Its checks run on the API (`web/app/catalog/subnet/actions.ts` calls it; the rules are in `api/app/domain/subnet_validation.py`). There is no `web/lib/subnet-validation.ts` in the repo.
 - Adding EC2 or EKS today means writing a new page, new validation and new HCL by hand. That is the work the platform is meant to remove.
 
 ## 2. Proposed approach (simple version)
@@ -75,11 +75,18 @@ Owner request (28 Dec 2026): the portal must not hardcode resources. If the owne
 
 ## 7. Tests to add (IDs are proposals, to be added to `.claude/tasks/TEST_PLAN.md`)
 
-- T1-09 Catalog lists a resource type from the snapshot as `discovered` by default.
-- T1-10 A `discovered` resource has no form and cannot be requested (400).
-- T1-11 A `blocked` resource (IAM role) cannot be enabled or requested.
-- T1-12 Form fields for an enabled resource match the schema's required arguments.
-- T1-13 Changing the provider snapshot version adds new `discovered` items and changes no `enabled` item.
+Design labels only. The executable test IDs are T1-09 to T1-13 in `.claude/tasks/02-portal-form.md` (lines 47 to 51); this list uses DYN-01 to DYN-05 so the two sets do not clash. See Known drift below.
+
+- DYN-01 Catalog lists a resource type from the snapshot as `discovered` by default (test ID T1-09).
+- DYN-02 A `discovered` resource has no form and cannot be requested. The form route answers 403 (test ID T1-10).
+- DYN-03 A `blocked` resource (IAM role) cannot be enabled or requested (test ID T1-11).
+- DYN-04 Form fields for an enabled resource match the schema's required arguments (test ID T1-12).
+- DYN-05 Changing the provider snapshot version adds new `discovered` items and changes no `enabled` item (test ID T1-13).
+
+## Known drift
+
+- **Refusal status for a `discovered` type.** This doc said 400. The code answers 403 on the form route: `api/app/registry/catalog.py` line 91 (`CatalogError(403, ...)` when the state is not `enabled`), and `api/tests/contract/test_api_catalog.py` line 63 asserts 403. An unknown type is 404 (`catalog.py` lines 86 and 89). `.claude/tasks/02-portal-form.md` T1-10 says "403, not 400". The status code for the create-request route was not checked for this doc, so the "cannot be requested" status there is not stated.
+- The DYN IDs are not in `TEST_PLAN.md` and are not test IDs. Work-order item IDs in section 5 (T-1.12 to T-1.17) were left unchanged; they are not checked against the phase files.
 
 ## 8. Risks
 

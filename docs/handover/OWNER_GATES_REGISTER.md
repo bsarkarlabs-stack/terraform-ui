@@ -162,3 +162,10 @@ SEC-G1 to SEC-G3 are covered by P-20. S2 is P-2. Q-D is P-15. S3 is I-1 to I-3. 
 5. `docs/design/stage-j-plan.md` says "row J starts after H"; TEAMS.md and decisions item 10 allow parallel work (see Q10).
 6. Stage G P-13 proposed `0007_stage_g_approval`, which collides with Stage F (see P-13).
 7. Source notes: TEAMS.md section 8 item 1, the Full-stack Lead text and the consolidated backlog are not on origin/main. They exist only on unmerged branches or in the primary checkout. Those lines are cited only where noted.
+
+## Known drift (docs review, 29 Dec 2026)
+
+Rows above are kept as the record they were when written. These notes say what is now different.
+
+- **F-MIG (row at line 133) and item 1 above.** They say `0007_stage_f_validation` is decided and that `docs/decisions.md` line 108 says `0006`. Neither holds now. `docs/decisions.md` line 109 (29 Dec row) gives the Stage F working name as `0009`, to be confirmed when Stage F starts. On this commit `0007` and `0008` are taken by `0007_grants_hardening` and `0008_db_composite_fks` in `api/migrations/versions/`. The F-MIG owner question is therefore still open for the number. No file named `0006_stage_f_validation` is cited here.
+- **P-13 and item 6 above.** They propose `0008_stage_g_approval` and `0007_stage_g_approval`. Both numbers are taken on this commit (see above). The P-13 "DECIDED-BY-TL" result is therefore stale, and the Stage G revision number needs a new decision.
