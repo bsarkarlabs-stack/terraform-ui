@@ -168,6 +168,10 @@ def create_request(
     target_uuid = target_id_for(conn, project_id, target_key)
     if existing_item_id is not None and operation != "modify":
         raise HTTPException(status_code=400, detail="only a modify request can reference an inventory item")
+    if operation == "modify" and existing_item_id is None:
+        # D7-1: a typed resource_reference alone is never enough. The modify must name an inventory item of this
+        # project and target, so the reference can be verified (the Stage C typed reference is stored in addition).
+        raise HTTPException(status_code=400, detail="a modify request must reference an inventory item of this target")
 
     payload: dict[str, Any] = {
         "target": target_key,

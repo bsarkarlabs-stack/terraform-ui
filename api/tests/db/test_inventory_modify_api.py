@@ -323,3 +323,18 @@ def test_T_D7_03_http_existing_item_on_a_create_request_is_refused(tmp_path: Pat
         response = client.post(URL_TEMPLATE.format(slug=project["slug"]), json=body, headers=_headers("d7c"))
     assert response.status_code == 400
     assert _request_count(app_engine, project) == before
+
+
+def test_T_D7_01_http_modify_without_an_inventory_item_is_refused_and_writes_nothing(
+    tmp_path: Path, app_engine: Engine
+) -> None:
+    # D7-1 (owner rule): a typed resource_reference alone never makes a modify. The item must be named.
+    project = _project(app_engine, "requester")
+    body = {k: v for k, v in _modify_body(uuid.uuid4()).items() if k != "existing_item_id"}
+    before = _request_count(app_engine, project)
+
+    with _client(tmp_path, app_engine, project["login"]) as client:
+        response = client.post(URL_TEMPLATE.format(slug=project["slug"]), json=body, headers=_headers("d7n"))
+    assert response.status_code == 400
+    assert "inventory item" in response.json()["detail"]
+    assert _request_count(app_engine, project) == before

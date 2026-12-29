@@ -16,28 +16,27 @@ MODIFY_BODY = GOOD_BODY | {
 }
 
 
-def test_t_c4_05_modify_with_typed_reference_is_stored_unverified(tmp_path: Path, app_engine: Engine) -> None:
+def test_t_c4_05_modify_with_typed_reference_alone_is_refused_under_d7_1(tmp_path: Path, app_engine: Engine) -> None:
+    # Changed for D7-1 (owner rule, 29 Dec 2026): a modify must name an inventory item of this target. A typed
+    # resource_reference alone is no longer accepted, so nothing is stored.
     project = _project(app_engine, "requester")
     with _client(tmp_path, app_engine, project["login"]) as client:
         created = client.post(URL_TEMPLATE.format(slug=project["slug"]), json=MODIFY_BODY, headers=_headers("mod"))
-        assert created.status_code == 201, created.text
-        assert created.json()["operation"] == "modify"
-        code = created.json()["code"]
-        detail = client.get(f"/api/v1/projects/{project['slug']}/requests/{code}").json()
-    assert detail["configuration"]["resource_reference"] == "aws_subnet.app_a"
-    assert detail["configuration"]["reference_verified"] is False
+    assert created.status_code == 400, created.text
+    assert "inventory item" in created.json()["detail"]
 
 
-def test_t_c4_05_modify_replay_returns_same_request(tmp_path: Path, app_engine: Engine) -> None:
+def test_t_c4_05_modify_replay_of_a_refused_modify_writes_nothing(tmp_path: Path, app_engine: Engine) -> None:
+    # Changed for D7-1: the replayed modify is refused the same way both times, and no request exists afterwards.
     project = _project(app_engine, "requester")
     key = _headers("modreplay")
     url = URL_TEMPLATE.format(slug=project["slug"])
     with _client(tmp_path, app_engine, project["login"]) as client:
         first = client.post(url, json=MODIFY_BODY, headers=key)
         again = client.post(url, json=MODIFY_BODY, headers=key)
-    assert first.status_code == 201
-    assert again.status_code == 200
-    assert again.json()["code"] == first.json()["code"]
+    assert first.status_code == 400
+    assert again.status_code == 400
+    assert first.json() == again.json()
 
 
 def test_t_c4_05_modify_without_reference_is_refused(tmp_path: Path, app_engine: Engine) -> None:
