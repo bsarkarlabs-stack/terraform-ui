@@ -1,6 +1,6 @@
 """GAP-4: a state key reference is unique per project (architecture review, 29 Dec 2026).
 
-Revision ID: 0004d
+Revision ID: 0004e
 Revises: 0004c
 
 Adds UNIQUE (project_id, state_key_ref) on stacks, so two stacks of one project cannot point at the same Terraform
@@ -16,7 +16,7 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0004d"
+revision: str = "0004e"
 down_revision: str | None = "0004c"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

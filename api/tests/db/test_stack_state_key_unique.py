@@ -1,6 +1,6 @@
 """GAP-4 (architecture review, 29 Dec 2026): a stack's state key reference is unique per project.
 
-Real PostgreSQL 16. The migration 0004d must apply on a clean database, must be reversible without data changes, and
+Real PostgreSQL 16. The migration 0004e must apply on a clean database, must be reversible without data changes, and
 the database must reject a second stack with the same state key in the same project. A state key may repeat across
 projects, and stacks without a state key are not constrained.
 """
