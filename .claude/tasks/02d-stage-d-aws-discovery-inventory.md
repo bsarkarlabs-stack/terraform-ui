@@ -158,19 +158,19 @@ D.11 check (29 Dec, main 1990caf, PostgreSQL verbose run: 484 passed, 12 skipped
 | T-D8-01, 02 | present | passed |
 | T-D9-01 to 03 | present | passed |
 | T-D10-01 | unverified | spec `web/e2e/acceptance/t-d10-01-inventory.spec.ts` exists only on `lead/d10-recut`, not on main. Not run against the current stack |
-| T-D10-02 | missing | no spec exists anywhere. Live inventory refresh test, to be written by developer-02 (Lead assignment, 29 Dec) |
+| T-D10-02 | passed on d5312ce (desktop run, `work/pw-desktop-d5312ce.log`, test 15) | spec `web/e2e/acceptance/t-d10-02-live-refresh.spec.ts` exists on the head and is repeatable (edf6a80). QA-02 found no run on the current head; the later commits are docs only |
 | T-D10-03 | unverified | spec `web/e2e/acceptance/t-d10-03-selectors.spec.ts` exists only on `lead/d10-recut`, not on main. Not run against the current stack |
 | T-D12-01 to 05 | present | passed (added after the table was written) |
 | T-D3P-01 to 10 (persistence) | present | not in the table above; passed |
 | D12-3 | moved | to Stage E (see D.12) |
 
-Gaps: T-D10-02 is missing. T-D10-01 and T-D10-03 are unverified (specs only on `lead/d10-recut`). Stage D acceptance is not complete until D.10 is merged and all three browser tests pass against the current stack.
+Gaps: none for the browser tests T-D10-01, T-D10-02 and T-D10-03 on d5312ce (desktop run, passed). Stage D is still NOT accepted: QA-02 found DEF-1 (modify refusal copy does not match the API text, medium), which is being fixed on agent/senior-c/d7-refusal-copy. QA has not signed off the head.
 
 Excluded (need real credentials or owner approval): a live AWS account, the GitHub source connection, real role assumption, production state reads.
 
 ## Acceptance
 
-The backend tests in the table above (T-D2 to T-D9, T-D12, T-D3P) pass on PostgreSQL. This does not cover the browser tests: T-D10-01 and T-D10-03 are unverified, and T-D10-02 does not exist yet. Stage D is not acceptance-complete. `status.md` lists the connections that are still pending (real AWS role, GitHub source, state backend read), each with its owner input.
+The backend tests in the table above (T-D2 to T-D9, T-D12, T-D3P) pass on PostgreSQL. This does not cover the browser tests. T-D10-01, T-D10-02 and T-D10-03 passed in the desktop run on d5312ce; the refusal copy (DEF-1) is open. Stage D is not acceptance-complete. `status.md` lists the connections that are still pending (real AWS role, GitHub source, state backend read), each with its owner input.
 
 ## Dependencies for later stages
 

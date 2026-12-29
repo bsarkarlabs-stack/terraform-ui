@@ -229,7 +229,7 @@ Local commits not yet pushed. Push waits for the owner's word.
 ## Owner direction (29 Dec 2026): what changed and what is pending
 
 - **Decisions recorded:** [docs/decisions.md](docs/decisions.md), section "Owner decisions ... 29 Dec 2026". HashiCorp Terraform MCP is adopted (pin not yet verified; candidate v1.x, to be verified at Stage E setup). Session credentials stay out of model-visible content. Coding attempts default to 3. Terraform import is added in Stages D, E, F, G and H.
-- **Modify rules (D.7):** the branch gent/dev-02/d7-modify (head 6b1e91f) is being reworked to the new rules. Its PostgreSQL run on 6b1e91f passed (422 passed, 12 skipped, exit 0), but that code refuses config-only changes and accepts unmanaged items, so it is not merged.
+- **Modify rules (D.7):** the branch gent/dev-02/d7-modify (head 6b1e91f) was reworked to the new rules and is on the tl head as 710a167 (per QA-02). The rest of this line is stale. Its PostgreSQL run on 6b1e91f passed (422 passed, 12 skipped, exit 0), but that code refuses config-only changes and accepts unmanaged items, so it is not merged.
 - **D10-3:** developer-01 is implementing the modify submit path on dev01/stage-d10-web against the existing contract. Its browser check waits for the D.7 merge.
 - **Stage C closure:** the page and flow sweep on main found one failure, the EC2 form page scrolling sideways at 390 px. The fix is 9ba849e on the D.10 branch. It is being brought to main for the final sweep.
 - **Stage E:** the E.0 design is on gent/dev-02/e0-design (dcf2fc1), based on the D.7 checkpoint, awaiting review. It needs the decisions above applied.
