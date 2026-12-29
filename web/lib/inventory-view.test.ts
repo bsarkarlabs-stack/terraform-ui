@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { DiscoveryRun, InventoryItem } from "./api/inventory";
 import {
+  RESOURCE_TYPE_LABELS,
+  RESOURCE_TYPES,
   displayState,
   inventoryQuery,
   isUnverified,
+  labelOf,
   parseInventoryFilters,
   stateTone,
   targetDiscovery,
@@ -155,5 +158,25 @@ describe("the pending panel rule", () => {
   it("is removed once a succeeded run exists for that target only", () => {
     expect(targetDiscovery("unified-uat", [run()])).toEqual({ succeeded: true, reason: "" });
     expect(targetDiscovery("other-target", [run()]).succeeded).toBe(false);
+  });
+});
+
+describe("resource type labels", () => {
+  it("labels key_pair and instance_type so the table does not show the raw type", () => {
+    expect(labelOf(RESOURCE_TYPE_LABELS, "key_pair")).toBe("Key pair");
+    expect(labelOf(RESOURCE_TYPE_LABELS, "instance_type")).toBe("Instance type");
+  });
+
+  it("labels every resource type in the filter list", () => {
+    for (const type of RESOURCE_TYPES) {
+      expect(RESOURCE_TYPE_LABELS[type], type).toBeDefined();
+    }
+  });
+
+  it("keeps key_pair and instance_type out of the filter list, which matches the API enum", () => {
+    expect(RESOURCE_TYPES).not.toContain("key_pair");
+    expect(RESOURCE_TYPES).not.toContain("instance_type");
+    expect(parseInventoryFilters({ resource_type: "key_pair" }).resourceType).toBe("");
+    expect(parseInventoryFilters({ resource_type: "instance_type" }).resourceType).toBe("");
   });
 });

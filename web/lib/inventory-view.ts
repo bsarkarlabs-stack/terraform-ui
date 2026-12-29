@@ -40,6 +40,8 @@ export const RESOURCE_TYPE_LABELS: Record<string, string> = {
   ami: "AMI",
   instance: "Instance",
   instance_profile: "Instance profile",
+  key_pair: "Key pair",
+  instance_type: "Instance type",
 };
 
 const TARGET_KEY = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
