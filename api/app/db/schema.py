@@ -230,6 +230,8 @@ stacks = Table(
     Column("status", _str(16), nullable=False, server_default="active"),
     _created(),
     UniqueConstraint("project_id", "target_id", "source_dir", name="uq_stacks_project_target_dir"),
+    # GAP-4: one stack per state key within a project. NULL (no state key) is not constrained (PostgreSQL default).
+    UniqueConstraint("project_id", "state_key_ref", name="uq_stacks_project_state_key"),
     UniqueConstraint("id", "project_id", name="uq_stacks_id_project"),
     ForeignKeyConstraint(["target_id", "project_id"], ["targets.id", "targets.project_id"], name="fk_stacks_target"),
     ForeignKeyConstraint(
