@@ -1,0 +1,6 @@
+# Placeholders only. Real values come from the project registry, never committed.
+region            = "us-east-1"
+vpc_id            = "vpc-0000test"
+subnet_name       = "pt-test-private-a"
+cidr_block        = "10.0.200.0/24"
+availability_zone = "us-east-1a"

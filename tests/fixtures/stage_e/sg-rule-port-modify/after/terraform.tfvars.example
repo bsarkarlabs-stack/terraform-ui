@@ -1,0 +1,5 @@
+# Placeholders only. Real values come from the project registry, never committed.
+region              = "us-east-1"
+vpc_id              = "vpc-0000test"
+security_group_name = "pt-test-app-sg"
+allowed_cidr        = "10.0.0.0/16"
