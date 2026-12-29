@@ -277,14 +277,6 @@ class PostgresRequestStore:
 
     # --- internals ---------------------------------------------------------
 
-    def _request_row(self, conn: Connection, request_id: str) -> Any:
-        row = conn.execute(
-            select(requests.c.id, requests.c.code, requests.c.project_id).where(requests.c.code == request_id)
-        ).first()
-        if row is None:
-            raise LookupError(f"unknown request {request_id}")
-        return row
-
     def _fenced_lease(self, conn: Connection, request_id: str, token_digest: str, now: datetime) -> tuple[Any, Any]:
         """B1: the active lease of the request, only when token_digest is its digest and it has not expired.
 
@@ -314,13 +306,6 @@ class PostgresRequestStore:
         if active.expires_at <= now:
             raise LeaseError("Lease has expired. Claim the request again.")
         return row, active
-
-    def _active_lease(self, conn: Connection, request_uuid: uuid.UUID) -> Any:
-        return conn.execute(
-            select(leases.c.agent_session_id, leases.c.job_attempt_id).where(
-                leases.c.request_id == request_uuid, leases.c.released_at.is_(None)
-            )
-        ).first()
 
     def _beat(self, conn: Connection, active: Any, now: datetime) -> None:
         if active is None:
