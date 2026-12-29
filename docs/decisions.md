@@ -274,3 +274,9 @@ Source: docs/reviews/architect-review.md (review/architect-review, commit 4afd28
 5. Account IDs and role references may be stored as restricted configuration metadata, under the approved policy.
 6. Acceptance claims are corrected to match the review. The B.2 claim on target visibility and the B.8 claim on secrets
    are not accepted until the fixes above are verified.
+7. Progress auditor (owner direction, 29 Dec 2026). This replaces the earlier rule that the progress-auditor runs only
+   on alerts. The progress-auditor runs a timed, read-only review every four minutes over every project member
+   (Project Manager, Tech Lead, Phase Team Leads, developers, senior developers, QA, architect and benchmark analyst).
+   Its report goes to the owner through the Project Manager, who relays it unchanged. Alert generation is stopped.
+   Cost: about 15 review runs an hour. The owner may lower the cadence later.
+   Recorded in .claude/tasks/ORCHESTRATION.md and .claude/agents/progress-auditor.md.

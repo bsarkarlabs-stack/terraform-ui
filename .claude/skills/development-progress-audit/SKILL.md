@@ -10,15 +10,14 @@ Rules that bind agents: `.claude/tasks/ORCHESTRATION.md`.
 
 ## Who runs what
 
-- The **Senior Tech Lead** runs the commands below and posts the four-minute report. The **progress-auditor** agent
-  only reads the output files and the registry, and it gives the findings for each cycle. It never runs a script,
-  writes a file, or changes a process. Phase Team Leads read their own team's rows in the registry.
+- The **progress-auditor** runs a timed review every four minutes over every project member (owner direction 29 Dec
+  2026, docs/decisions.md item 7). It is read-only: it reads git refs, the registry, status files and docker listings,
+  and it never runs a script, writes a file or changes a process. It generates no alerts.
 
 ## Commands (Tech Lead only, repository root)
 
 - One check: `api\.venv\Scripts\python.exe .claude\skills\development-progress-audit\scripts\audit.py check`
-- Every 120 seconds: `api\.venv\Scripts\python.exe .claude\skills\development-progress-audit\scripts\audit.py watch --every 120`
-  (start it in the background and keep its task id, so it can be stopped later)
+- Scheduled watch: stopped (owner direction 29 Dec 2026). Do not start `audit.py watch`.
 - Offline replay of a saved state: `... audit.py classify <state.json>` (prints, writes nothing)
 - Tests: `api\.venv\Scripts\python.exe -m unittest discover -s .claude\skills\development-progress-audit\tests -v`
 
