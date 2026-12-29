@@ -504,6 +504,11 @@ tr:last-child td {
   grid-column: 1 / -1;
 }
 
+/* A textarea sized by its cols attribute must not be wider than its container (390 px phones). */
+textarea {
+  max-width: 100%;
+}
+
 /* Key-value lists */
 .kv {
   margin: 0;
