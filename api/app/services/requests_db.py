@@ -365,7 +365,34 @@ def get_request(
         }
         for event in history
     ]
+    # Progress lines the agent reported while it held the lease (request.progress). Newest first, at most
+    # PROGRESS_LIMIT. Only the message, the percent, the agent name and the time: never a token or a session id.
+    progress = conn.execute(
+        select(platform_events.c.payload, platform_events.c.actor_id, platform_events.c.created_at)
+        .where(platform_events.c.request_id == row.id, platform_events.c.event_type == "request.progress")
+        .order_by(platform_events.c.created_at.desc(), platform_events.c.id.desc())
+        .limit(PROGRESS_LIMIT)
+    ).all()
+    detail["progress"] = [
+        {
+            "message": str(event.payload.get("message", "")),
+            "percent": _percent(event.payload.get("percent")),
+            "actor": event.actor_id,
+            "at": _iso(event.created_at),
+        }
+        for event in progress
+    ]
     return detail
+
+
+PROGRESS_LIMIT = 20
+
+
+def _percent(value: object) -> int | None:
+    """An integer from 0 to 100, or None (a stored value outside that range is not shown)."""
+    if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 100:
+        return value
+    return None
 
 
 def _iso(value: datetime) -> str:
