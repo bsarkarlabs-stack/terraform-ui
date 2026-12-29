@@ -234,6 +234,7 @@ stacks = Table(
     # GAP-4: one stack per state key within a project. NULL (no state key) is not constrained (PostgreSQL default).
     UniqueConstraint("project_id", "state_key_ref", name="uq_stacks_project_state_key"),
     UniqueConstraint("id", "project_id", name="uq_stacks_id_project"),
+    UniqueConstraint("id", "target_id", name="uq_stacks_id_target"),
     ForeignKeyConstraint(["target_id", "project_id"], ["targets.id", "targets.project_id"], name="fk_stacks_target"),
     ForeignKeyConstraint(
         ["repository_connection_id", "project_id"],
@@ -346,8 +347,11 @@ requests = Table(
     Column("updated_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
     UniqueConstraint("project_id", "idempotency_key", name="uq_requests_project_idempotency"),
     UniqueConstraint("id", "project_id", name="uq_requests_id_project"),
+    UniqueConstraint("id", "target_id", name="uq_requests_id_target"),
     ForeignKeyConstraint(["target_id", "project_id"], ["targets.id", "targets.project_id"], name="fk_requests_target"),
     ForeignKeyConstraint(["stack_id", "project_id"], ["stacks.id", "stacks.project_id"], name="fk_requests_stack"),
+    # R2: the stack must belong to the request's own target, not only to its project.
+    ForeignKeyConstraint(["stack_id", "target_id"], ["stacks.id", "stacks.target_id"], name="fk_requests_stack_target"),
     ForeignKeyConstraint(
         ["created_by_agent_id", "project_id"], ["agents.id", "agents.project_id"], name="fk_requests_agent"
     ),
@@ -407,6 +411,7 @@ jobs = Table(
     _created(),
     Column("finished_at", DateTime(timezone=True), nullable=True),
     UniqueConstraint("id", "project_id", name="uq_jobs_id_project"),
+    UniqueConstraint("id", "request_id", name="uq_jobs_id_request"),
     ForeignKeyConstraint(["request_id", "project_id"], ["requests.id", "requests.project_id"], name="fk_jobs_request"),
     CheckConstraint(
         "(status IN ('succeeded', 'failed', 'cancelled')) = (finished_at IS NOT NULL)",
@@ -440,7 +445,10 @@ job_attempts = Table(
     _created(),
     UniqueConstraint("job_id", "attempt_no", name="uq_job_attempts_job_no"),
     UniqueConstraint("id", "project_id", name="uq_job_attempts_id_project"),
+    UniqueConstraint("id", "request_id", name="uq_job_attempts_id_request"),
     ForeignKeyConstraint(["job_id", "project_id"], ["jobs.id", "jobs.project_id"], name="fk_job_attempts_job"),
+    # R2: the job must belong to the attempt's own request, not only to its project.
+    ForeignKeyConstraint(["job_id", "request_id"], ["jobs.id", "jobs.request_id"], name="fk_job_attempts_job_request"),
     ForeignKeyConstraint(
         ["request_id", "project_id"], ["requests.id", "requests.project_id"], name="fk_job_attempts_request"
     ),
@@ -483,6 +491,12 @@ leases = Table(
         ["job_attempts.id", "job_attempts.project_id"],
         name="fk_leases_attempt",
     ),
+    # R2: the attempt must belong to the lease's own request.
+    ForeignKeyConstraint(
+        ["job_attempt_id", "request_id"],
+        ["job_attempts.id", "job_attempts.request_id"],
+        name="fk_leases_attempt_request",
+    ),
     ForeignKeyConstraint(
         ["request_id", "project_id"], ["requests.id", "requests.project_id"], name="fk_leases_request"
     ),
@@ -524,6 +538,12 @@ code_revisions = Table(
         ["job_attempt_id", "project_id"],
         ["job_attempts.id", "job_attempts.project_id"],
         name="fk_code_revisions_attempt",
+    ),
+    # R2: the attempt must belong to the revision's own request.
+    ForeignKeyConstraint(
+        ["job_attempt_id", "request_id"],
+        ["job_attempts.id", "job_attempts.request_id"],
+        name="fk_code_revisions_attempt_request",
     ),
     CheckConstraint("sequence >= 1", name="ck_code_revisions_sequence"),
     _in("code_revisions", "validation_status", VALIDATION_STATUS),

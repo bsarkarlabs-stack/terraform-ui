@@ -89,6 +89,7 @@ discovery_runs = Table(
     ),
     UniqueConstraint("project_id", "idempotency_key", name="uq_discovery_runs_project_key"),
     UniqueConstraint("id", "project_id", name="uq_discovery_runs_id_project"),
+    UniqueConstraint("id", "target_id", name="uq_discovery_runs_id_target"),
     CheckConstraint(
         "(status = 'running' AND finished_at IS NULL) OR (status <> 'running' AND finished_at IS NOT NULL)",
         name="ck_discovery_runs_finished",
@@ -128,8 +129,15 @@ inventory_items = Table(
         ["discovery_runs.id", "discovery_runs.project_id"],
         name="fk_inventory_items_run",
     ),
+    # R2: the observing run must be a run of the item's own target, not only of its project.
+    ForeignKeyConstraint(
+        ["observed_run_id", "target_id"],
+        ["discovery_runs.id", "discovery_runs.target_id"],
+        name="fk_inventory_items_run_target",
+    ),
     UniqueConstraint("target_id", "resource_type", "identifier", name="uq_inventory_items_target_identifier"),
     UniqueConstraint("id", "project_id", name="uq_inventory_items_id_project"),
+    UniqueConstraint("id", "target_id", name="uq_inventory_items_id_target"),
     CheckConstraint(
         f"pg_column_size(attributes) <= {ATTRIBUTES_LIMIT_BYTES}", name="ck_inventory_items_attributes_size"
     ),
@@ -187,6 +195,22 @@ request_inventory_refs = Table(
         ["discovery_runs.id", "discovery_runs.project_id"],
         name="fk_request_inventory_refs_run",
     ),
+    # R2: the request, item and run must all belong to the reference's own target, not only to its project.
+    ForeignKeyConstraint(
+        ["request_id", "target_id"],
+        ["requests.id", "requests.target_id"],
+        name="fk_request_inventory_refs_request_target",
+    ),
+    ForeignKeyConstraint(
+        ["item_id", "target_id"],
+        ["inventory_items.id", "inventory_items.target_id"],
+        name="fk_request_inventory_refs_item_target",
+    ),
+    ForeignKeyConstraint(
+        ["observed_run_id", "target_id"],
+        ["discovery_runs.id", "discovery_runs.target_id"],
+        name="fk_request_inventory_refs_run_target",
+    ),
     UniqueConstraint("request_id", "project_id", name="uq_request_inventory_refs_request"),
 )
 
@@ -213,6 +237,12 @@ terraform_roots = Table(
         ["observed_run_id", "project_id"],
         ["discovery_runs.id", "discovery_runs.project_id"],
         name="fk_terraform_roots_run",
+    ),
+    # R2: the observing run must be a run of the root's own target.
+    ForeignKeyConstraint(
+        ["observed_run_id", "target_id"],
+        ["discovery_runs.id", "discovery_runs.target_id"],
+        name="fk_terraform_roots_run_target",
     ),
     UniqueConstraint("project_id", "target_id", "stack", name="uq_terraform_roots_target_stack"),
     CheckConstraint("jsonb_typeof(providers) = 'array'", name="ck_terraform_roots_providers_array"),
