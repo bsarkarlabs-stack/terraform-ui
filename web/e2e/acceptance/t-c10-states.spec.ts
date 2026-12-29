@@ -1,10 +1,15 @@
-// T-C10 (browser part): the states of the connected pages. Empty and error states are checked here. The not-found
-// state for an unknown project is in e2e/pages.spec.ts (T-C10). The loading state (the Suspense fallback
-// "Loading this page") is not checked: it appears only while the server renders, and the stack has no slow-API hook to
-// hold it open, so a browser assertion would be timing-dependent. Not run yet: the stack is held by the senior
-// reliability developer. The API is always started again at the end, even when the test fails.
+// T-C10 (browser part): the states of the connected pages. Loading, empty and error states are checked here. The
+// not-found state for an unknown project is in e2e/pages.spec.ts (T-C10). The loading state is the Suspense fallback
+// "Loading this page" (Streamed.tsx). It is checked deterministically: the API container is paused for a few seconds
+// (test-only, docker pause), so the web server's API call stays open while the page shell shows the fallback. The API
+// client gives up after 8 s, so the pause is released as soon as the fallback is seen. The API is always started
+// again at the end, even when the test fails.
+import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
 import { API_URL, PROJECT, RUN, expectIdentity, stack } from "./support";
+
+// The API container of the sbe-e2e project (docker compose -p sbe-e2e, service api).
+const API_CONTAINER = "sbe-e2e-api-1";
 
 test("T-C10: an empty project shows the empty states on its pages, not a blank page", async ({ page, request }) => {
   test.setTimeout(120_000);
@@ -21,6 +26,28 @@ test("T-C10: an empty project shows the empty states on its pages, not a blank p
 
   await page.goto(`/requests?project=${slug}`);
   await expect(page.getByText("No change requests yet")).toBeVisible();
+});
+
+test("T-C10: while the API data is loading, the page shows the loading state, then the content", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  await expectIdentity(request, "e2e-admin");
+
+  let paused = false;
+  try {
+    execFileSync("docker", ["pause", API_CONTAINER], { stdio: "ignore" });
+    paused = true;
+
+    // The commit is the first byte of the page; the shell with the fallback follows at once.
+    await page.goto(`/audit?project=${PROJECT}`, { waitUntil: "commit" });
+    await expect(page.getByText("Loading this page")).toBeVisible({ timeout: 6_000 });
+  } finally {
+    if (paused) execFileSync("docker", ["unpause", API_CONTAINER], { stdio: "ignore" });
+  }
+
+  await expect(page.getByRole("heading", { name: "Audit log" })).toBeVisible({ timeout: 30_000 });
 });
 
 test("T-C10: when the API cannot be reached, the page shows the error state, not a crash", async ({ page, request }) => {
