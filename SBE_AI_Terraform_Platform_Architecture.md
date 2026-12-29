@@ -828,7 +828,7 @@ Security hardening (CSP, headers, dependency pins, image digests before deployme
 | I (gate before G and H) | Release hardening: CSP, image digests, Python lock file, `/security-review` of the whole platform, token rotation and secret reference store (proposed design: [docs/design/secrets-and-credentials.md](docs/design/secrets-and-credentials.md)), RLS decision. Small security items are done inside every stage; this stage closes the rest | none | new phase file to be written before G starts |
 | J (later) | Cursor background agent execution, new client onboarding, production identity provider (SSO), managed PostgreSQL with TLS and encryption at rest | Owner decisions | [08](.claude/tasks/08-later.md) |
 
-Full sequence: **A → B → C → D → E → F → G → H → J**, with **I** as a gate before any real AWS or GitHub use (G and H).
+Full sequence: **A → B → C → D → E → F → G → H → J**, plus **K** (self-service onboarding and configuration, approved 29 Dec 2026, decisions.md item 14), with **I** as a gate before any real AWS or GitHub use (G and H).
 
 Dependencies:
 - B needs A. C needs B. D needs B and C (inventory UI and API).

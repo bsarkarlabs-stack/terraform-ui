@@ -113,6 +113,13 @@ Shared files (`status.md`, `docs/decisions.md`, `CLAUDE.md`, `.claude/tasks/*`, 
   minutes apart that show no change.
 - Monitoring never merges, pushes, stops a process or removes a worktree. The leader decides and acts.
 
+## Owner rules (29 Dec 2026, decisions.md items 10 to 12, 15)
+
+- Expert reviews (architect and benchmark analyst) run after significant merges and at milestones, not on a timer.
+- Transient infrastructure errors: up to five retries with bounded backoff. Coding attempts stay at three.
+- Worktree isolation and branch ownership stay in force. Every branch is owned by one agent and one task.
+- The Project Manager collects an estimate from each Phase Lead and sets the delivery deadline from those estimates.
+
 ## Hard rules
 
 - No model names in agent files or code paths that the agents choose. Agents inherit the session model.
