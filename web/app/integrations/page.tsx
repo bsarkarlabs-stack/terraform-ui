@@ -2,12 +2,13 @@ import Link from "next/link";
 import { Streamed } from "@/components/Streamed";
 import { UnknownOrForbidden } from "@/components/ApiStates";
 import { EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
-import { getConnections, listAgents } from "@/lib/api/audit-and-connections";
+import { getConnections, listAgentHistory, listAgents } from "@/lib/api/audit-and-connections";
+import type { AgentOut } from "@/lib/api/types";
 import {
+  DEFAULT_PAGE_SIZE,
   executionLabel,
-  pageSlice,
+  pageCount,
   parsePage,
-  partitionSessions,
   sessionBadgeClass,
   sessionLabel,
 } from "@/lib/agent-sessions";
@@ -15,9 +16,9 @@ import { resolveProject } from "@/lib/project-session";
 
 type SearchParams = Promise<{ project?: string; active_page?: string; history_page?: string }>;
 
-// Agents and connections (C9-4). Active sessions are listed first. Lost, closed and stale sessions are history: they
-// are kept and paged (25 per page), never removed. GitHub and background execution are not connected yet, and each one
-// says so in its own row.
+// Agents and connections (C9-4). The live sessions are listed first (GET /agents). Disconnected and ended sessions are
+// the history (GET /agents/history), paged in their own section. Both are paged on the server, 25 per page. Nothing is
+// removed or hidden. GitHub and background execution are not connected yet, and each one says so in its own row.
 export default function IntegrationsPage(props: Parameters<typeof IntegrationsContent>[0]) {
   return (
     <Streamed>
@@ -47,6 +48,40 @@ function Pager({
   );
 }
 
+function SessionTable({ caption, rows }: { caption: string; rows: AgentOut[] }) {
+  return (
+    <TableWrap caption={caption}>
+      <table>
+        <thead>
+          <tr>
+            <th>Agent</th>
+            <th>Execution</th>
+            <th>Status</th>
+            <th>Last heartbeat</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((a) => {
+            const label = sessionLabel(a);
+            return (
+              <tr key={a.session_id}>
+                <td>{a.name}</td>
+                <td>{executionLabel(a.execution_mode)}</td>
+                <td>
+                  <span className={sessionBadgeClass(label)}>{label}</span>
+                </td>
+                <td>
+                  <time dateTime={a.last_heartbeat_at}>{a.last_heartbeat_at}</time>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </TableWrap>
+  );
+}
+
 async function IntegrationsContent({ searchParams }: { searchParams: SearchParams }) {
   const { project: raw, active_page, history_page } = await searchParams;
   const resolved = await resolveProject(raw);
@@ -55,20 +90,30 @@ async function IntegrationsContent({ searchParams }: { searchParams: SearchParam
   if (resolved.kind === "none") return <EmptyState title="You are not in any project yet">Ask a project admin to add you.</EmptyState>;
 
   const slug = resolved.project.slug;
-  const [agents, connections] = await Promise.all([listAgents(slug), getConnections(slug)]);
-  if (!agents.ok || !connections.ok) {
-    if ((!agents.ok && agents.kind === "forbidden") || (!connections.ok && connections.kind === "forbidden")) {
-      return <UnknownOrForbidden id={slug} />;
-    }
+  const activeRequested = parsePage(active_page);
+  const historyRequested = parsePage(history_page);
+  const [live, history, connections] = await Promise.all([
+    listAgents(slug, { page: activeRequested, pageSize: DEFAULT_PAGE_SIZE }),
+    listAgentHistory(slug, { page: historyRequested, pageSize: DEFAULT_PAGE_SIZE }),
+    getConnections(slug),
+  ]);
+  if (!live.ok || !history.ok || !connections.ok) {
+    const forbidden = [live, history, connections].some((r) => !r.ok && r.kind === "forbidden");
+    if (forbidden) return <UnknownOrForbidden id={slug} />;
     return <ErrorState title="Integrations could not be loaded. Try again in a moment." />;
   }
 
-  const { active, history } = partitionSessions(agents.data);
-  const activePage = pageSlice(active, parsePage(active_page));
-  const historyPage = pageSlice(history, parsePage(history_page));
+  const activeTotal = live.data.total;
+  const historyTotal = history.data.total;
+  const activePages = pageCount(activeTotal);
+  const historyPages = pageCount(historyTotal);
   // Each section's link keeps the other section on the page it is on.
   const pageHref = (section: "active_page" | "history_page", value: number) => {
-    const params = new URLSearchParams({ project: slug, active_page: String(activePage.page), history_page: String(historyPage.page) });
+    const params = new URLSearchParams({
+      project: slug,
+      active_page: String(activeRequested),
+      history_page: String(historyRequested),
+    });
     params.set(section, String(value));
     return `/integrations?${params.toString()}`;
   };
@@ -81,7 +126,7 @@ async function IntegrationsContent({ searchParams }: { searchParams: SearchParam
       />
 
       <h2>Cursor agents</h2>
-      {agents.data.length === 0 ? (
+      {activeTotal === 0 && historyTotal === 0 ? (
         <EmptyState title="No agent has registered yet">
           Manual Cursor IDE work registers an agent when it first calls the platform. Background execution is not
           configured.
@@ -89,86 +134,38 @@ async function IntegrationsContent({ searchParams }: { searchParams: SearchParam
       ) : (
         <>
           <h3>Active sessions</h3>
-          {active.length === 0 ? (
+          {activeTotal === 0 ? (
             <p className="hint">No agent is connected right now.</p>
+          ) : activeRequested > activePages ? (
+            <p className="hint">
+              This page is past the last one. <Link href={pageHref("active_page", activePages)}>Go to page {activePages}</Link>.
+            </p>
           ) : (
             <>
-              <TableWrap caption="Active agent sessions">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Agent</th>
-                      <th>Execution</th>
-                      <th>Status</th>
-                      <th>Last heartbeat</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {activePage.items.map((a) => {
-                      const label = sessionLabel(a);
-                      return (
-                        <tr key={a.name}>
-                          <td>{a.name}</td>
-                          <td>{executionLabel(a.execution_mode)}</td>
-                          <td>
-                            <span className={sessionBadgeClass(label)}>{label}</span>
-                          </td>
-                          <td>
-                            <time dateTime={a.last_heartbeat_at}>{a.last_heartbeat_at}</time>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </TableWrap>
+              <SessionTable caption="Active agent sessions" rows={live.data.items} />
               <Pager
                 label="Active sessions"
-                page={activePage.page}
-                pages={activePage.pageCount}
+                page={activeRequested}
+                pages={activePages}
                 href={(p) => pageHref("active_page", p)}
               />
             </>
           )}
 
           <h3>Session history</h3>
-          {history.length === 0 ? (
+          {historyTotal === 0 ? (
             <p className="hint">No earlier sessions.</p>
+          ) : historyRequested > historyPages ? (
+            <p className="hint">
+              This page is past the last one. <Link href={pageHref("history_page", historyPages)}>Go to page {historyPages}</Link>.
+            </p>
           ) : (
             <>
-              <TableWrap caption="Agent session history">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Agent</th>
-                      <th>Execution</th>
-                      <th>Status</th>
-                      <th>Last heartbeat</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {historyPage.items.map((a) => {
-                      const label = sessionLabel(a);
-                      return (
-                        <tr key={`${a.name}-${a.last_heartbeat_at}`}>
-                          <td>{a.name}</td>
-                          <td>{executionLabel(a.execution_mode)}</td>
-                          <td>
-                            <span className={sessionBadgeClass(label)}>{label}</span>
-                          </td>
-                          <td>
-                            <time dateTime={a.last_heartbeat_at}>{a.last_heartbeat_at}</time>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </TableWrap>
+              <SessionTable caption="Agent session history" rows={history.data.items} />
               <Pager
                 label="Session history"
-                page={historyPage.page}
-                pages={historyPage.pageCount}
+                page={historyRequested}
+                pages={historyPages}
                 href={(p) => pageHref("history_page", p)}
               />
             </>

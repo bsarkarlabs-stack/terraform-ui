@@ -89,21 +89,18 @@ export type AuditOut = {
   detail: Record<string, unknown>;
 };
 
+// One agent session (GET /agents and GET /agents/history, developer-02, 7d96be3). session_id is the session's id, not
+// a credential. session_status is the stored status (active, lost, closed). status_label is what the page shows.
+export type AgentStatusLabel = "active" | "disconnected" | "ended";
+
 export type AgentOut = {
   name: string;
+  session_id: string;
   execution_mode: string;
   session_status: string;
+  status_label: AgentStatusLabel;
   last_heartbeat_at: string;
   heartbeat_fresh: boolean;
-};
-
-// Paged agent list. PROVISIONAL: developer-02 defines the final envelope (page and page_size, default 25, active
-// sessions first). Replace these names with the real contract when it lands; do not use them before then.
-export type AgentPageOut = {
-  items: AgentOut[];
-  page: number;
-  page_size: number;
-  total: number;
 };
 
 export type AwsAccountOut = { label: string; environment: string; connection_status: string; status: string };

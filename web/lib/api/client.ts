@@ -103,6 +103,35 @@ export function apiGet<T>(path: string): Promise<ApiResult<T>> {
   return apiCall<T>("GET", path);
 }
 
+// A GET that returns a list and reads the total from the X-Total-Count header (paged lists). A list without that
+// header is treated as unavailable, so a page never shows a wrong total.
+export async function apiGetWithTotal<T>(path: string): Promise<ApiResult<{ items: T[]; total: number }>> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method: "GET",
+      cache: "no-store",
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(API_TIMEOUT_MS),
+    });
+  } catch {
+    return { ok: false, kind: "unavailable" };
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    return { ok: false, ...failureFor(response.status, body) };
+  }
+  const header = response.headers.get("X-Total-Count");
+  const total = header !== null && /^\d+$/.test(header) ? Number(header) : null;
+  if (total === null) return { ok: false, kind: "unavailable" };
+  try {
+    const items = (await response.json()) as T[];
+    return { ok: true, data: { items, total } };
+  } catch {
+    return { ok: false, kind: "unavailable" };
+  }
+}
+
 export function apiPost<T>(path: string, body: unknown, headers?: Record<string, string>): Promise<ApiResult<T>> {
   return apiCall<T>("POST", path, { body, headers });
 }
