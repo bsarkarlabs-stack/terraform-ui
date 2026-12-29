@@ -277,7 +277,9 @@ def test_items_store_the_three_status_fields_and_never_claim_unmanaged_without_s
     assert item["identifier"] == subnet_id
     assert item["attributes"] == {"cidr_block": "10.20.1.0/24"}
     assert item["source_status"] == "not_run"
-    assert item["deployment_status"] == "deployed"
+    # DEF-10: the observing run is partial, so the stored deployed value is not shown as deployed.
+    assert item["deployment_status"] == "not_verified"
+    assert item["deployment_reason"] == "run_not_succeeded"
     # No Terraform source was read, so ownership is unknown, never unmanaged (D.4 rule 4).
     assert item["ownership_status"] == "unknown"
     assert client.get(f"{base}/inventory/{item['id']}").json()["ownership_status"] == "unknown"

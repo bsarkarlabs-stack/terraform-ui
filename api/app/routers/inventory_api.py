@@ -69,7 +69,9 @@ class ItemOut(BaseModel):
     name: str | None
     source_status: str
     deployment_status: str
+    deployment_reason: str | None = None  # why deployment_status is not_verified (DEF-10), else null
     ownership_status: str
+    ownership_reason: str | None = None  # why ownership_status is not_verified (DEF-10), else null
     attributes: dict[str, str]
     observed_run_id: str
     observed_at: str
@@ -100,23 +102,26 @@ def _run_out(row: Row[Any]) -> dict[str, Any]:
     }
 
 
-def _item_out(row: Row[Any]) -> dict[str, Any]:
+def _item_out(row: dict[str, Any]) -> dict[str, Any]:
+    """One item for the browser. `row` is gated by the service (DEF-10), so its statuses are the effective ones."""
     return {
-        "id": str(row.id),
-        "target": str(row.target),
-        "account_ref": str(row.account_ref),
-        "region": str(row.region),
-        "stack": row.stack,
-        "terraform_address": row.terraform_address,
-        "resource_type": str(row.resource_type),
-        "identifier": str(row.identifier),
-        "name": row.name,
-        "source_status": str(row.source_status),
-        "deployment_status": str(row.deployment_status),
-        "ownership_status": str(row.ownership_status),
-        "attributes": {str(k): str(v) for k, v in dict(row.attributes or {}).items()},
-        "observed_run_id": str(row.observed_run_id),
-        "observed_at": _iso(row.observed_at) or "",
+        "id": str(row["id"]),
+        "target": str(row["target"]),
+        "account_ref": str(row["account_ref"]),
+        "region": str(row["region"]),
+        "stack": row["stack"],
+        "terraform_address": row["terraform_address"],
+        "resource_type": str(row["resource_type"]),
+        "identifier": str(row["identifier"]),
+        "name": row["name"],
+        "source_status": str(row["source_status"]),
+        "deployment_status": str(row["deployment_status"]),
+        "deployment_reason": row["deployment_reason"],
+        "ownership_status": str(row["ownership_status"]),
+        "ownership_reason": row["ownership_reason"],
+        "attributes": {str(k): str(v) for k, v in dict(row["attributes"] or {}).items()},
+        "observed_run_id": str(row["observed_run_id"]),
+        "observed_at": _iso(row["observed_at"]) or "",
     }
 
 
@@ -262,10 +267,10 @@ def selector_values(
         "target": target,
         "options": [
             {
-                "id": str(row.id),
-                "value": str(row.identifier),
-                "label": _selector_label(row.name, str(row.identifier)),
-                "ownership_status": str(row.ownership_status),
+                "id": str(row["id"]),
+                "value": str(row["identifier"]),
+                "label": _selector_label(row["name"], str(row["identifier"])),
+                "ownership_status": str(row["ownership_status"]),
             }
             for row in rows
         ],

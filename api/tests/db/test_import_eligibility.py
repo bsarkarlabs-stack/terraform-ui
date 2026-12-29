@@ -44,6 +44,10 @@ def _item(
     stack: str | None = None,
     address: str | None = None,
 ) -> uuid.UUID:
+    # DEF-10: a managed item is Git-defined (stack and address), so it stays locked as already managed.
+    if ownership == "managed":
+        stack = stack or "stacks/network"
+        address = address or "aws_subnet.app"
     """One inventory item of the target, written directly with a finished run (not through the API)."""
     with engine.begin() as conn:
         run_id = conn.execute(

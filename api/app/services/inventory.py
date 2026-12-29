@@ -50,6 +50,7 @@ from app.discovery.reconcile import (
     TerraformDeclaration,
     reconcile,
 )
+from app.domain.inventory_verification import effective_status
 from app.integrations.aws_discovery import (
     AwsDiscoveryResult,
     DiscoveryConfigError,
@@ -561,11 +562,14 @@ def list_items(
     source_status: str | None,
     deployment_status: str | None,
     ownership_status: str | None,
-) -> list[Row[Any]]:
+) -> list[dict[str, Any]]:
+    """Rows of the project's inventory with the effective statuses (DEF-10). The deployment and ownership filters
+    compare the effective status, so a filter never reports a status the gate refuses."""
     visible = visible_target_ids(conn, ctx, "read")
     query = (
         select(*_ITEM_COLUMNS)
         .join(targets, targets.c.id == inventory_items.c.target_id)
+        .outerjoin(discovery_runs, _OBSERVING_RUN)
         .where(inventory_items.c.project_id == ctx.project_id)
         .order_by(targets.c.key, inventory_items.c.resource_type, inventory_items.c.identifier)
     )
@@ -577,23 +581,27 @@ def list_items(
         query = query.where(inventory_items.c.resource_type == resource_type)
     if source_status is not None:
         query = query.where(inventory_items.c.source_status == source_status)
-    if deployment_status is not None:
-        query = query.where(inventory_items.c.deployment_status == deployment_status)
-    if ownership_status is not None:
-        query = query.where(inventory_items.c.ownership_status == ownership_status)
-    return list(conn.execute(query).all())
+    items = [_gated(row) for row in conn.execute(query).all()]
+    return [
+        item
+        for item in items
+        if (deployment_status is None or item["deployment_status"] == deployment_status)
+        and (ownership_status is None or item["ownership_status"] == ownership_status)
+    ]
 
 
-def get_item(conn: Connection, ctx: ProjectContext, item_id: uuid.UUID) -> Row[Any] | None:
+def get_item(conn: Connection, ctx: ProjectContext, item_id: uuid.UUID) -> dict[str, Any] | None:
     visible = visible_target_ids(conn, ctx, "read")
     query = (
         select(*_ITEM_COLUMNS)
         .join(targets, targets.c.id == inventory_items.c.target_id)
+        .outerjoin(discovery_runs, _OBSERVING_RUN)
         .where(inventory_items.c.id == item_id, inventory_items.c.project_id == ctx.project_id)
     )
     if visible is not None:
         query = query.where(inventory_items.c.target_id.in_(visible))
-    return conn.execute(query).first()
+    row = conn.execute(query).first()
+    return None if row is None else _gated(row)
 
 
 # D.12: fixed reasons for an item that cannot be imported (the API returns the message with the reason).
@@ -628,13 +636,13 @@ def import_eligibility(conn: Connection, ctx: ProjectContext, item_id: uuid.UUID
     item = get_item(conn, ctx, item_id)
     if item is None:
         return None
-    if item.ownership_status == "managed":
+    if item["ownership_status"] == "managed":
         return ImportEligibility(item_id, "locked", "already_managed")
-    if item.stack is not None:
+    if item["stack"] is not None:
         return ImportEligibility(item_id, "locked", "terraform_defined")
-    if item.ownership_status != "unmanaged":
+    if item["ownership_status"] != "unmanaged":
         return ImportEligibility(item_id, "unknown", "ownership_unclear")
-    if item.source_status != "ok":
+    if item["source_status"] != "ok":
         return ImportEligibility(item_id, "unknown", "source_not_scanned")
     visible = visible_target_ids(conn, ctx, "read")
     query = (
@@ -642,9 +650,9 @@ def import_eligibility(conn: Connection, ctx: ProjectContext, item_id: uuid.UUID
         .select_from(inventory_items)
         .where(
             inventory_items.c.project_id == ctx.project_id,
-            inventory_items.c.resource_type == item.resource_type,
-            inventory_items.c.identifier == item.identifier,
-            inventory_items.c.id != item.id,
+            inventory_items.c.resource_type == item["resource_type"],
+            inventory_items.c.identifier == item["identifier"],
+            inventory_items.c.id != item["id"],
         )
     )
     if visible is not None:
@@ -684,27 +692,36 @@ SELECTOR_RESOURCE_TYPES: Final[dict[str, str]] = {
 }
 
 
-def selector_options(conn: Connection, ctx: ProjectContext, target_id: uuid.UUID, kind: str) -> list[Row[Any]]:
-    """Values for a create form. Only items that exist (deployment `deployed`) and have a known ownership (`managed`
-    or `unmanaged`) are offered. Unverified, not_deployed, pending and unknown items are never offered (D6-2)."""
-    return list(
-        conn.execute(
-            select(
-                inventory_items.c.id,
-                inventory_items.c.identifier,
-                inventory_items.c.name,
-                inventory_items.c.ownership_status,
-            )
-            .where(
-                inventory_items.c.project_id == ctx.project_id,
-                inventory_items.c.target_id == target_id,
-                inventory_items.c.resource_type == SELECTOR_RESOURCE_TYPES[kind],
-                inventory_items.c.deployment_status == "deployed",
-                inventory_items.c.ownership_status.in_(("managed", "unmanaged")),
-            )
-            .order_by(inventory_items.c.identifier)
-        ).all()
-    )
+def selector_options(conn: Connection, ctx: ProjectContext, target_id: uuid.UUID, kind: str) -> list[dict[str, Any]]:
+    """Values for a create form. Only items whose effective deployment is `deployed` (DEF-10: the observing run
+    succeeded) and whose effective ownership is `managed` or `unmanaged` are offered (D6-2). Unverified, not_deployed,
+    pending and unknown items are never offered."""
+    rows = conn.execute(
+        select(
+            inventory_items.c.id,
+            inventory_items.c.identifier,
+            inventory_items.c.name,
+            inventory_items.c.stack,
+            inventory_items.c.terraform_address,
+            inventory_items.c.source_status,
+            inventory_items.c.deployment_status,
+            inventory_items.c.ownership_status,
+            discovery_runs.c.status.label("run_status"),
+        )
+        .outerjoin(discovery_runs, _OBSERVING_RUN)
+        .where(
+            inventory_items.c.project_id == ctx.project_id,
+            inventory_items.c.target_id == target_id,
+            inventory_items.c.resource_type == SELECTOR_RESOURCE_TYPES[kind],
+        )
+        .order_by(inventory_items.c.identifier)
+    ).all()
+    gated = [_gated(row) for row in rows]
+    return [
+        item
+        for item in gated
+        if item["deployment_status"] == "deployed" and item["ownership_status"] in ("managed", "unmanaged")
+    ]
 
 
 _ITEM_COLUMNS: Final = (
@@ -723,7 +740,38 @@ _ITEM_COLUMNS: Final = (
     inventory_items.c.attributes,
     inventory_items.c.observed_run_id,
     inventory_items.c.observed_at,
+    discovery_runs.c.status.label("run_status"),
 )
+# DEF-10: the run that observed a row. Its status is the evidence the gate needs (domain.inventory_verification).
+_OBSERVING_RUN: Final = and_(
+    discovery_runs.c.id == inventory_items.c.observed_run_id,
+    discovery_runs.c.project_id == inventory_items.c.project_id,
+)
+
+
+def _gated(row: Row[Any]) -> dict[str, Any]:
+    """One stored inventory row as a dict with the effective statuses and their reasons (DEF-10).
+
+    The stored values are never shown. Every read path that returns a deployment or ownership status goes through here,
+    so the answer is the same on every path. The row must carry source_status, stack, terraform_address and run_status.
+    """
+    values = dict(row._mapping)
+    values.pop("run_status", None)
+    gate = effective_status(
+        deployment_status=row.deployment_status,
+        ownership_status=row.ownership_status,
+        source_status=row.source_status,
+        stack=row.stack,
+        terraform_address=row.terraform_address,
+        run_status=row.run_status,
+    )
+    values.update(
+        deployment_status=gate.deployment_status,
+        deployment_reason=gate.deployment_reason,
+        ownership_status=gate.ownership_status,
+        ownership_reason=gate.ownership_reason,
+    )
+    return values
 
 
 # D.9: what an AI agent may read through the MCP tool get_aws_inventory. Identifiers, names, types, addresses and the
@@ -738,7 +786,9 @@ AGENT_ITEM_FIELDS: Final = (
     "terraform_address",
     "source_status",
     "deployment_status",
+    "deployment_reason",
     "ownership_status",
+    "ownership_reason",
     "observed_at",
 )
 
@@ -763,28 +813,33 @@ def read_inventory_for_agent(
             inventory_items.c.deployment_status,
             inventory_items.c.ownership_status,
             inventory_items.c.observed_at,
+            discovery_runs.c.status.label("run_status"),
         )
+        .outerjoin(discovery_runs, _OBSERVING_RUN)
         .where(inventory_items.c.project_id == project_id, inventory_items.c.target_id == target_id)
         .order_by(inventory_items.c.resource_type, inventory_items.c.identifier)
     )
     if resource_type is not None:
         query = query.where(inventory_items.c.resource_type == resource_type)
-    rows = conn.execute(query).all()
-    items = [
-        {
-            "target": target_key,
-            "resource_type": row.resource_type,
-            "identifier": row.identifier,
-            "name": row.name,
-            "stack": row.stack,
-            "terraform_address": row.terraform_address,
-            "source_status": row.source_status,
-            "deployment_status": row.deployment_status,
-            "ownership_status": row.ownership_status,
-            "observed_at": row.observed_at.isoformat() if row.observed_at is not None else None,
-        }
-        for row in rows
-    ]
+    items = []
+    for row in conn.execute(query).all():
+        gated = _gated(row)
+        items.append(
+            {
+                "target": target_key,
+                "resource_type": gated["resource_type"],
+                "identifier": gated["identifier"],
+                "name": gated["name"],
+                "stack": gated["stack"],
+                "terraform_address": gated["terraform_address"],
+                "source_status": gated["source_status"],
+                "deployment_status": gated["deployment_status"],
+                "deployment_reason": gated["deployment_reason"],
+                "ownership_status": gated["ownership_status"],
+                "ownership_reason": gated["ownership_reason"],
+                "observed_at": gated["observed_at"].isoformat() if gated["observed_at"] is not None else None,
+            }
+        )
     record(
         conn,
         project_id=project_id,
@@ -916,7 +971,10 @@ def resolve_modify_item(
             inventory_items.c.stack,
             inventory_items.c.terraform_address,
             inventory_items.c.source_revision,
-        ).where(inventory_items.c.id == item_id, inventory_items.c.project_id == project_id)
+            discovery_runs.c.status.label("run_status"),
+        )
+        .select_from(inventory_items.outerjoin(discovery_runs, _OBSERVING_RUN))
+        .where(inventory_items.c.id == item_id, inventory_items.c.project_id == project_id)
     ).first()
     if item is None or item.target_id != target_id:
         raise ModifyReferenceError("not_found")
@@ -926,7 +984,22 @@ def resolve_modify_item(
         raise ModifyReferenceError("not_managed")
     if item.ownership_status != "managed":
         raise ModifyReferenceError("not_verified")
-    if item.deployment_status == "deployed":
+    if item.deployment_status == "deployed" and item.observed_run_id is None:
+        raise ModifyReferenceError("no_observed_run")  # a stored deployed item needs its observing run (409, as before)
+    # DEF-10: the gate decides the deployment. A stored deployed value without a succeeded observing run is not_verified
+    # here, so the item takes the configuration-only path (which checks the Git source identity), never the direct path.
+    # A configuration-only change does not need the AWS run (S4, decisions item 8), so the managed check stays stored.
+    gate = effective_status(
+        deployment_status=item.deployment_status,
+        ownership_status=item.ownership_status,
+        source_status=item.source_status,
+        stack=item.stack,
+        terraform_address=item.terraform_address,
+        run_status=item.run_status,
+    )
+    if gate.deployment_status == "deployed":
+        if gate.ownership_status != "managed":  # a direct change needs a verified identity (DEF-10)
+            raise ModifyReferenceError("not_verified")
         if item.observed_run_id is None:  # the column is NOT NULL; the check keeps a future gap a 409, not a 500
             raise ModifyReferenceError("no_observed_run")
         if not item.terraform_address:
@@ -942,7 +1015,7 @@ def resolve_modify_item(
             source_revision=None,
             terraform_address=address,
         )
-    if item.deployment_status in _CONFIG_ONLY_DEPLOYMENTS:
+    if gate.deployment_status in _CONFIG_ONLY_DEPLOYMENTS:
         repository = _verified_repository(conn, project_id, target_id, item.stack)
         revision = item.source_revision
         if (

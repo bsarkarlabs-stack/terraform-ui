@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { DiscoveryRun, InventoryItem } from "./api/inventory";
 import {
+  DEPLOYMENT_LABELS,
   displayState,
   inventoryQuery,
   isUnverified,
+  labelOf,
+  OWNERSHIP_LABELS,
   parseInventoryFilters,
   stateTone,
   targetDiscovery,
+  verifiedItem,
 } from "./inventory-view";
 
 function item(overrides: Partial<InventoryItem> = {}): InventoryItem {
@@ -155,5 +159,95 @@ describe("the pending panel rule", () => {
   it("is removed once a succeeded run exists for that target only", () => {
     expect(targetDiscovery("unified-uat", [run()])).toEqual({ succeeded: true, reason: "" });
     expect(targetDiscovery("other-target", [run()]).succeeded).toBe(false);
+  });
+});
+
+describe("DEF-10: Deployed and Managed need verified identity evidence", () => {
+  const LINKED = { stack: "network", terraform_address: "aws_subnet.app" } as const;
+  const DEPLOYMENTS = ["deployed", "not_deployed", "unknown", "not_verified", "pending"] as const;
+  const OWNERSHIPS = ["managed", "unmanaged", "unknown", "not_verified", "pending"] as const;
+  const SOURCES = ["ok", "partial"] as const;
+  const LINKS = [
+    { stack: "network", terraform_address: "aws_subnet.app" },
+    { stack: null, terraform_address: null },
+  ] as const;
+  // "none" means no run exists for the target; "other" is a succeeded run for another target only.
+  const RUN_CASES = ["none", "other", "running", "failed", "partial", "succeeded"] as const;
+
+  function runsFor(kind: (typeof RUN_CASES)[number]): DiscoveryRun[] {
+    if (kind === "none") return [];
+    if (kind === "other") return [run({ target: "other-target", status: "succeeded" })];
+    return [run({ status: kind })];
+  }
+
+  it("shows Deployed only for a stored deployed status with a succeeded run for its target", () => {
+    const verified = verifiedItem(item({ ...LINKED, deployment_status: "deployed" }), runsFor("succeeded"));
+    expect(verified.deployment_status).toBe("deployed");
+    expect(verified.ownership_status).toBe("managed");
+    expect(displayState(verified)).toBe("Deployed");
+  });
+
+  it("shows Deployment not verified for a stored deployed status with no succeeded run", () => {
+    for (const kind of ["none", "other", "running", "failed", "partial"] as const) {
+      const verified = verifiedItem(item({ deployment_status: "deployed" }), runsFor(kind));
+      expect(verified.deployment_status, kind).toBe("not_verified");
+      expect(labelOf(DEPLOYMENT_LABELS, verified.deployment_status), kind).toBe("Deployment not verified");
+      expect(displayState(verified), kind).not.toBe("Deployed");
+    }
+  });
+
+  it("never shows Managed by Terraform for an AWS-only item, even with a succeeded run", () => {
+    const awsOnly = item({ stack: null, terraform_address: null, deployment_status: "deployed" });
+    const verified = verifiedItem(awsOnly, runsFor("succeeded"));
+    expect(verified.ownership_status).toBe("not_verified");
+    expect(labelOf(OWNERSHIP_LABELS, verified.ownership_status)).toBe("Ownership not verified");
+    expect(displayState(verified)).toBe("Unverified");
+  });
+
+  it("keeps Managed only for a Git-defined item with a complete source scan", () => {
+    expect(verifiedItem(item(LINKED), runsFor("succeeded")).ownership_status).toBe("managed");
+    // Managed is the Terraform identity: the AWS run does not decide it.
+    expect(verifiedItem(item(LINKED), runsFor("partial")).ownership_status).toBe("managed");
+    expect(verifiedItem(item({ ...LINKED, source_status: "partial" }), runsFor("succeeded")).ownership_status).toBe("not_verified");
+    expect(verifiedItem(item({ ...LINKED, terraform_address: null }), runsFor("succeeded")).ownership_status).toBe("not_verified");
+  });
+
+  it("covers every combination of stored statuses, linkage and run status, and only lowers a status", () => {
+    let cases = 0;
+    for (const deployment of DEPLOYMENTS)
+      for (const ownership of OWNERSHIPS)
+        for (const source of SOURCES)
+          for (const link of LINKS)
+            for (const kind of RUN_CASES) {
+              const stored = item({ deployment_status: deployment, ownership_status: ownership, source_status: source, ...link });
+              const runs = runsFor(kind);
+              const succeeded = kind === "succeeded";
+              const verified = verifiedItem(stored, runs);
+              cases += 1;
+
+              expect(["deployed", "not_deployed", "unknown", "not_verified", "pending"]).toContain(verified.deployment_status);
+              if (verified.deployment_status === "deployed") expect(deployment === "deployed" && succeeded).toBe(true);
+              if (verified.deployment_status !== deployment) {
+                expect(verified.deployment_status).toBe("not_verified");
+                expect(deployment === "deployed" || deployment === "not_deployed").toBe(true);
+                expect(succeeded).toBe(false);
+              }
+              if (verified.ownership_status === "managed") {
+                expect(ownership === "managed" && source === "ok" && link.stack !== null).toBe(true);
+              }
+              if (ownership === "managed" && verified.ownership_status !== "managed") {
+                expect(verified.ownership_status).toBe("not_verified");
+              }
+              if (ownership !== "managed") expect(verified.ownership_status).toBe(ownership);
+              // Any Deployed or Managed label on the page is backed by verified evidence.
+              if (displayState(verified) === "Deployed") expect(succeeded).toBe(true);
+            }
+    expect(cases).toBe(DEPLOYMENTS.length * OWNERSHIPS.length * SOURCES.length * LINKS.length * RUN_CASES.length);
+  });
+
+  it("does not change the stored item it was given", () => {
+    const stored = item({ deployment_status: "deployed" });
+    verifiedItem(stored, runsFor("partial"));
+    expect(stored.deployment_status).toBe("deployed");
   });
 });
