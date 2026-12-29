@@ -27,7 +27,7 @@ from typing import Any
 from sqlalchemy import Connection, select, update
 from sqlalchemy import insert as sa_insert
 
-from app.db.schema import agent_enrollment_codes, agent_sessions, leases, requests
+from app.db.schema import agent_enrollments, agent_sessions, leases, requests
 from app.domain.leases import digest
 from app.services.requests_db import ensure_agent
 
@@ -76,13 +76,16 @@ def _new_secret(nbytes: int) -> str:
 
 
 def create_enrollment_code(
-    conn: Connection, project_id: uuid.UUID, created_by_user_id: uuid.UUID | None, now: datetime
+    conn: Connection, project_id: uuid.UUID, created_by_user_id: uuid.UUID, now: datetime
 ) -> tuple[str, datetime]:
-    """Admin action. Returns the plain code (show once) and its expiry. Only the digest is stored."""
+    """Admin action. Returns the plain code (show once) and its expiry. Only the digest is stored.
+
+    The creator is required: agent_enrollments.created_by_user_id is NOT NULL (revision 0005_stage_e_cursor).
+    """
     code = _new_secret(24)
     expires_at = now + ENROLLMENT_TTL
     conn.execute(
-        sa_insert(agent_enrollment_codes).values(
+        sa_insert(agent_enrollments).values(
             project_id=project_id,
             code_digest=digest(code),
             expires_at=expires_at,
@@ -102,22 +105,23 @@ def register_agent(
 ) -> RegisteredSession:
     """Consume one enrollment code and open an agent session. The code works once, for its project only.
 
-    The UPDATE is the single-use check: it matches only an unused, unexpired code of this project. Two concurrent
-    registrations with the same code cannot both match, because the second waits for the first and then finds
-    used_at set.
+    The code row is locked with FOR UPDATE and checked (unused, unexpired, this project) before any row is written. A
+    concurrent registration with the same code waits on the lock and then finds used_at set, so it is refused.
+    The code is marked used with used_by_agent_session_id in the same transaction, because the schema requires the
+    two to be set together and to name a session of the same project. A refusal raises AgentAuthError before the
+    session row is inserted.
     """
-    consumed = conn.execute(
-        update(agent_enrollment_codes)
+    code_id = conn.execute(
+        select(agent_enrollments.c.id)
         .where(
-            agent_enrollment_codes.c.code_digest == digest(enrollment_code),
-            agent_enrollment_codes.c.project_id == project_id,
-            agent_enrollment_codes.c.used_at.is_(None),
-            agent_enrollment_codes.c.expires_at > now,
+            agent_enrollments.c.code_digest == digest(enrollment_code),
+            agent_enrollments.c.project_id == project_id,
+            agent_enrollments.c.used_at.is_(None),
+            agent_enrollments.c.expires_at > now,
         )
-        .values(used_at=now)
-        .returning(agent_enrollment_codes.c.id)
-    ).first()
-    if consumed is None:
+        .with_for_update()
+    ).scalar_one_or_none()
+    if code_id is None:
         raise AgentAuthError(REFUSED_ENROLLMENT)
     agent_id = ensure_agent(conn, project_id, agent_name)
     credential = _new_secret(32)
@@ -135,6 +139,14 @@ def register_agent(
         )
         .returning(agent_sessions.c.id)
     ).scalar_one()
+    marked = conn.execute(
+        update(agent_enrollments)
+        .where(agent_enrollments.c.id == code_id, agent_enrollments.c.used_at.is_(None))
+        .values(used_at=now, used_by_agent_session_id=session_id)
+        .returning(agent_enrollments.c.id)
+    ).first()
+    if marked is None:  # cannot happen while the row lock is held; refused rather than assumed
+        raise AgentAuthError(REFUSED_ENROLLMENT)
     return RegisteredSession(
         session_id=session_id,
         agent_id=agent_id,
@@ -159,7 +171,7 @@ def verify_session(conn: Connection, project_id: uuid.UUID, credential: str, now
         raise AgentAuthError(REFUSED_CREDENTIAL)
     if row.status == "closed":
         raise AgentAuthError("Agent session has been revoked.")
-    if row.expires_at is None or row.expires_at <= now:
+    if row.expires_at <= now:
         raise AgentAuthError("Agent session has expired.")
     return VerifiedSession(session_id=row.id, project_id=row.project_id, agent_id=row.agent_id)
 
@@ -178,7 +190,7 @@ def revoke_session(conn: Connection, project_id: uuid.UUID, session_id: uuid.UUI
             agent_sessions.c.project_id == project_id,
             agent_sessions.c.status != "closed",
         )
-        .values(status="closed", ended_at=now, revoked_reason=REVOKED_BY_ADMIN)
+        .values(status="closed", ended_at=now, revoked_at=now, revoked_reason=REVOKED_BY_ADMIN)
         .returning(agent_sessions.c.agent_id)
     ).first()
     if closed is None:

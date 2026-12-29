@@ -268,8 +268,10 @@ agent_sessions = Table(
     # Stage E: the session credential is stored as a SHA-256 digest only. Sessions opened by a claim (Stage B)
     # have no credential, so the column is nullable and those rows can never pass the session check.
     Column("credential_digest", _str(64), nullable=True),
-    Column("expires_at", DateTime(timezone=True), nullable=True),
-    Column("revoked_reason", _str(64), nullable=True),
+    # E.12: sessions expire after SBE_AGENT_SESSION_HOURS and can be revoked by a project admin.
+    Column("expires_at", DateTime(timezone=True), nullable=False, server_default=text("now() + interval '12 hours'")),
+    Column("revoked_at", DateTime(timezone=True), nullable=True),
+    Column("revoked_reason", _str(120), nullable=True),
     _created(),
     UniqueConstraint("id", "project_id", name="uq_agent_sessions_id_project"),
     ForeignKeyConstraint(
@@ -279,7 +281,7 @@ agent_sessions = Table(
     CheckConstraint(
         "credential_digest IS NULL OR char_length(credential_digest) = 64", name="ck_agent_sessions_digest"
     ),
-    CheckConstraint("revoked_reason IS NULL OR status = 'closed'", name="ck_agent_sessions_revoked_closed"),
+    CheckConstraint("(revoked_at IS NULL) = (revoked_reason IS NULL)", name="ck_agent_sessions_revoked_pair"),
     _in("agent_sessions", "execution_mode", EXECUTION_MODES),
     _in("agent_sessions", "status", SESSION_STATUS),
     Index("ix_agent_sessions_project_status", "project_id", "status", "last_heartbeat_at"),
@@ -291,20 +293,34 @@ agent_sessions = Table(
     ),
 )
 
-# Stage E: a project admin creates a single-use, project-bound enrollment code. Only its digest is stored.
-agent_enrollment_codes = Table(
-    "agent_enrollment_codes",
+# E.12: enrollment codes. Only the SHA-256 digest is stored; the code is shown once. Single use, one project.
+# Mirrors revision 0005_stage_e_cursor. Its used_at and used_by_agent_session_id are set together.
+agent_enrollments = Table(
+    "agent_enrollments",
     metadata,
     _id(),
     _project(),
-    Column("code_digest", _str(64), nullable=False),
+    Column("code_digest", _str(64), nullable=False, unique=True),
+    Column(
+        "created_by_user_id",
+        Uuid,
+        ForeignKey("users.id", ondelete="RESTRICT", name="fk_agent_enrollments_user"),
+        nullable=False,
+    ),
+    _created(),
     Column("expires_at", DateTime(timezone=True), nullable=False),
     Column("used_at", DateTime(timezone=True), nullable=True),
-    Column("created_by_user_id", Uuid, nullable=True),
-    _created(),
-    UniqueConstraint("code_digest", name="uq_agent_enrollment_digest"),
-    ForeignKeyConstraint(["created_by_user_id"], ["users.id"], name="fk_agent_enrollment_user"),
-    CheckConstraint("char_length(code_digest) = 64", name="ck_agent_enrollment_digest_len"),
+    Column("used_by_agent_session_id", Uuid, nullable=True),
+    ForeignKeyConstraint(
+        ["used_by_agent_session_id", "project_id"],
+        ["agent_sessions.id", "agent_sessions.project_id"],
+        name="fk_agent_enrollments_session_project",
+    ),
+    CheckConstraint("char_length(code_digest) = 64", name="ck_agent_enrollments_digest_len"),
+    CheckConstraint(
+        "(used_at IS NULL) = (used_by_agent_session_id IS NULL)", name="ck_agent_enrollments_used_pair"
+    ),
+    Index("ix_agent_enrollments_project", "project_id", "created_at"),
 )
 
 requests = Table(
