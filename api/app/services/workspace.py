@@ -76,7 +76,9 @@ class Workspaces:
         self._root.mkdir(parents=True, exist_ok=True)
         self.remove(request_id)  # a stale folder from an earlier crash is replaced, never reused
         try:
-            _run_git(["clone", "--depth", "1", "--quiet", "--", self._source, str(path)])
+            # --no-local: the clone is made by git's transport, not by copying or linking the source's object files.
+            # A local clone's object copy missed the HEAD commit in the acceptance stack (intermittent claim failure).
+            _run_git(["clone", "--depth", "1", "--quiet", "--no-local", "--", self._source, str(path)])
         except WorkspaceError:
             self.remove(request_id)  # failure: never leave a half-made clone behind (T2-06)
             raise
@@ -120,7 +122,11 @@ class Workspaces:
         return f"{DIFFS_FOLDER}/{name}"
 
 
-def _make_writable_and_retry(func: Callable[[str], object], path: str, _exc: BaseException) -> None:
+def _make_writable_and_retry(func: Callable[[str], object], path: str, exc: BaseException) -> None:
+    # Only unlink and rmdir are retried after the owner write bit is added. shutil's fd-based walk also reports
+    # os.open, os.scandir and others here, and those need their own arguments, so the original error is raised.
+    if func not in (os.unlink, os.rmdir):
+        raise exc
     # Add the owner write bit and keep every other bit. A plain S_IWRITE would drop read and
     # execute on Linux, so the retry could not list the folder ("Permission denied" on .git).
     os.chmod(path, os.stat(path).st_mode | stat.S_IWRITE)
