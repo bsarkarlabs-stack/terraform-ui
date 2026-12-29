@@ -69,6 +69,17 @@ resource "aws_route_table_association" "this" {
 }
 `;
 
+// The header comment of the template names internal milestone and task IDs (T-C13 DEF-04). The preview shows the same
+// template under a user-facing header. SUBNET_MAIN_TF stays the exact fixture text, which the drift test checks.
+const TEMPLATE_HEADER_INTERNAL = `# Reference output for the M1 "private subnet in existing VPC" request.
+# Used as a validation fixture (task T3-01). Not a deployable stack.
+`;
+const TEMPLATE_HEADER_USER = `# Fixed stack template for a private subnet in an existing VPC.
+# Not a deployable stack on its own.
+`;
+
+export const SUBNET_MAIN_TF_PREVIEW = SUBNET_MAIN_TF.replace(TEMPLATE_HEADER_INTERNAL, TEMPLATE_HEADER_USER);
+
 function hclString(value: string): string {
   // Values are validated before this runs; escape anyway so a bad value cannot break the file.
   return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;

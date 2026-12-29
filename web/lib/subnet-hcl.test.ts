@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildSubnetTfvars, SUBNET_MAIN_TF } from "./subnet-hcl";
+import { buildSubnetTfvars, SUBNET_MAIN_TF, SUBNET_MAIN_TF_PREVIEW } from "./subnet-hcl";
 
 // Tests run with cwd = web/, so the shared fixture is one folder up.
 const fixturePath = path.resolve(process.cwd(), "..", "tests", "fixtures", "hcl", "valid-subnet", "main.tf");
@@ -10,6 +10,15 @@ describe("subnet HCL", () => {
   it("fixture drift: SUBNET_MAIN_TF matches the reference fixture exactly", () => {
     const fixture = readFileSync(fixturePath, "utf8").replace(/\r\n/g, "\n");
     expect(SUBNET_MAIN_TF).toBe(fixture);
+  });
+
+  // T-C13 DEF-04: internal milestone and task IDs must not appear in the user-facing preview.
+  it("the template preview has no internal IDs and is the fixture with a new header only", () => {
+    expect(SUBNET_MAIN_TF_PREVIEW).not.toMatch(/\bM1\b/);
+    expect(SUBNET_MAIN_TF_PREVIEW).not.toContain("T3-01");
+    expect(SUBNET_MAIN_TF_PREVIEW).toContain("Fixed stack template for a private subnet");
+    const bodyOf = (text: string) => text.split("\n").slice(2).join("\n");
+    expect(bodyOf(SUBNET_MAIN_TF_PREVIEW)).toBe(bodyOf(SUBNET_MAIN_TF));
   });
 
   it("builds tfvars with aligned keys (terraform fmt style)", () => {

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
+import { useState } from "react";
 import { projectHref, selectedProjectId } from "@/lib/projects";
 
 type Item = {
@@ -67,23 +68,37 @@ export function Nav() {
   const searchParams = useSearchParams();
   const projectId = selectedProjectId(pathname, searchParams.get("project"));
 
+  // On phones the full list fills the first screen, so it opens from a Menu button (T-C13 DEF-06). Desktop always shows it.
+  const [open, setOpen] = useState(false);
+
   return (
-    <nav className="nav" aria-label="Main">
-      {sections.map((section) => (
-        <div key={section.title} className="nav-section">
-          <div className="nav-title">{section.title}</div>
-          {section.items.map((item) => {
-            const base = item.href(projectId);
-            const href = item.scoped ? projectHref(base, projectId) : base;
-            const active = item.active(pathname);
-            return (
-              <Link key={item.label} href={href} aria-current={active ? "page" : undefined}>
-                {item.label}
-              </Link>
-            );
-          })}
-        </div>
-      ))}
-    </nav>
+    <>
+      <button
+        type="button"
+        className="nav-toggle"
+        aria-expanded={open}
+        aria-controls="main-nav"
+        onClick={() => setOpen((value) => !value)}
+      >
+        Menu
+      </button>
+      <nav id="main-nav" className={open ? "nav is-open" : "nav"} aria-label="Main" onClick={() => setOpen(false)}>
+        {sections.map((section) => (
+          <div key={section.title} className="nav-section">
+            <div className="nav-title">{section.title}</div>
+            {section.items.map((item) => {
+              const base = item.href(projectId);
+              const href = item.scoped ? projectHref(base, projectId) : base;
+              const active = item.active(pathname);
+              return (
+                <Link key={item.label} href={href} aria-current={active ? "page" : undefined}>
+                  {item.label}
+                </Link>
+              );
+            })}
+          </div>
+        ))}
+      </nav>
+    </>
   );
 }

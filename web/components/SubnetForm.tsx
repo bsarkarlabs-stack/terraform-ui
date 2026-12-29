@@ -6,7 +6,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { checkSubnetAction, type SubnetCheck } from "@/app/catalog/subnet/actions";
-import { buildSubnetTfvars, SUBNET_MAIN_TF } from "@/lib/subnet-hcl";
+import { buildSubnetTfvars, SUBNET_MAIN_TF_PREVIEW } from "@/lib/subnet-hcl";
 import type { VpcOut } from "@/lib/api/subnets";
 import type { TargetOut } from "@/lib/api/types";
 
@@ -160,7 +160,7 @@ export function SubnetForm({ slug, targets, target, vpcs }: Props) {
       <h2>Preview: main.tf (fixed stack template)</h2>
       <p className="subtitle">Every subnet request uses this same stack. Only the tfvars file changes.</p>
       <pre tabIndex={0} role="region" aria-label="main.tf template preview">
-        {SUBNET_MAIN_TF}
+        {SUBNET_MAIN_TF_PREVIEW}
       </pre>
     </>
   );

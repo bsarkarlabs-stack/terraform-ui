@@ -118,7 +118,7 @@ async function RequestsContent({ searchParams }: { searchParams: SearchParams })
               <tbody>
                 {rows.map((r) => (
                   <tr key={r.code}>
-                    <td>
+                    <td className="nowrap">
                       <Link href={`/requests/${encodeURIComponent(r.code)}?project=${encodeURIComponent(slug)}`}>{r.code}</Link>
                     </td>
                     <td>{r.summary}</td>

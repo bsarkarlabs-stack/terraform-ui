@@ -15,3 +15,8 @@ export function projectHref(path: string, projectId: string | null): string {
   const separator = path.includes("?") ? "&" : "?";
   return `${path}${separator}project=${encodeURIComponent(projectId)}`;
 }
+
+// The full name of the selected project, for the switcher's title attribute (T-C13 DEF-12). Empty when none matches.
+export function selectedProjectName(projects: { slug: string; name: string }[], slug: string): string {
+  return projects.find((p) => p.slug === slug)?.name ?? "";
+}
