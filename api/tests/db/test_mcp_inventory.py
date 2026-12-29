@@ -191,7 +191,7 @@ def test_m4_get_aws_inventory_hidden_unknown_and_inactive_get_one_answer(
         key = make_target(app_engine, project, restricted_to=[(user, "requester")])["key"]
     elif case == "inactive":
         key = make_target(app_engine, project)["key"]
-        _set_status(app_engine, project, key, "inactive")
+        _set_status(app_engine, project, key, "disabled")  # targets.status allows only active and disabled
     else:
         key = f"no-such-{uid()}"
     _item(app_engine, project, visible, "subnet")
@@ -227,7 +227,7 @@ def test_m4_create_request_from_cursor_hidden_unknown_and_inactive_get_one_answe
         key = make_target(app_engine, project, restricted_to=[(user, "requester")])["key"]
     elif case == "inactive":
         key = make_target(app_engine, project)["key"]
-        _set_status(app_engine, project, key, "inactive")
+        _set_status(app_engine, project, key, "disabled")  # targets.status allows only active and disabled
     else:
         key = f"no-such-{uid()}"
     mcp = _mcp(app_engine, tmp_path, source, [project["slug"]])

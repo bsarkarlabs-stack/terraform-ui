@@ -28,7 +28,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from sqlalchemy import Engine, select
 
 from app.db.inventory import RESOURCE_TYPES
-from app.db.schema import projects, target_memberships, targets
+from app.db.schema import projects, requests, target_memberships, targets
 from app.domain.agent_source import DEFAULT_SOURCE, SOURCE_HEADER, mcp_source
 from app.domain.leases import LeaseError
 from app.domain.request_state import RequestState
@@ -218,7 +218,7 @@ def build_mcp(
         if not HOLDER_PATTERN.fullmatch(agent_name):
             raise ValueError("agent_name must be 1 to 64 letters, digits, dots, dashes or underscores.")
         with engine.begin() as conn:
-            project_id = conn.execute(select(projects.c.id).where(projects.c.slug == project_slug)).scalar_one_or_none()
+            project_id = _active_project_id(conn, project_slug)
         if project_id is None:
             raise ScopeError(NOT_IN_SCOPE)
         try:
@@ -258,6 +258,8 @@ def build_mcp(
         A claim that is not renewed before it expires goes back to Pending and its workspace is removed.
         A request can be claimed only a limited number of times, then it is Failed.
         """
+        if _agent_request_refused(queue, engine, request_id, holder, "claim"):
+            raise ScopeError(NOT_IN_SCOPE)  # the denial is committed above; unknown, inactive and hidden look the same
         record, token = queue.claim(request_id, holder, source=_declared_source(ctx))
         if record.lease is None:  # claim() always sets the lease; this keeps the type honest
             raise RuntimeError("Claim did not produce a lease.")
@@ -272,6 +274,8 @@ def build_mcp(
     @tool_audit("get_request_configuration")
     def get_request_configuration(request_id: str, lease_token: str) -> dict[str, Any]:
         """Return the request's configuration (form values only). Needs the active lease token."""
+        if _agent_request_refused(queue, engine, request_id, "mcp", "read"):
+            raise ScopeError(NOT_IN_SCOPE)  # the denial is committed above; unknown, inactive and hidden look the same
         record = queue.get_configuration(request_id, lease_token)
         return {"request_id": record.id, "target_id": record.target_id, "configuration": record.configuration}
 
@@ -282,6 +286,8 @@ def build_mcp(
 
         Call it while you work. An idle IDE does not send heartbeats by itself.
         """
+        if _agent_request_refused(queue, engine, request_id, "mcp", "heartbeat"):
+            raise ScopeError(NOT_IN_SCOPE)  # the denial is committed above; unknown, inactive and hidden look the same
         record = queue.heartbeat(request_id, lease_token)
         expires = record.lease.expires_at.isoformat() if record.lease is not None else None
         return {**_summary(record), "lease_expires_at": expires}
@@ -290,6 +296,8 @@ def build_mcp(
     @tool_audit("report_progress")
     def report_progress(request_id: str, lease_token: str, message: str, percent: int | None = None) -> dict[str, Any]:
         """Report a short progress line (1 to 200 characters) shown on the dashboard. Never paste code or secrets."""
+        if _agent_request_refused(queue, engine, request_id, "mcp", "progress"):
+            raise ScopeError(NOT_IN_SCOPE)  # the denial is committed above; unknown, inactive and hidden look the same
         record = queue.report_progress(request_id, lease_token, message, percent)
         return {**_summary(record), "recorded": True}
 
@@ -352,7 +360,7 @@ def build_mcp(
             except ValueError as exc:
                 raise ValueError("existing_item_id must be an inventory item id.") from exc
         with engine.begin() as conn:
-            project_id = conn.execute(select(projects.c.id).where(projects.c.slug == project_slug)).scalar_one_or_none()
+            project_id = _active_project_id(conn, project_slug)
             if project_id is None:
                 raise ScopeError(NOT_IN_SCOPE)
             target_uuid = _agent_target(conn, project_id, target_key, holder, "create_request")
@@ -396,7 +404,7 @@ def build_mcp(
         if resource_type is not None and resource_type not in RESOURCE_TYPES:
             raise ValueError("unknown resource type")
         with engine.begin() as conn:
-            project_id = conn.execute(select(projects.c.id).where(projects.c.slug == project_slug)).scalar_one_or_none()
+            project_id = _active_project_id(conn, project_slug)
             if project_id is None:
                 raise ScopeError(NOT_IN_SCOPE)
             target_uuid = _agent_target(conn, project_id, target_key, "mcp", "read")
@@ -409,6 +417,8 @@ def build_mcp(
     @tool_audit("get_deployment_result")
     def get_deployment_result(request_id: str) -> dict[str, str]:
         """Deployment result for a request. Not configured yet: returns a clear error until Stage G."""
+        if _agent_request_refused(queue, engine, request_id, "mcp", "read"):
+            raise ScopeError(NOT_IN_SCOPE)  # the denial is committed above; unknown, inactive and hidden look the same
         queue.ensure_in_scope(request_id)
         return NotConfiguredDeploymentResult().read(request_id)
 
@@ -432,6 +442,8 @@ def build_mcp(
         target_state: Literal["Pending", "Failed"],
     ) -> dict[str, Any]:
         """Release the request back to Pending, or mark it Failed. Either way the workspace is removed."""
+        if _agent_request_refused(queue, engine, request_id, "mcp", "status"):
+            raise ScopeError(NOT_IN_SCOPE)  # the denial is committed above; unknown, inactive and hidden look the same
         record = queue.update_status(request_id, lease_token, RequestState(target_state))
         return _summary(record)
 
@@ -439,6 +451,8 @@ def build_mcp(
     @tool_audit("submit_code_diff")
     def submit_code_diff(request_id: str, lease_token: str) -> dict[str, Any]:
         """Submit the changes made in the workspace. The platform reads the diff itself. Nothing is committed."""
+        if _agent_request_refused(queue, engine, request_id, "mcp", "submit"):
+            raise ScopeError(NOT_IN_SCOPE)  # the denial is committed above; unknown, inactive and hidden look the same
         record = queue.submit_code_diff(request_id, lease_token)
         return {
             **_summary(record),
@@ -463,6 +477,8 @@ def build_mcp(
     @tool_audit("get_request_stack_directory")
     def get_request_stack_directory(request_id: str, lease_token: str) -> dict[str, Any]:
         """Read-only (E.4): the stack directory of a request you have claimed. Change only files under it."""
+        if _agent_request_refused(queue, engine, request_id, "mcp", "read"):
+            raise ScopeError(NOT_IN_SCOPE)  # the denial is committed above; unknown, inactive and hidden look the same
         queue.get_configuration(request_id, lease_token)  # scope and active lease are checked here
         if engine is None:
             raise ValueError("Stack context needs the persistent store.")
@@ -496,7 +512,70 @@ def _agent_target(conn: Any, project_id: uuid.UUID, target_key: str, actor: str,
     return uuid.UUID(str(row.id))
 
 
-def _audit_agent_denial(conn: Any, project_id: uuid.UUID, holder: str, target_key: str, permission: str) -> None:
+def _active_project_id(conn: Any, project_slug: str) -> uuid.UUID | None:
+    """An active project's id. An archived project is answered like an unknown one (the same None)."""
+    found = conn.execute(
+        select(projects.c.id).where(projects.c.slug == project_slug, projects.c.status == "active")
+    ).scalar_one_or_none()
+    return None if found is None else uuid.UUID(str(found))
+
+
+def _in_queue_scope(queue: RequestQueue, request_id: str) -> bool:
+    try:
+        queue.ensure_in_scope(request_id)
+    except ScopeError:
+        return False
+    return True
+
+
+def _agent_request_refused(
+    queue: RequestQueue, engine: Engine | None, request_id: str, actor: str, permission: str
+) -> bool:
+    """The M4 rule for a request identifier, the same as _agent_target for a target. The request is refused when it is
+    unknown, when its project or its target is not active, or when its target is restricted (hidden from agents). All
+    of them give the same refusal and the same access.denied row, committed here; the caller raises after this returns.
+    A visible request is not refused. Without a database there is no target state to check: the queue decides."""
+    if engine is None:
+        return False
+    actor_id = actor if HOLDER_PATTERN.fullmatch(actor) else "mcp"
+    with engine.begin() as conn:
+        row = conn.execute(
+            select(
+                requests.c.project_id,
+                requests.c.target_id,
+                projects.c.status.label("project_status"),
+                targets.c.status.label("target_status"),
+            )
+            .select_from(
+                requests.join(projects, projects.c.id == requests.c.project_id).join(
+                    targets, targets.c.id == requests.c.target_id
+                )
+            )
+            .where(requests.c.code == request_id)
+        ).first()
+        project_id: uuid.UUID | None = None
+        if row is None:  # not in the database: refused unless the queue's own store still knows it
+            refused = not _in_queue_scope(queue, request_id)
+        else:
+            refused = (
+                row.project_status != "active"
+                or row.target_status != "active"
+                or _target_is_restricted(conn, row.project_id, uuid.UUID(str(row.target_id)))
+            )
+            project_id = uuid.UUID(str(row.project_id))
+        if refused:
+            _audit_agent_denial(conn, project_id, actor_id, request_id, permission, target_type="request")
+        return refused
+
+
+def _audit_agent_denial(
+    conn: Any,
+    project_id: uuid.UUID | None,
+    holder: str,
+    target_key: str,
+    permission: str,
+    target_type: str = "target",
+) -> None:
     audit_record(
         conn,
         project_id=project_id,
@@ -504,8 +583,9 @@ def _audit_agent_denial(conn: Any, project_id: uuid.UUID, holder: str, target_ke
         actor_id=holder,
         action="access.denied",
         outcome="denied",
-        target_type="target",
-        target_id=target_key,
+        target_type=target_type,
+        # audit_events.target_id is 128 characters. A longer key from an agent is cut, not refused with a DB error.
+        target_id=target_key[:128],
         detail={"permission": permission, "role": "agent"},
     )
 
