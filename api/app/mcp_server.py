@@ -36,6 +36,7 @@ from app.integrations.interfaces import (
     NotConfiguredError,
 )
 from app.registry.catalog import CatalogError, pinned_catalog
+from app.services import cursor_context
 from app.services.activity import ActivityLog
 from app.services.audit import record as audit_record
 from app.services.inventory import read_inventory_for_agent
@@ -394,6 +395,31 @@ def build_mcp(queue: RequestQueue, activity: ActivityLog, engine: Engine | None 
             "changed_files": list(record.changed_files),
             "diff_ref": record.diff_ref,
         }
+
+    @mcp.tool()
+    @tool_audit("get_project_stack_context")
+    def get_project_stack_context(project_slug: str) -> dict[str, Any]:
+        """Read-only (E.4): the project's targets with their stacks (source directory and branch) and the verified
+        repository reference. No state, no account references, no ARNs. Restricted targets are left out."""
+        require_project(project_slug)
+        if engine is None:
+            raise ValueError("Stack context needs the persistent store.")
+        try:
+            return cursor_context.project_stack_context(engine, project_slug)
+        except cursor_context.ContextNotFound as exc:
+            raise ScopeError(NOT_IN_SCOPE) from exc
+
+    @mcp.tool()
+    @tool_audit("get_request_stack_directory")
+    def get_request_stack_directory(request_id: str, lease_token: str) -> dict[str, Any]:
+        """Read-only (E.4): the stack directory of a request you have claimed. Change only files under it."""
+        queue.get_configuration(request_id, lease_token)  # scope and active lease are checked here
+        if engine is None:
+            raise ValueError("Stack context needs the persistent store.")
+        try:
+            return cursor_context.request_stack(engine, request_id)
+        except cursor_context.ContextNotFound as exc:
+            raise ScopeError(NOT_IN_SCOPE) from exc
 
     return mcp
 
