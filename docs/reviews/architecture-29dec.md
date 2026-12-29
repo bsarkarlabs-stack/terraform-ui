@@ -40,6 +40,7 @@ These are the only findings that can block a stage. Each has an owner and a next
 | M6 | Stabilization, Stage D | Subnet VPC choices and validation use the mock registry (`routers/subnets.py`). The form looks live but is not | Route VPC list and validation through inventory selectors (D.6 rule). Stabilization |
 | L5 | Stage E | MCP scope comes from the `SBE_MCP_PROJECTS` environment list, not the projects table | Check the MCP principal against the projects table (Stage E, with H3) |
 | L7 | Stage G | No approval record or gate exists on the head. Apply cannot bind code, target, account, state version and expiry | Build the gate in Stage G, per Decision 3 |
+| M12 | Stage J, before any non-local use | Every visitor is the local dev identity (`auth/identity.py`) | Owner decision D5 (section 5), then SSO in Stage J |
 
 Not essential for any current stage: M3, M5, M7, M8, M9, M10, L1, L3, L4, L2 and L6. Each waits for its phase.
 
