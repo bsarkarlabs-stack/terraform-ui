@@ -9,7 +9,7 @@ import pytest
 
 from tests.e2e.client import ApiClient, SimulatedAgent, marker_files
 
-pytestmark = pytest.mark.usefixtures("identity")
+pytestmark = [pytest.mark.simulated, pytest.mark.usefixtures("identity")]  # simulated MCP client, not Cursor
 
 
 def test_T_C5_submitted_diff_lists_changed_files_and_the_diff(api: ApiClient, agent: SimulatedAgent) -> None:

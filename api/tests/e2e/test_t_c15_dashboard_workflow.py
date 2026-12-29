@@ -11,7 +11,7 @@ import pytest
 
 from tests.e2e.client import ApiClient, McpToolError, SimulatedAgent, marker_files
 
-pytestmark = pytest.mark.usefixtures("identity")
+pytestmark = [pytest.mark.simulated, pytest.mark.usefixtures("identity")]  # simulated MCP client, not Cursor
 
 
 def _history_states(detail: dict[str, object]) -> list[str]:

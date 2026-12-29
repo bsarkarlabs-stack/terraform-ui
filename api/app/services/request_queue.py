@@ -27,6 +27,7 @@ from app.domain.agent_source import DEFAULT_SOURCE
 from app.domain.leases import LeaseError, acquire, is_active, is_expired_claim, require_active
 from app.domain.request_state import CLAIMABLE, RequestState, transition
 from app.domain.secret_check import contains_secret
+from app.domain.submission_rules import MAX_DIFF_BYTES, diff_too_large, files_outside_stack, stack_parts
 from app.services.workspace import Workspaces
 from app.store.requests import RequestRecord, RequestStore, StoreConflict
 
@@ -63,6 +64,7 @@ class RequestQueue:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         max_attempts: int = 3,
         heartbeat_timeout: timedelta = timedelta(seconds=120),
+        stack_dir: str = ".",
     ) -> None:
         self._store = store
         self._workspaces = workspaces
@@ -71,6 +73,10 @@ class RequestQueue:
         self._clock = clock
         self._max_attempts = max_attempts
         self._heartbeat_timeout = heartbeat_timeout
+        # E.6-2: changed files must be inside this folder of the clone. "." means the whole clone. Per-request stack
+        # binding (E.4-2) is not built yet, so the platform uses the default until then.
+        self._stack_dir = stack_dir
+        self._stack = stack_parts(stack_dir)
         # Serializes claim, submit, status change and sweep inside one API process. Across processes the
         # store's compare-and-set and lease fencing still decide the winner.
         self._lock = threading.RLock()
@@ -166,6 +172,7 @@ class RequestQueue:
         require_active(record.lease, token, now)
         next_state = transition(record.state, RequestState.CODE_READY)
         files, patch = self._workspaces.collect_diff(record.id)
+        self._check_submission(files, patch)  # refused before anything is stored; the lease and state stay as they were
         diff_ref = self._workspaces.save_diff(record.id, patch)
         diff_sha = hashlib.sha256(patch.encode("utf-8")).hexdigest()
         updated = record.with_changes(state=next_state, diff_ref=diff_ref, changed_files=files, diff_sha256=diff_sha)
@@ -231,6 +238,20 @@ class RequestQueue:
         return {"recovered": recovered, "lost_sessions": lost, "orphans_removed": orphans}
 
     # --- internals ---------------------------------------------------------
+
+    def _check_submission(self, files: tuple[str, ...], patch: str) -> None:
+        """E.6-2 and E.6-3, minimal form. The messages give counts and the stack folder only, never file contents."""
+        outside = files_outside_stack(files, self._stack)
+        if outside:
+            raise ValueError(
+                f"Submission refused: {len(outside)} changed file(s) are outside the stack directory "
+                f"'{self._stack_dir}'. Nothing was stored."
+            )
+        if diff_too_large(patch):
+            raise ValueError(
+                f"Submission refused: the diff is larger than {MAX_DIFF_BYTES} bytes. "
+                "Split the change into smaller submissions. Nothing was stored."
+            )
 
     def _scoped(self, request_id: str) -> RequestRecord:
         record = self._store.get(request_id)

@@ -161,6 +161,7 @@ def test_the_in_process_claim_stores_the_manual_cursor_source(app_engine: Engine
     assert _sessions_of(app_engine, holder) == [{"source": "cursor_manual", "execution_mode": "manual_ide"}]
 
 
+@pytest.mark.simulated
 def test_the_claim_over_mcp_http_stores_the_declared_source_and_nothing_else(
     app_engine: Engine, tmp_path: Path
 ) -> None:
@@ -184,6 +185,7 @@ def test_the_claim_over_mcp_http_stores_the_declared_source_and_nothing_else(
     assert _sessions_of(app_engine, other_holder) == [{"source": "cursor_manual", "execution_mode": "manual_ide"}]
 
 
+@pytest.mark.simulated
 def test_the_agents_api_shows_the_stored_source_for_each_session(app_engine: Engine, tmp_path: Path) -> None:
     project = make_project(app_engine)
     target = make_target(app_engine, project)

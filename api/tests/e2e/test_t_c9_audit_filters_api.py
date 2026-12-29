@@ -41,6 +41,7 @@ def test_T_C9_action_filter_returns_only_that_action(api: ApiClient) -> None:
     assert _rows(api, action="no.such.action") == []
 
 
+@pytest.mark.simulated
 def test_T_C9_request_code_filter_returns_the_events_of_one_request(api: ApiClient, agent: SimulatedAgent) -> None:
     created = api.create_request(summary="E2E T-C9 audit request filter")
     assert created.status_code == 201, created.text

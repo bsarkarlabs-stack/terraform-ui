@@ -6,8 +6,12 @@ private = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers"
+addopts = "-ra --strict-markers -m 'not cursor_real'"
 pythonpath = ["."]
+markers = [
+    "simulated: uses the simulated MCP test client (not Cursor). Runs in the default suite.",
+    "cursor_real: needs a real Cursor IDE and the owner's setup. Deselected by default; run with -m cursor_real.",
+]
 
 [tool.ruff]
 line-length = 120
