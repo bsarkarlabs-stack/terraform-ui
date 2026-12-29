@@ -3,9 +3,15 @@
 // the app seed gives it an AWS account with no read role, so the run ends as failed (NotConfigured) inside the API,
 // before any AWS call. The run never reaches AWS. Run with the API as e2e-admin. Uses the E2E API (E2E_API_URL).
 import { expect, test } from "@playwright/test";
-import { API_URL, PROJECT, RUN, expectIdentity } from "./support";
+import { API_URL, PROJECT, RUN, expectIdentity, stack } from "./support";
 
 const TARGET = "client-sandbox";
+
+// A run from an earlier pass would leave the target with a run already, so the first assertion below would fail. The
+// test-only reset removes the unreferenced runs of this target before each pass. Nothing else is changed.
+test.beforeAll(() => {
+  stack(["reset-discovery"]);
+});
 
 test("T-D10-02: a discovery run started through the API refreshes the inventory page without a reload", async ({
   page,
