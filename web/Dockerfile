@@ -1,18 +1,18 @@
 # syntax=docker/dockerfile:1
 # Node 24 LTS line. Pin the exact version once the owner confirms the Node choice (see fullstack-developer).
-FROM node:24-slim AS deps
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS deps
 WORKDIR /srv/web
 COPY package.json package-lock.json ./
 RUN npm ci
 
-FROM node:24-slim AS build
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS build
 WORKDIR /srv/web
 COPY --from=deps /srv/web/node_modules ./node_modules
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 
-FROM node:24-slim AS run
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS run
 WORKDIR /srv/web
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
