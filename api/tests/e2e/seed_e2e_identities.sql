@@ -7,8 +7,12 @@ INSERT INTO users (login, display_name, status, platform_admin)
 VALUES
   ('e2e-requester', 'E2E requester (test identity)', 'active', false),
   ('e2e-auditor', 'E2E auditor (test identity)', 'active', false),
-  ('e2e-admin', 'E2E admin (test identity)', 'active', false)
+  ('e2e-admin', 'E2E admin (test identity)', 'active', true)
 ON CONFLICT (login) DO NOTHING;
+
+-- The local test admin is a Platform Admin (owner RBAC rule: only a platform admin creates projects). The INSERT above
+-- does not change a row that already exists in a kept volume, so the flag is set here as well. Only this login.
+UPDATE users SET platform_admin = true WHERE login = 'e2e-admin';
 
 INSERT INTO project_memberships (project_id, user_id, role)
 SELECT p.id, u.id, m.role
