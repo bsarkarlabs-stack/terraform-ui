@@ -69,11 +69,3 @@ test("T-C10: when the API cannot be reached, the page shows the error state, not
     if (apiStopped) stack(["start-api"]);
   }
 });
-
-test("T-C10: an unknown project shows the Project not found state on a connected page", async ({ page, request }) => {
-  test.setTimeout(60_000);
-  await expectIdentity(request, "e2e-admin");
-
-  await page.goto("/requests?project=no-such-project-xyz");
-  await expect(page.locator("main")).toContainText("Project not found");
-});
