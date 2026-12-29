@@ -35,7 +35,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
-from sqlalchemy import Connection, Engine, Row, and_, insert, select, update
+from sqlalchemy import Connection, Engine, Row, and_, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.auth.rbac import ProjectContext, target_allowed, visible_target_ids
@@ -581,6 +581,64 @@ def get_item(conn: Connection, ctx: ProjectContext, item_id: uuid.UUID) -> Row[A
     if visible is not None:
         query = query.where(inventory_items.c.target_id.in_(visible))
     return conn.execute(query).first()
+
+
+# D.12: fixed reasons for an item that cannot be imported (the API returns the message with the reason).
+IMPORT_REASON_MESSAGES: Final[dict[str, str]] = {
+    "already_managed": "this item is already managed by Terraform, so it cannot be imported again",
+    "terraform_defined": "this item is defined in the Terraform source; change it with a modify request",
+    "ownership_unclear": "the Terraform ownership of this item is not clear, so it cannot be imported yet",
+    "source_not_scanned": "the Terraform source of this target has not been scanned, so it cannot be imported yet",
+    "identity_not_verified": "this item has no verified cloud identifier, so it cannot be imported yet",
+    "ambiguous_identity": "more than one inventory item matches this resource, so it cannot be imported yet",
+}
+
+
+@dataclass(frozen=True)
+class ImportEligibility:
+    item_id: uuid.UUID
+    status: str  # eligible, locked or unknown
+    reason: str | None  # a key of IMPORT_REASON_MESSAGES, None when eligible
+
+
+def import_eligibility(conn: Connection, ctx: ProjectContext, item_id: uuid.UUID) -> ImportEligibility | None:
+    """D.12: whether an inventory item may be imported. None when the item is not visible to the caller.
+
+    Read only: no AWS call and no write. Names and tags are never used. Order of the checks:
+    - Terraform-managed items are locked (already_managed), whatever their deployment; Git-defined rows are locked
+      (terraform_defined): they change through a modify request;
+    - ownership that is not clearly unmanaged is unknown (ownership_unclear); unmanaged items stay import-only;
+    - a Terraform source that was not scanned (source_status other than ok) is unknown (source_not_scanned);
+    - an item without a cloud identifier is unknown (identity_not_verified);
+    - another item of this project with the same type and identifier is unknown (ambiguous_identity);
+    - otherwise the item is eligible.
+    """
+    item = get_item(conn, ctx, item_id)
+    if item is None:
+        return None
+    if item.ownership_status == "managed":
+        return ImportEligibility(item_id, "locked", "already_managed")
+    if item.stack is not None:
+        return ImportEligibility(item_id, "locked", "terraform_defined")
+    if item.ownership_status != "unmanaged":
+        return ImportEligibility(item_id, "unknown", "ownership_unclear")
+    if item.source_status != "ok":
+        return ImportEligibility(item_id, "unknown", "source_not_scanned")
+    if not item.identifier:
+        return ImportEligibility(item_id, "unknown", "identity_not_verified")
+    matches = conn.execute(
+        select(func.count())
+        .select_from(inventory_items)
+        .where(
+            inventory_items.c.project_id == ctx.project_id,
+            inventory_items.c.resource_type == item.resource_type,
+            inventory_items.c.identifier == item.identifier,
+            inventory_items.c.id != item.id,
+        )
+    ).scalar_one()
+    if matches:
+        return ImportEligibility(item_id, "unknown", "ambiguous_identity")
+    return ImportEligibility(item_id, "eligible", None)
 
 
 def target_id_for_key(conn: Connection, ctx: ProjectContext, target_key: str) -> uuid.UUID | None:

@@ -1,0 +1,247 @@
+"""D.12 import eligibility on real PostgreSQL 16 (phase 02d, D.12).
+
+GET /api/v1/projects/{slug}/inventory/{item_id}/import-eligibility returns eligible, locked or unknown with a fixed
+reason. Names and tags are never used. Unmanaged items stay import-only; a Git-defined configuration-only modify does
+not make an item eligible.
+
+T-D12-01: an unmanaged item with a verified identity and a scanned source is eligible.
+T-D12-02: an item that is already Terraform-managed, in any deployment state, is locked (no duplicate import).
+T-D12-03: two inventory items of the project that match the same identity give unknown (ambiguous_identity).
+T-D12-04: an item of another project is refused as not found, the same answer as an unknown id.
+T-D12-05: the endpoint makes no AWS call and writes no state (every table keeps its row count).
+Also: unclear ownership and an unscanned source are unknown, never eligible.
+
+No real AWS call: boto3 is patched to fail if it is reached. Fresh project, users and targets per test.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+from sqlalchemy import Engine, func, insert, select
+
+from app.db.inventory import discovery_runs, inventory_items
+from app.db.schema import metadata
+from tests.db.helpers import uid
+from tests.db.stage_b_support import make_project, make_user
+from tests.db.test_inventory_api import _client, _connected_target, _foreign_item
+
+
+def _item(
+    engine: Engine,
+    project: dict[str, Any],
+    target: dict[str, Any],
+    *,
+    identifier: str,
+    resource_type: str = "subnet",
+    ownership: str = "unmanaged",
+    deployment: str = "deployed",
+    source: str = "ok",
+    stack: str | None = None,
+    address: str | None = None,
+) -> uuid.UUID:
+    """One inventory item of the target, written directly with a finished run (not through the API)."""
+    with engine.begin() as conn:
+        run_id = conn.execute(
+            insert(discovery_runs)
+            .values(
+                project_id=project["id"],
+                target_id=target["id"],
+                account_ref="ref-d12",
+                region="us-east-1",
+                kind="aws",
+                status="succeeded",
+                idempotency_key=f"seed-{uid()}",
+                requested_by="seed",
+                item_count=1,
+                finished_at=datetime.now(UTC),
+            )
+            .returning(discovery_runs.c.id)
+        ).scalar_one()
+        item_id = conn.execute(
+            insert(inventory_items)
+            .values(
+                project_id=project["id"],
+                target_id=target["id"],
+                account_ref="ref-d12",
+                region="us-east-1",
+                resource_type=resource_type,
+                identifier=identifier,
+                name="a-name-hint-only",
+                source_status=source,
+                deployment_status=deployment,
+                ownership_status=ownership,
+                stack=stack,
+                terraform_address=address,
+                observed_run_id=run_id,
+            )
+            .returning(inventory_items.c.id)
+        ).scalar_one()
+    return uuid.UUID(str(item_id))
+
+
+def _eligibility(client: Any, slug: str, item_id: uuid.UUID) -> Any:
+    return client.get(f"/api/v1/projects/{slug}/inventory/{item_id}/import-eligibility")
+
+
+# --- T-D12-01: an unmanaged item with a verified identity is eligible ------------------------------------------------
+
+
+def test_T_D12_01_an_unmanaged_item_with_a_verified_identity_is_eligible(tmp_path: Path, app_engine: Engine) -> None:
+    project = make_project(app_engine)
+    user = make_user(app_engine, project, "requester")
+    target = _connected_target(app_engine, project)
+    item = _item(app_engine, project, target, identifier=f"subnet-{uid()}")
+
+    with _client(tmp_path, app_engine, user["login"]) as client:
+        response = _eligibility(client, project["slug"], item)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"item_id": str(item), "status": "eligible", "reason": None, "message": None}
+
+
+@pytest.mark.parametrize(
+    ("ownership", "source", "reason"),
+    [
+        ("unknown", "ok", "ownership_unclear"),
+        ("not_verified", "ok", "ownership_unclear"),
+        ("unmanaged", "not_run", "source_not_scanned"),
+        ("unmanaged", "partial", "source_not_scanned"),
+    ],
+)
+def test_unclear_ownership_or_an_unscanned_source_is_unknown_never_eligible(
+    tmp_path: Path, app_engine: Engine, ownership: str, source: str, reason: str
+) -> None:
+    project = make_project(app_engine)
+    user = make_user(app_engine, project, "requester")
+    target = _connected_target(app_engine, project)
+    item = _item(app_engine, project, target, identifier=f"subnet-{uid()}", ownership=ownership, source=source)
+
+    with _client(tmp_path, app_engine, user["login"]) as client:
+        body = _eligibility(client, project["slug"], item).json()
+    assert (body["status"], body["reason"]) == ("unknown", reason)
+    assert body["message"]
+
+
+# --- T-D12-02: a managed item, in any state, is locked ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("deployment", ["deployed", "not_deployed", "unknown", "not_verified"])
+def test_T_D12_02_a_managed_item_is_locked_whatever_its_deployment(
+    tmp_path: Path, app_engine: Engine, deployment: str
+) -> None:
+    project = make_project(app_engine)
+    user = make_user(app_engine, project, "requester")
+    target = _connected_target(app_engine, project)
+    item = _item(app_engine, project, target, identifier=f"subnet-{uid()}", ownership="managed", deployment=deployment)
+
+    with _client(tmp_path, app_engine, user["login"]) as client:
+        body = _eligibility(client, project["slug"], item).json()
+    assert (body["status"], body["reason"]) == ("locked", "already_managed")
+    assert body["message"]
+
+
+def test_T_D12_02_a_git_defined_item_is_locked_and_is_not_an_import_path(tmp_path: Path, app_engine: Engine) -> None:
+    project = make_project(app_engine)
+    user = make_user(app_engine, project, "requester")
+    target = _connected_target(app_engine, project)
+    item = _item(
+        app_engine,
+        project,
+        target,
+        identifier=f"tf-{uid()}",
+        ownership="managed",
+        deployment="not_verified",
+        stack=".",
+        address="aws_subnet.private",
+    )
+
+    with _client(tmp_path, app_engine, user["login"]) as client:
+        body = _eligibility(client, project["slug"], item).json()
+    assert (body["status"], body["reason"]) == ("locked", "already_managed")
+
+
+# --- T-D12-03: two matching identities give unknown -------------------------------------------------------------------
+
+
+def test_T_D12_03_two_items_with_the_same_identity_are_unknown_for_both(tmp_path: Path, app_engine: Engine) -> None:
+    project = make_project(app_engine)
+    user = make_user(app_engine, project, "requester")
+    first, second = _connected_target(app_engine, project), _connected_target(app_engine, project)
+    identifier = f"subnet-{uid()}"
+    item_a = _item(app_engine, project, first, identifier=identifier)
+    item_b = _item(app_engine, project, second, identifier=identifier)
+
+    with _client(tmp_path, app_engine, user["login"]) as client:
+        for item in (item_a, item_b):
+            body = _eligibility(client, project["slug"], item).json()
+            assert (body["status"], body["reason"]) == ("unknown", "ambiguous_identity")
+
+
+def test_T_D12_03_a_different_resource_type_with_the_same_identifier_is_not_a_match(
+    tmp_path: Path, app_engine: Engine
+) -> None:
+    project = make_project(app_engine)
+    user = make_user(app_engine, project, "requester")
+    first, second = _connected_target(app_engine, project), _connected_target(app_engine, project)
+    identifier = f"id-{uid()}"
+    item = _item(app_engine, project, first, identifier=identifier, resource_type="subnet")
+    _item(app_engine, project, second, identifier=identifier, resource_type="vpc")
+
+    with _client(tmp_path, app_engine, user["login"]) as client:
+        body = _eligibility(client, project["slug"], item).json()
+    assert (body["status"], body["reason"]) == ("eligible", None)
+
+
+# --- T-D12-04: another project's item is refused as not found ---------------------------------------------------
+
+
+def test_T_D12_04_an_item_of_another_project_is_not_found_like_an_unknown_one(
+    tmp_path: Path, app_engine: Engine
+) -> None:
+    project = make_project(app_engine)
+    other = make_project(app_engine)
+    user = make_user(app_engine, project, "requester")
+    foreign = _foreign_item(app_engine, other, _connected_target(app_engine, other))
+
+    with _client(tmp_path, app_engine, user["login"]) as client:
+        foreign_response = _eligibility(client, project["slug"], foreign)
+        unknown_response = _eligibility(client, project["slug"], uuid.uuid4())
+    assert foreign_response.status_code == 404
+    assert unknown_response.status_code == 404
+    assert foreign_response.json() == unknown_response.json()
+
+
+# --- T-D12-05: no AWS call and no write -------------------------------------------------------------------------------
+
+
+def _row_counts(engine: Engine) -> dict[str, int]:
+    with engine.connect() as conn:
+        return {
+            table.name: int(conn.execute(select(func.count()).select_from(table)).scalar_one())
+            for table in metadata.sorted_tables
+        }
+
+
+def test_T_D12_05_the_endpoint_makes_no_aws_call_and_writes_no_state(
+    tmp_path: Path, app_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse_aws(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("the import eligibility endpoint must not call AWS")
+
+    monkeypatch.setattr("boto3.Session", refuse_aws)
+    monkeypatch.setattr("boto3.client", refuse_aws)
+    project = make_project(app_engine)
+    user = make_user(app_engine, project, "requester")
+    target = _connected_target(app_engine, project)
+    item = _item(app_engine, project, target, identifier=f"subnet-{uid()}")
+    before = _row_counts(app_engine)
+
+    with _client(tmp_path, app_engine, user["login"]) as client:
+        response = _eligibility(client, project["slug"], item)
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "eligible"
+    assert _row_counts(app_engine) == before
