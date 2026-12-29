@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { API_BASE } from "@/lib/api/client";
-import { fetchResourceForm } from "@/lib/catalog-api";
+import { API_BASE } from "./lib/api/client";
+import { listProjects } from "./lib/api/projects";
+import { fetchResourceForm } from "./lib/catalog-api";
 
 // Unknown ids and unavailable resource types get a real 404 status before any page streams.
 // A notFound() inside a streamed page would still send HTTP 200 (soft 404), so the check happens here.
@@ -18,6 +19,15 @@ async function apiStatus(path: string): Promise<number | null> {
   } catch {
     return null;
   }
+}
+
+// The project a request page uses when its URL has no project query: the first project the caller can see, the
+// same choice resolveProject makes in the page. Null when the caller has no visible project or the API is not
+// reachable. In both cases the page shows its own message.
+async function defaultProjectSlug(): Promise<string | null> {
+  const listed = await listProjects();
+  if (!listed.ok || listed.data.length === 0) return null;
+  return listed.data[0].slug;
 }
 
 function notFoundPage(title: string, message: string, backHref: string, backLabel: string): NextResponse {
@@ -60,19 +70,37 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  // Request pages need the project (query "project"); without it the page picks the default project itself.
+  // Request pages: the request is checked in the project from the query "project", or, without the query, in the
+  // default project the page itself would use. A query that is not a project slug names no project, so the request
+  // cannot be in it and it gets the same 404.
   const requestMatch = /^\/requests\/([^/]+)(?:\/(?:diff|plan))?$/.exec(path);
-  const projectSlug = request.nextUrl.searchParams.get("project");
-  if (requestMatch && requestMatch[1] !== "new" && projectSlug && /^[a-z0-9][a-z0-9-]{0,62}$/.test(projectSlug)) {
-    const code = encodeURIComponent(decodeURIComponent(requestMatch[1]));
-    const status = await apiStatus(`/api/v1/projects/${encodeURIComponent(projectSlug)}/requests/${code}`);
-    if (status === 404 || status === 403) {
-      return notFoundPage(
+  if (requestMatch && requestMatch[1] !== "new") {
+    const requestNotFound = () =>
+      notFoundPage(
         "404: Request not found",
         "No request with this code is available in this project.",
-        `/requests?project=${encodeURIComponent(projectSlug)}`,
+        "/requests",
         "Back to requests",
       );
+    let code: string;
+    try {
+      code = encodeURIComponent(decodeURIComponent(requestMatch[1]));
+    } catch {
+      return requestNotFound(); // a code with a malformed percent escape cannot be a request
+    }
+    const projectParam = request.nextUrl.searchParams.get("project");
+    if (projectParam && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(projectParam)) return requestNotFound();
+    const projectSlug = projectParam ? projectParam : await defaultProjectSlug();
+    if (projectSlug) {
+      const status = await apiStatus(`/api/v1/projects/${encodeURIComponent(projectSlug)}/requests/${code}`);
+      if (status === 404 || status === 403) {
+        return notFoundPage(
+          "404: Request not found",
+          "No request with this code is available in this project.",
+          `/requests?project=${encodeURIComponent(projectSlug)}`,
+          "Back to requests",
+        );
+      }
     }
   }
 
