@@ -108,9 +108,7 @@ inventory_items = Table(
     Column("attributes", cast(Any, JSONB), nullable=False, server_default=text("'{}'::jsonb")),
     Column("observed_run_id", cast(Any, Uuid), nullable=False),
     Column("observed_at", cast(Any, DateTime(timezone=True)), nullable=False, server_default=text("now()")),
-    Column(
-        "source_revision", String(40), nullable=True
-    ),  # D.7: commit of the Terraform source (D.3 persistence not wired)
+    Column("source_revision", String(40), nullable=True),  # D.3/D.7: commit of the Terraform source (40-hex)
     _created(),
     ForeignKeyConstraint(
         ["target_id", "project_id"], ["targets.id", "targets.project_id"], name="fk_inventory_items_target"

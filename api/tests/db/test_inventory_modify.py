@@ -2,10 +2,12 @@
 
 The four eligibility cases of the owner rule (decisions.md, 29 Dec 2026, item 6):
 (a) T-D7-03: deployed and Terraform-managed, direct modify, stored with the observed run.
-(b) T-D7-05: not deployed and Terraform-managed, configuration-only change, no observed run needed; the repository,
-    stack, Terraform address and source revision are verified and stored on the reference row.
+(b) T-D7-05 (S4 rule, decisions item 8): Terraform-managed and Git-defined, deployment unknown, not_verified or
+    not_deployed, configuration-only change. No observed run, cloud ID or confirmed not_deployed is needed. The
+    source identity (complete scan, repository, stack, Terraform address, 40-hex revision) must be verified and is
+    stored on the row.
 (c) T-D7-04: unmanaged, refused with not_managed (the item belongs to the Import workflow, D.12).
-(d) T-D7-02: unverified (deployment or ownership not_verified, unknown or pending), refused with not_verified.
+(d) T-D7-02: unverified (pending deployment, or ownership or deployment not verified), refused with not_verified.
 T-D7-01: an item from another project (or another target, or an unknown id) is refused with the same code and message,
 and no reference row is written. T-D7-06: a deployed item without an observed run is a controlled refusal
 (no_observed_run, 409 at the API), never an exception. Migration 0004c round trip at the end.
@@ -88,6 +90,7 @@ def _item(
     stack: str | None = None,
     terraform_address: str | None = None,
     source_revision: str | None = None,
+    source_status: str = "ok",
 ) -> tuple[uuid.UUID, uuid.UUID]:
     """(item id, observed run id) for one inventory item of the target."""
     with engine.begin() as conn:
@@ -116,7 +119,7 @@ def _item(
                 region="us-east-1",
                 resource_type=resource_type,
                 identifier=f"{resource_type}-{uid()}",
-                source_status="ok",
+                source_status=source_status,
                 deployment_status=deployment,
                 ownership_status=ownership,
                 stack=stack,
@@ -279,12 +282,11 @@ def test_T_D7_01_a_foreign_request_id_is_not_found(app_engine: Engine) -> None:
 @pytest.mark.parametrize(
     ("deployment", "ownership"),
     [
-        ("not_verified", "managed"),
-        ("unknown", "managed"),
-        ("pending", "managed"),
+        ("pending", "managed"),  # S4: a pending deployment is never configuration-only eligible
         ("deployed", "unknown"),
         ("deployed", "not_verified"),
         ("not_deployed", "unknown"),
+        ("not_verified", "not_verified"),
     ],
 )
 def test_T_D7_02_unverified_items_are_refused(app_engine: Engine, deployment: str, ownership: str) -> None:
@@ -470,6 +472,34 @@ def test_T_D7_05_a_managed_not_deployed_item_is_allowed_for_a_config_only_change
     assert (row.terraform_address, row.source_revision) == ("aws_subnet.web", REVISION)
 
 
+@pytest.mark.parametrize("deployment", ["unknown", "not_verified"])
+def test_T_D7_05_a_verified_git_source_is_accepted_whatever_its_unverified_deployment(
+    app_engine: Engine, deployment: str
+) -> None:
+    # S4: the source identity is verified; deployment Unknown or Not Verified does not block a config-only change.
+    project = make_project(app_engine)
+    target = make_target(app_engine, project)
+    user = make_user(app_engine, project, "requester")
+    with app_engine.begin() as conn:
+        request_id = _modify_request(conn, project, target, user)
+    _stack(app_engine, project, target)
+    item, _ = _item(
+        app_engine,
+        project,
+        target,
+        deployment=deployment,
+        ownership="managed",
+        stack=STACK,
+        terraform_address="aws_subnet.web",
+        source_revision=REVISION,
+    )
+
+    with app_engine.begin() as conn:
+        stored = record_modify_reference(conn, project["id"], request_id, item)
+    assert (stored.reference_mode, stored.observed_run_id, stored.repository_ref) == ("config_only", None, REPOSITORY)
+    assert [r.reference_mode for r in _refs_for(app_engine, request_id)] == ["config_only"]
+
+
 def test_T_D7_05_a_config_only_change_needs_no_observed_run(app_engine: Engine, owner_engine: Engine) -> None:
     project = make_project(app_engine)
     target = make_target(app_engine, project)
@@ -506,8 +536,17 @@ def test_T_D7_05_a_config_only_change_needs_no_observed_run(app_engine: Engine, 
         {"source_revision": None},
         {"repo_status": "unverified"},  # the repository connection is not active
         {"stack_status": "disabled"},  # the stack is disabled
+        {"source_status": "partial"},  # the source scan is partial: identity is not fully verified
     ],
-    ids=["no-stack", "unregistered-stack", "no-address", "no-revision", "repo-unverified", "stack-disabled"],
+    ids=[
+        "no-stack",
+        "unregistered-stack",
+        "no-address",
+        "no-revision",
+        "repo-unverified",
+        "stack-disabled",
+        "partial-source",
+    ],
 )
 def test_T_D7_05_a_config_only_change_needs_a_verified_source_identity(
     app_engine: Engine, overrides: dict[str, Any]
@@ -518,6 +557,7 @@ def test_T_D7_05_a_config_only_change_needs_a_verified_source_identity(
         "source_revision": REVISION,
         "repo_status": "active",
         "stack_status": "active",
+        "source_status": "ok",
     }
     settings.update(overrides)
     project = make_project(app_engine)
@@ -535,6 +575,7 @@ def test_T_D7_05_a_config_only_change_needs_a_verified_source_identity(
         stack=settings["stack"],
         terraform_address=settings["terraform_address"],
         source_revision=settings["source_revision"],
+        source_status=settings["source_status"],
     )
 
     assert _refuse(app_engine, project, request_id, item) == "not_verified"
