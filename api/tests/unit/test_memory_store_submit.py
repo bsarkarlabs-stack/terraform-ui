@@ -158,3 +158,27 @@ def test_memory_expired_lease_on_a_codeready_request_closes_without_requeue(
     assert CODE not in [record.id for record in queue.list_pending()]
     with pytest.raises(LeaseError, match="No active lease"):
         queue.heartbeat(CODE, legacy_proof)
+
+
+def test_b8_codeready_request_sent_to_needs_correction_can_be_claimed_again_at_once(
+    clock: FakeClock, workspaces: FakeWorkspaces
+) -> None:
+    # B8: the submit closes the lease. A CodeReady request that is sent back to NeedsCorrection holds no lease, so a new
+    # claim is not refused with "already claimed" and gets a new token.
+    store = InMemoryRequestStore(demo_records())
+    queue = _queue(store, clock, workspaces)
+    _, first_token = queue.claim(CODE, "agent-mem")
+    submitted = queue.submit_code_diff(CODE, first_token)
+    assert submitted.state == RequestState.CODE_READY
+    assert submitted.lease is None
+
+    stored = store.get(CODE)
+    assert stored is not None
+    store.put(stored.with_changes(state=RequestState.NEEDS_CORRECTION))
+
+    claimed, second_token = queue.claim(CODE, "agent-mem")
+
+    assert claimed.state == RequestState.CLAIMED
+    assert claimed.lease is not None
+    assert second_token != first_token
+    assert claimed.attempts == 2

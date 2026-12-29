@@ -253,11 +253,15 @@ class PostgresRequestStore:
     def _beat(self, conn: Connection, active: Any, now: datetime) -> None:
         if active is None:
             return
-        conn.execute(
+        # A closed session (revoked or ended) is never revived. The refusal raises inside the caller's transaction, so
+        # the caller's write (for example a progress event) is rolled back with it. A lost session is revived as before.
+        beat = conn.execute(
             update(agent_sessions)
-            .where(agent_sessions.c.id == active.agent_session_id)
+            .where(agent_sessions.c.id == active.agent_session_id, agent_sessions.c.status != "closed")
             .values(last_heartbeat_at=now, status="active")
         )
+        if (beat.rowcount or 0) == 0:
+            raise LeaseError("Agent session has been revoked.")
         conn.execute(update(job_attempts).where(job_attempts.c.id == active.job_attempt_id).values(heartbeat_at=now))
 
     def _audit(
