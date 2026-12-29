@@ -222,3 +222,23 @@ The owner approved these and delegated routine SSE and test decisions to the Tec
 2. **Selector test data (Stage C and D acceptance).** The seeded inventory has a managed, deployed test VPC `vpc-mock-01` in `unified-uat`. The Stage C subnet specs choose their VPC through the real selector. A separate target with no VPC covers the empty and disabled state. T-D10-03's exact VPC list includes `vpc-mock-01`. No app bypass was added.
 3. **Modify identity is enforced by the backend** (the approved rule for dashboard, REST and MCP). The caller's `existing_item_id` is authoritative. `resource_reference` is derived from the item's stored Terraform address, and a caller-supplied value is accepted only on an exact match.
 4. **T-D10-02 is repeatable.** Its `beforeAll` resets only the test-only `client-sandbox` discovery runs of `proj-demo` that nothing references. No assertion changed.
+
+## Centralized secrets and credentials (PROPOSED, owner review pending, 29 Dec 2026)
+
+Not locked. The owner has not decided these items. Design: [docs/design/secrets-and-credentials.md](../design/secrets-and-credentials.md). Stage C and D closure is not delayed, and no code is written for this.
+
+Proposed rules, to be confirmed by the owner:
+1. Metadata and secret values are stored apart. Rows hold references and status only. No secret value, access key, session token or private key is returned by any API, MCP tool, log, audit event or Cursor workspace.
+2. Credential methods in order of preference: AssumeRole from an existing identity; local AWS profile (laptop, UAT only); GitHub OIDC (CI); GitHub App installation token (GitHub connection); static access key as a fallback only.
+3. Secrets are resolved inside the backend broker, for one purpose, in memory. Missing, expired, revoked or mismatched credentials fail closed.
+4. Pilot secret provider: Compose file secrets (read-only, owner-only). Stage I adds AWS Secrets Manager with KMS or the company vault. No separate secret service.
+5. The dashboard can add, verify, rotate, revoke and disconnect references. Nobody can reveal a stored value.
+
+Open owner decisions (recommendation in brackets):
+- O-1 Expected AWS account ID: keep in the provider file, shown masked, not in rows [recommended].
+- O-2 Static access key fallback: UAT and local only, 90-day rotation, blocked for SBE and client production [recommended].
+- O-3 Enterprise secret store: AWS Secrets Manager if the platform runs in AWS, otherwise the company vault [recommended, decide before Stage I].
+- O-4 Read role: AssumeRole with external ID, read-only actions [recommended].
+- O-5 GitHub connection: GitHub App (works on Free) [recommended]; fine-grained token as fallback.
+- O-6 Two-person rule for replacing or revoking production credentials [recommended].
+- O-7 Pilot value entry: owner places values in the provider file until Stage I [recommended].

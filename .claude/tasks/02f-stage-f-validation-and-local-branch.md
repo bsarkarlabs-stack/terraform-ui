@@ -141,3 +141,9 @@ Each F.6 to F.13 step passes its own tests before the next step starts. The simu
 - GitHub push, PR and branch protection (needs a GitHub connection and commit identity decision Q-D).
 - `terraform plan` against AWS (needs read credentials and I-2).
 - Approval and UAT apply (needs owner sign-off and AWS write roles).
+
+## Secrets for the validator path: Stage F part (proposed 29 Dec 2026, owner review pending)
+Design: [secrets-and-credentials.md](../../docs/design/secrets-and-credentials.md) section 12.
+- [ ] SEC-F1 Validators (fmt, validate, tflint, the scanner) run with a scrubbed environment. No broker output and no inherited variables reach them (SEC-T07).
+- [ ] SEC-F2 Environment-specific checks use reference names only, never values.
+- [ ] SEC-F3 Validator logs pass the redaction filter. Test: SEC-T01 on the validator's stdout and stderr.

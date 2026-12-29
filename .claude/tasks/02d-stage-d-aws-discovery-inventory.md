@@ -35,6 +35,12 @@ Also: `platform_events` gains `inventory.updated`, `discovery.started`, `discove
 - [ ] D1-1 AWS account connection detail: `read_role_ref`, region label, environment (from B.3 connections API). Validation refuses a 12-digit account ID in any field (test).
 - [ ] D1-2 Repository connection detail: repo reference and default branch. For this stage the source is the local sample path set in `SBE_SOURCE_REPO`; the GitHub connection is pending (owner-approved later).
 - [ ] D1-3 Settings: `SBE_DISCOVERY_MINUTES` (default 60; 0 disables the schedule).
+- [ ] SEC-D1-1 (proposed, owner review pending; design [secrets-and-credentials.md](../../docs/design/secrets-and-credentials.md) section 12) `secret_references` migration and the new columns on `aws_accounts` and `repository_connections`. Revision number set from the current Alembic head when D.1 starts.
+- [ ] SEC-D1-2 `compose_file` and `env` secret providers, and the credential broker with `verify` and `discovery` purposes only. No apply path.
+- [ ] SEC-D1-3 Account and reference verify endpoints, with stubbed STS (no real AWS). Wrong account gives `wrong_account`.
+- [ ] SEC-D1-4 Create, list, rotate and revoke endpoints, with the permissions in the design (section 7). Cross-project access returns 404.
+- [ ] SEC-D1-5 Logging redaction filter and sanitized error codes. Tests SEC-T01 (sentinel never leaks), SEC-T06 (raw-looking locator refused).
+- [ ] SEC-D1-6 Audit events for create, verify, rotate, revoke and disconnect, with no value.
 
 ## D.2 AWS read-only discovery (Boto3)
 

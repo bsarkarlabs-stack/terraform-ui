@@ -119,6 +119,17 @@ Start M0 and M1 when the owner confirms:
 2. The UAT account ID, region, VPC IDs, and the local path of the existing Terraform repo or ZIP.
 3. The Cursor plan name and that code may be sent to the model.
 
+## 8A. Centralized secrets and credentials (proposal, owner review pending)
+
+Full design: [docs/design/secrets-and-credentials.md](docs/design/secrets-and-credentials.md). No code is written for it, and it does not delay Stage C or D closure.
+
+- Store metadata and secrets apart. Rows hold references and status. Secret values, access keys, session tokens and private keys never go into rows, responses, MCP outputs, logs, audit events or the Cursor workspace.
+- Prefer no stored secret. Order: AssumeRole from an existing identity (discovery, verify), a local AWS profile (laptop, UAT only), GitHub OIDC (plan and apply, CI only), a GitHub App token for the GitHub connection, and a static access key only as a fallback (UAT and local, 90-day rotation).
+- Resolve secrets inside the backend broker, for one purpose, in memory. Fail closed on missing, expired, revoked or mismatched credentials. Verify the account (STS) before any action.
+- Pilot: Compose file secrets, read-only, owner-only. Stage I adds AWS Secrets Manager (KMS) and write-only value entry. No separate secret service.
+- Dashboard controls: add, verify, rotate (with new-version verification), revoke and disconnect. Viewers and requesters see masked status only. Nobody can reveal a value.
+- Open owner decisions (design section 11): the expected account ID location, the access-key fallback policy, the enterprise secret store, the read-role mechanism, the GitHub App choice, the two-person rule for production, and pilot value entry.
+
 ## 9. Sources
 
 - [GitHub plans and feature availability](https://docs.github.com/en/get-started/learning-about-github/githubs-plans)

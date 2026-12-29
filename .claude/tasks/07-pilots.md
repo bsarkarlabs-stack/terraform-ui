@@ -30,3 +30,6 @@ All T6 tests pass; run links and audit entries recorded; owner decides whether t
 ## Terraform import pilot: Stage H part (owner direction 29 Dec 2026)
 - [ ] H-IMP-1 End-to-end import pilot on the approved stack: discover, check eligibility, create the import request, generate configuration with Cursor, validate, approve, import, verify the state, update ownership.
 - [ ] H-IMP-2 Acceptance: no real import runs before the owner approves the target account, and the pilot uses sanitized sample source until the data-sharing check in decisions.md is verified.
+## Secrets: Stage H part (proposed 29 Dec 2026, owner review pending)
+Design: [secrets-and-credentials.md](../../docs/design/secrets-and-credentials.md) section 12.
+- [ ] SEC-H1 Before any plan in a pilot, the target account is verified (STS, expected account). A wrong account is refused and nothing runs (SEC-T03).

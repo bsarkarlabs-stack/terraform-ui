@@ -175,3 +175,9 @@ Cursor Agent uses two MCP servers, and they have separate jobs:
 ### E.23 Session credential transport (no secret in model-visible content)
 - [ ] E23-1 A session credential is never a tool argument and never appears in chat context. It is sent as a transport header from the client configuration, or through a trusted integration layer. Project and target authorization still applies on every tool.
 - [ ] E23-2 Tests: T-E23-01 a tool call that passes a credential as an argument is refused; T-E23-02 the credential is absent from the tool schema, the audit rows and work/_activity.log.
+
+### E.24 Credentials on the agent path (proposed, owner review pending)
+Design: [secrets-and-credentials.md](../../docs/design/secrets-and-credentials.md) section 12. Nothing here is built until Stage E starts.
+- [ ] SEC-E1 Agent session tokens are stored only as a SHA-256 digest, with expiry and revocation (M7).
+- [ ] SEC-E2 No MCP tool output contains a secret, token or secret-reference locator field. Test: SEC-T01 on every tool response.
+- [ ] SEC-E3 The Cursor workspace contains no credential, no broker output and no provider file. Test: a scan of the workspace for AWS key and GitHub token patterns finds nothing.
