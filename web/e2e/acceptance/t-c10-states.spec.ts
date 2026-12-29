@@ -61,8 +61,9 @@ test("T-C10: when the API cannot be reached, the page shows the error state, not
 
     await page.goto(`/requests?project=${PROJECT}`);
     // Scoped to main: the Next.js route announcer is also role="alert" and made the bare locator ambiguous.
+    // 45 s, not 30 s: the whole run took 32.8 s with stop-api and start-api, so 30 s left no margin (harness timing only).
     await expect(page.locator("main").getByRole("alert")).toContainText("The platform API is not reachable", {
-      timeout: 30_000,
+      timeout: 45_000,
     });
   } finally {
     if (apiStopped) stack(["start-api"]);
