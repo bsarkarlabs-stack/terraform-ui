@@ -38,8 +38,14 @@ export const ITEM_NOT_AVAILABLE =
 export const ITEM_REFUSED =
   "This resource cannot be used for this change. Choose a verified resource of this type that fits the change: a deployed resource takes a direct change, and a managed resource with a verified Terraform source takes a configuration-only change, whatever its deployment status. If the same change is already open, change the values instead.";
 
-// The API's fixed 400 texts for a refused inventory item (MODIFY_REFERENCE_MESSAGES in api/app/services/inventory.py).
-// They are shown verbatim. Any other string detail is not shown: it gets ITEM_REFUSED.
+// The API's fixed texts for a refused inventory item (MODIFY_REFERENCE_MESSAGES in api/app/services/inventory.py).
+// They are shown verbatim (DEF-R1). Any other string detail is not shown: it gets the fixed copy above.
+// 404 (not_found): one text for another project's, another target's or an unknown item, so no item can be probed.
+export const ITEM_NOT_FOUND_TEXT = "the inventory item was not found for this request's target";
+// 409 (no_observed_run): a deployed item with no observed discovery run.
+export const ITEM_NO_OBSERVED_RUN_TEXT =
+  "the inventory item has no observed discovery run; run discovery again before referencing it";
+// The API's fixed 400 texts for a refused inventory item.
 export const MODIFY_REFUSAL_TEXTS: ReadonlySet<string> = new Set([
   "the inventory item is not of the request's resource type",
   "only a modify request can reference an existing resource",
@@ -54,8 +60,15 @@ export function itemRefusalMessage(failure: {
   fields?: Record<string, string> | null;
   detail?: string;
 }): string | null {
-  if (failure.kind === "not_found") return ITEM_NOT_AVAILABLE;
-  if (failure.kind === "conflict") return ITEM_REFUSED;
+  // A 404 shows the API text only when it is that text. Any other 404 gets the fixed copy.
+  if (failure.kind === "not_found") {
+    return failure.detail === ITEM_NOT_FOUND_TEXT ? ITEM_NOT_FOUND_TEXT : ITEM_NOT_AVAILABLE;
+  }
+  // A 409 shows the API text only for no_observed_run. Any other 409 (a refused item, or the same change already
+  // open) gets the fixed copy.
+  if (failure.kind === "conflict") {
+    return failure.detail === ITEM_NO_OBSERVED_RUN_TEXT ? ITEM_NO_OBSERVED_RUN_TEXT : ITEM_REFUSED;
+  }
   if (failure.kind === "invalid" && failure.detail !== undefined) {
     return MODIFY_REFUSAL_TEXTS.has(failure.detail) ? failure.detail : ITEM_REFUSED;
   }
