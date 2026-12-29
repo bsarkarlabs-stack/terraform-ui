@@ -27,6 +27,10 @@ _TYPE_RE = re.compile(r"\s*([a-z]+)\s*(?:\((.*)\))?\s*")
 _SIMPLE_TYPE_ARG_RE = re.compile(r"\s*([a-z]+)\s*")
 _TYPE_HEADS = frozenset({"string", "number", "bool", "any", "list", "set", "map", "tuple", "object"})
 _DRIVE_RE = re.compile(r"[A-Za-z]:")
+# GAP-5: a version constraint is digits, dots, operators and spaces only (">= 1.5.0", "~> 5.0").
+_VERSION_RE = re.compile(r"[0-9A-Za-z.<>=~!,| *+-]{1,64}")
+_LOCK_FILE_NAME = ".terraform.lock.hcl"
+_MAX_PROVIDERS = 64
 
 # Token shapes that must never leave this module (same families as the git secret scan).
 _SECRET_PATTERNS = (
@@ -51,6 +55,24 @@ class ResourceRecord:
 
 
 @dataclass(frozen=True)
+class ProviderRequirement:
+    """A provider local name and its version constraint, when the source states one as a literal."""
+
+    name: str
+    version: str | None
+
+
+@dataclass(frozen=True)
+class RootMetadata:
+    """GAP-5: metadata of one root stack. Presence only for the lock file: its content is never read."""
+
+    stack: str
+    required_version: str | None
+    providers: tuple[ProviderRequirement, ...]
+    lock_file_present: bool
+
+
+@dataclass(frozen=True)
 class DiscoveryError:
     path: str
     message: str
@@ -64,6 +86,7 @@ class DiscoveryResult:
     variables: dict[str, dict[str, str]] = field(default_factory=dict)
     outputs: dict[str, list[str]] = field(default_factory=dict)
     errors: list[DiscoveryError] = field(default_factory=list)
+    roots: list[RootMetadata] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -103,6 +126,7 @@ def discover_terraform_source(root: Path) -> DiscoveryResult:
         variables[stack], outputs[stack] = _stack_interface(index, stack, errors)
 
     resources = sorted(walker.resources, key=lambda r: (r.stack, r.address, r.file))
+    roots = [_root_metadata(index, source_root, stack) for stack in stacks]
     return DiscoveryResult(
         stacks=stacks,
         modules=sorted(walker.modules),
@@ -110,7 +134,55 @@ def discover_terraform_source(root: Path) -> DiscoveryResult:
         variables=variables,
         outputs=outputs,
         errors=list(dict.fromkeys(errors + walker.errors)),
+        roots=roots,
     )
+
+
+def _root_metadata(index: _SourceIndex, root: Path, stack: str) -> RootMetadata:
+    """The Terraform version and provider requirements of one stack, from its .tf files, and the presence of its lock
+    file. The lock file is only tested for existence (no open, no read). A symbolic link or a file outside the root
+    does not count as present."""
+    required: str | None = None
+    versions: dict[str, str | None] = {}
+    for parsed in index.parsed.get(stack, []):
+        for terraform in _blocks(parsed.body, "terraform"):
+            if required is None:
+                required = _version_literal(terraform.get("required_version"))
+            for entry in _blocks(terraform, "required_providers"):
+                for key, spec in entry.items():
+                    name = _plain_name(key)
+                    if name is not None and isinstance(spec, dict):
+                        versions[name] = _version_literal(spec.get("version"))
+        for labels, _ in _labelled_items(parsed.body, "provider", 1):
+            name = _plain_name(labels[0])
+            if name is not None:
+                versions.setdefault(name, None)
+    providers = tuple(ProviderRequirement(name, versions[name]) for name in sorted(versions)[:_MAX_PROVIDERS])
+    return RootMetadata(stack, required, providers, _lock_file_present(root, stack))
+
+
+def _version_literal(raw: object) -> str | None:
+    """A literal version constraint, or None for an expression, a non-string or a value outside the shape."""
+    if not isinstance(raw, str):
+        return None
+    text = _unquote(raw)
+    if "${" in text or _VERSION_RE.fullmatch(text) is None or _is_secret_like(text):
+        return None
+    return text.strip()
+
+
+def _plain_name(value: str) -> str | None:
+    """A provider local name: a plain identifier that does not look like a secret."""
+    if _IDENTIFIER_RE.fullmatch(value) is None or _is_secret_like(value):
+        return None
+    return value
+
+
+def _lock_file_present(root: Path, stack: str) -> bool:
+    path = root / _join(stack, _LOCK_FILE_NAME)
+    if path.is_symlink():
+        return False
+    return path.is_file() and path.resolve().is_relative_to(root)
 
 
 def to_inventory_rows(result: DiscoveryResult) -> list[dict[str, str | None]]:
