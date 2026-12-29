@@ -17,8 +17,10 @@ The queue rules stay in app/services/request_queue.py. This store only keeps the
 
 from __future__ import annotations
 
+import hmac
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -172,12 +174,14 @@ class PostgresRequestStore:
             saved = self._load_by_id(conn, row.id)
         return saved
 
-    def append_event(self, request_id: str, event_type: str, actor_id: str, payload: dict[str, Any]) -> None:
-        """Progress and similar events. Not a state change, so no audit row; linked to the active attempt."""
+    def append_event(
+        self, request_id: str, event_type: str, actor_id: str, payload: dict[str, Any], token_digest: str
+    ) -> None:
+        """Progress and similar events. Not a state change, so no audit row; linked to the active attempt.
+        Fenced (B1): the lease token digest is checked in the same transaction as the insert."""
         now = self._clock()
         with self._engine.begin() as conn:
-            row = self._request_row(conn, request_id)
-            active = self._active_lease(conn, row.id)
+            row, active = self._fenced_lease(conn, request_id, token_digest, now)
             conn.execute(
                 insert(platform_events).values(
                     project_id=row.project_id,
@@ -192,11 +196,20 @@ class PostgresRequestStore:
             )
             self._beat(conn, active, now)
 
-    def touch_session(self, request_id: str, holder: str) -> None:
+    def touch_session(self, request_id: str, token_digest: str) -> None:
+        """Heartbeat for the active claim. Fenced (B1): a stale token is refused and touches nothing."""
         now = self._clock()
         with self._engine.begin() as conn:
-            row = self._request_row(conn, request_id)
-            self._beat(conn, self._active_lease(conn, row.id), now)
+            _, active = self._fenced_lease(conn, request_id, token_digest, now)
+            self._beat(conn, active, now)
+
+    @contextmanager
+    def lock_request(self, request_id: str) -> Iterator[None]:
+        """B3 cross-process: hold the request row lock for the block. put() takes the same row lock to commit a
+        claim's lease, so a claim in another process waits until the block ends."""
+        with self._engine.begin() as conn:
+            conn.execute(select(requests.c.id).where(requests.c.code == request_id).with_for_update())
+            yield
 
     def mark_lost_sessions(self, cutoff: datetime) -> int:
         """Sessions that hold an active claim and have not sent a heartbeat since cutoff are marked lost.
@@ -264,20 +277,35 @@ class PostgresRequestStore:
 
     # --- internals ---------------------------------------------------------
 
-    def _request_row(self, conn: Connection, request_id: str) -> Any:
+    def _fenced_lease(self, conn: Connection, request_id: str, token_digest: str, now: datetime) -> tuple[Any, Any]:
+        """B1: the active lease of the request, only when token_digest is its digest and it has not expired.
+
+        The request row is locked first, in the same order put() uses, so a concurrent claim cannot commit a new lease
+        between this check and the caller's write. The caller writes in the same transaction. Raises LeaseError when
+        the token is not the active one (a stale agent), so nothing is written for it."""
         row = conn.execute(
-            select(requests.c.id, requests.c.code, requests.c.project_id).where(requests.c.code == request_id)
+            select(requests.c.id, requests.c.code, requests.c.project_id)
+            .where(requests.c.code == request_id)
+            .with_for_update()
         ).first()
         if row is None:
             raise LookupError(f"unknown request {request_id}")
-        return row
-
-    def _active_lease(self, conn: Connection, request_uuid: uuid.UUID) -> Any:
-        return conn.execute(
-            select(leases.c.agent_session_id, leases.c.job_attempt_id).where(
-                leases.c.request_id == request_uuid, leases.c.released_at.is_(None)
+        active = conn.execute(
+            select(
+                leases.c.id,
+                leases.c.agent_session_id,
+                leases.c.job_attempt_id,
+                leases.c.token_digest,
+                leases.c.expires_at,
             )
+            .where(leases.c.request_id == row.id, leases.c.released_at.is_(None))
+            .with_for_update()
         ).first()
+        if active is None or not hmac.compare_digest(active.token_digest, token_digest):
+            raise LeaseError("Lease token does not match this request.")
+        if active.expires_at <= now:
+            raise LeaseError("Lease has expired. Claim the request again.")
+        return row, active
 
     def _beat(self, conn: Connection, active: Any, now: datetime) -> None:
         if active is None:
