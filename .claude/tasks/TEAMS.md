@@ -117,7 +117,7 @@ Verified from the two handovers and git. "Merged" means on `int/project` at `557
 |---|---|---|---|
 | **Stabilization (C/D)** | Active. Stage C **not accepted**; Stage D **not accepted**. | S-5 `stab/dev-01/s5-margin` `526f5dd` (lint and tsc pass). D.10 canonical `senior/d10-consolidate` `269754d`. D1 fix uncommitted in `fix-d1-account-id` (88 unit tests pass). | T-C13 screenshots. Five serial reruns on the release candidate. QA verdicts S-7. Owner acceptance S-8. The Stage C evidence run saved no logs; T-C8 and T-C9 fail; the 10 skipped end-to-end tests have not run. |
 | **Stage E** | Active on branches. Nothing merged. | E.backend `agent/dev-02/e-migration-0006b` `3bdc076`. E.20 `stage-e/execution-status-labels` `9c8a7d9` (208/208, lint clean). E.12 `stage-e/enrollment` `179f13a`. E.13 `07898a4`, E.14 `229340e`, E.16 `89635f9`, E.17 `7badbb6`, E.19 `9129f1d`, E.21 `ffb053a`. E23 xfail `dev02/stage-e-session-binding` `6e54f0d`. Schema sync `dev02/stage-e-schema-sync` `376a529`. | E23 transport decision. Owner approval for the Cursor dummy-credential test. Migration comparison before the E.backend merge. E.frontend `dev01/stage-e-frontend` `769b3b1` after E.backend. |
-| **Stage F** | Pure modules on rebased lines. Not wired. | Canonical base `stage-f/f1-static-checks-base` (F1 100 tests). F2 28, F6 33, F7 57, F10 47, F11 43 tests passing. | F2-2, F10-3/4/5, F11-5, F.3, F.4, F.8, F.11, F.12, F.13, F5-1. F10-2 retry limit (5 or 3). Migration `0007_stage_f_validation` (owner to confirm). |
+| **Stage F** | Pure modules on rebased lines. Not wired. | Canonical base `stage-f/f1-static-checks-base` (F1 100 tests). F2 28, F6 33, F7 57, F10 47, F11 43 tests passing. | F2-2, F10-3/4/5, F11-5, F.3, F.4, F.8, F.11, F.12, F.13, F5-1. F10-2 retry limit (5 or 3). Migration `0009` (working name, confirm when Stage F starts). |
 | **Stage G** | Design only. | `docs/stage-g-plan` `18920d1`. | Owner decisions P-1 to P-22 before any implementation. |
 | **Stage H** | Not started. | None. | Depends on E, F, G. |
 | **Stage I** | Plan and partial implementation. | SI-8.2 `stage-i/si82-digest-pins` `29e9702` (T-SI-16 fails 5/5 before, passes after). H2 check `stage-i/h2-account-check` `7374144` (19 unit tests; not wired). | H2 wiring (O-1, D4). D16 and T-SI-01 to 04. Owner decisions OD-01 to OD-20. |
@@ -132,9 +132,9 @@ Verified from the two handovers and git. "Merged" means on `int/project` at `557
 - **On `int/project` (557fc13):** `0004d` to `0004i` (gap migrations), `0005_stage_e_cursor`, `0006_stage_e_cursor`. Head: `0006_stage_e_cursor`.
 - **Pending migration lines:**
   - E.backend `agent/dev-02/e-migration-0006b` (`3bdc076`) reconciles the enrollment merge. Before merging, compare its `0005` and `0006` files with those on `int/project`. If they differ, choose one; the choice is the Project Manager's, with owner approval.
-  - Stage F: `0007_stage_f_validation` (proposed). Owner to confirm.
+  - Stage F: `0009` (working name, confirm when Stage F starts). `0007_grants_hardening` is on `agent/dev-05/mustfix-enrollment-grants`; `0008_db_composite_fks` is on `agent/dev-11/db-composite-fks`.
   - Retired: `agent/dev-02/e-sessions-lease` (`0005`). Not merged.
-- **Correction needed:** `docs/decisions.md` (29 Dec entry, line 108) still gives Stage F as `0006`. That number is now Stage E's. Update the decision when the owner confirms `0007`.
+- **Resolved (docs review):** `docs/decisions.md` (29 Dec entry) now gives Stage F as `0009 (working name, confirm when Stage F starts)`. `0006` is Stage E's.
 - **Merge gate for any migration:** one head (`alembic heads`); upgrade, downgrade and re-upgrade on PostgreSQL 16; the drift check in `tests/db`.
 
 ## 7. Staffing status (counts)

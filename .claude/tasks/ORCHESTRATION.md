@@ -33,8 +33,9 @@ under the rules of the `tech-lead` agent (`.claude/agents/tech-lead.md`). Phase 
   with evidence. Never changes application code.
 - **infrastructure-platform-architect** (on demand): independent architecture and DevSecOps review. Reports findings
   only. It is a separate role from the leader and from the QA tester.
-- **progress-auditor** (read-only): reviews the team when the monitor raises an alert or on the two-minute cycle the
-  owner requested. Reports findings only.
+- **progress-auditor** (read-only): reviews the team on a timed cycle. **OWNER-NEEDED:** this line says two minutes;
+  docs/decisions.md item 7 and the rest of this file say four minutes. The owner must confirm one value before this
+  line is final. Reports findings only.
 - **developer-01 / developer-02 / senior-reliability-developer:** implement only the task they are given, in their
   own worktree and branch. They add tests, commit locally, and report to the leader. They never merge, never push,
   never rewrite history.

@@ -170,6 +170,7 @@ Cursor Agent uses two MCP servers, and they have separate jobs:
 ## Owner direction (29 Dec 2026): tasks E.22 and E.23
 
 ### E.22 Terraform import configuration (Cursor Agent only)
+**Status: NOT DONE.** No code and no tests exist for E.22. E22-1 to E22-3 are open. Stage E is not complete while E.22 is open.
 - [ ] E22-1 Cursor Agent reads the existing Terraform repository, asks HashiCorp MCP for the provider documentation, and writes the resource configuration and declarative import blocks through the platform MCP. The platform writes no Terraform itself.
 - [ ] E22-2 The import configuration uses only items with import eligibility eligible (D.12). Module structure, naming and provider constraints are kept.
 - [ ] E22-3 Tests: T-E22-01 an import block for a non-eligible item is refused; T-E22-02 the generated configuration keeps the provider version pinned in the lock file.

@@ -81,7 +81,7 @@ All T-F tests pass on PostgreSQL where persistence is involved; the simulated en
 
 ## Owner requirements added (28 Dec 2026) and their tasks
 
-Stage F keeps every task above. These requirements are added. Schema changes for this stage go into one migration, `0006_stage_f_validation` (Stage D uses `0004_discovery`, Stage E uses `0005_stage_e_cursor`).
+Stage F keeps every task above. These requirements are added. Schema changes for this stage go into one migration, numbered `0009` (working name, confirm when Stage F starts). `0006` is Stage E's second revision (`0006_stage_e_cursor`), and `0007` and `0008` are on feature branches. Stage D uses `0004_discovery`, Stage E uses `0005_stage_e_cursor` and `0006_stage_e_cursor`. See docs/decisions.md (29 Dec 2026 rows).
 
 ### F.6 Context detection
 - [ ] F6-1 Project, target, stack and repository are taken from the request row only (never from the agent's free text). The stack directory must match a discovered root stack from Stage D.
