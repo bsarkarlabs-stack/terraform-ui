@@ -5,6 +5,19 @@ Repo: https://github.com/bsarkarlabs-stack/terraform-ui (private, `main`)
 Latest pushed commit: the checkpoint merge on `main` described below (fast-forward from `c14bfa7`, no force). Stage A accepted by the owner.
 Current work: Stage C closure (T-C11/T-C12 fix, sbe-e2e acceptance run, QA) and Stage D (D.7 API, D.10 web), in parallel. Plan: [.claude/tasks/02b-stage-b-backend.md](.claude/tasks/02b-stage-b-backend.md). Architecture: section 17 of [SBE_AI_Terraform_Platform_Architecture.md](SBE_AI_Terraform_Platform_Architecture.md).
 
+## Readiness check: agent registration and capacity (29 Dec 2026)
+
+Full record: [docs/reviews/readiness-agent-team-29dec.md](docs/reviews/readiness-agent-team-29dec.md). Branch `int/project` verified at `557fc13`.
+
+- **Verdict: not ready. Full team not launched.**
+- Registration: 22 definitions in `.claude/agents/` (21 team members plus `tech-lead`), names match files, all listed in this session. No spawn test run. Owner has not confirmed the reload checkpoint.
+- Blockers: 1 GB free RAM at check time on 11.6 GB; six idle test DBs from other sessions running (rule: one stack per machine); progress-auditor watcher PID 8124 not running.
+- Not done: no agent spawned, no worktree pruned. Three containers stopped (see below). Nothing committed.
+- Test databases: 19:18 stopped (owner approved) with `docker stop`: `def10-decided-dev-db-1`, `sbe-h4-scan-db-1`, `sbe-d7-db-1`. Volumes kept. Host free RAM did not rise (1.3 GB): the WSL VM grew to 1.46 GB and absorbed the saving. Kept running: `sbe-tl-int-db-1`, `qa-sd-reverify-db-1`. `sbe-tl-d7-db-1` belongs to another session and is not touched.
+- Worktrees: 139 inventoried in one read-only pass. 63 merged, clean and folder-present (cleanup candidates pending approval); 2 stale registrations with unmerged unique commits; 3 with uncommitted changes. No pruning.
+- Auditor: watcher stopped after the 17:53:47 cycle; cycle time now far above four minutes. Owner direction: keep WSL Ubuntu git. A Windows-git variant was tried and reverted (not kept). A WSL pass from the main checkout is still running, its timing pending. Not restarted: a four-minute cadence is not reachable on WSL at 139 worktrees; owner to choose the cadence or the scope.
+- Reload checkpoint: not recorded by the owner. Not satisfied.
+
 ## 29 Dec 2026 PM checkpoint
 
 Recorded by the Tech Lead on `lead/roster-decisions-29dec` (from `int/project`). Local only: nothing is pushed, merged

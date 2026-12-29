@@ -178,5 +178,20 @@ class ToWslTests(unittest.TestCase):
         self.assertEqual(audit.to_wsl("/mnt/d/github"), "/mnt/d/github")
 
 
+class RegistryScopeTests(unittest.TestCase):
+    def test_registry_branches_skip_tasks_without_a_branch(self) -> None:
+        tasks = [{"id": "A", "branch": "feat/a"}, {"id": "B", "branch": None}, {"id": "C", "branch": "feat/c"}]
+        self.assertEqual(audit.registry_branches(tasks), {"feat/a", "feat/c"})
+
+    def test_registry_branches_are_empty_without_a_registry(self) -> None:
+        self.assertEqual(audit.registry_branches([]), set())
+
+    def test_next_sleep_fills_the_rest_of_the_interval(self) -> None:
+        self.assertEqual(audit.next_sleep(240, 60), 180)
+
+    def test_next_sleep_never_goes_negative_for_a_slow_cycle(self) -> None:
+        self.assertEqual(audit.next_sleep(240, 900), 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()

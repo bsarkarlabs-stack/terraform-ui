@@ -5,7 +5,8 @@ Standard library only. Makes no AI calls, edits no project files, stops no proce
 
 Commands:
   check               one pass: collect git and tool-process state, classify, write work/_monitor/*.json
-  watch --every N     run check every N seconds (default 120)
+  watch --every N     run check every N seconds (default 120). Between full scans, each cycle checks only the worktrees
+                      named in the task registry; a full scan of every worktree runs every FULL_SCAN_MINUTES.
   classify STATE      classify a saved state file and print the result (offline replay, no writes)
 """
 
@@ -22,7 +23,9 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[4]
+# WSL git cannot read a worktree whose .git file points at a Windows path, so the watcher runs against the main
+# checkout (a real .git directory). SBE_AUDIT_REPO selects that checkout; the default is the folder this script sits in.
+REPO = Path(os.environ.get("SBE_AUDIT_REPO") or Path(__file__).resolve().parents[4])
 MONITOR_DIR = REPO / "work" / "_monitor"
 TASKS_FILE = MONITOR_DIR / "tasks.json"
 ALERT_STATE_FILE = MONITOR_DIR / "alert-state.json"
@@ -32,6 +35,7 @@ BLOCKED_MINUTES = 20
 LONG_RUN_MINUTES = 60
 RETRY_LIMIT = 3
 COOLDOWN_MINUTES = 30
+FULL_SCAN_MINUTES = 30  # between full scans, watch checks only the worktrees named in the task registry
 TOOL_PROCESSES = ["node.exe", "python.exe", "docker.exe", "com.docker.cli.exe"]
 SHARED_PATTERNS = [
     "status.md",
@@ -239,7 +243,17 @@ def worktree_dirty(path: str) -> list[str]:
     return sorted(set(changed) | set(untracked))
 
 
-def collect(now: datetime) -> dict:
+def registry_branches(tasks: list[dict]) -> set[str]:
+    """Branches named in the task registry. A registry-scope cycle checks only these worktrees."""
+    return {t["branch"] for t in tasks if t.get("branch")}
+
+
+def next_sleep(every: float, elapsed: float) -> float:
+    """Seconds to wait so that cycles start every `every` seconds. Never negative."""
+    return max(0.0, every - elapsed)
+
+
+def collect(now: datetime, branches: set[str] | None = None) -> dict:
     worktrees: list[dict] = []
     current: dict | None = None
     for line in git("worktree list --porcelain"):
@@ -251,6 +265,8 @@ def collect(now: datetime) -> dict:
         elif current is not None and line.startswith("prunable"):
             current["prunable"] = True
 
+    if branches is not None:
+        worktrees = [wt for wt in worktrees if wt["branch"] in branches]
     branch_files: dict[str, list[str]] = {}
     for wt in worktrees:
         wt["dirty_files"] = []
@@ -302,11 +318,11 @@ def load_tasks() -> list[dict]:
     return json.loads(TASKS_FILE.read_text(encoding="utf-8"))
 
 
-def run_check(now: datetime | None = None) -> dict:
+def run_check(now: datetime | None = None, full: bool = True) -> dict:
     now = (now or datetime.now()).replace(microsecond=0)
     MONITOR_DIR.mkdir(parents=True, exist_ok=True)
     tasks = load_tasks()
-    state = collect(now)
+    state = collect(now, None if full else registry_branches(tasks))
     state.update({"now": now.isoformat(timespec="seconds"), "tasks": tasks, "processes": tool_processes()})
     result = classify(state)
 
@@ -317,6 +333,7 @@ def run_check(now: datetime | None = None) -> dict:
 
     summary = {
         "checked_at": state["now"],
+        "scope": "full" if full else "registry",
         "tool_processes": result["tool_processes"],
         "tasks": result["tasks"],
         "open_alerts": len(opened),
@@ -333,11 +350,11 @@ def run_check(now: datetime | None = None) -> dict:
     return report
 
 
-def record_cycle(started: float, error: str | None) -> None:
+def record_cycle(started: float, error: str | None, scope: str = "full") -> None:
     """Append one line per cycle to work/_monitor/cycles.log, so missed or failed cycles are visible."""
     MONITOR_DIR.mkdir(parents=True, exist_ok=True)
     seconds = round(time.time() - started, 1)
-    line = f"{datetime.now():%Y-%m-%dT%H:%M:%S} ok={error is None} seconds={seconds} error={error or '-'}\n"
+    line = f"{datetime.now():%Y-%m-%dT%H:%M:%S} ok={error is None} scope={scope} seconds={seconds} error={error or '-'}\n"
     with (MONITOR_DIR / "cycles.log").open("a", encoding="utf-8") as handle:
         handle.write(line)
 
@@ -387,25 +404,31 @@ def main(argv: list[str] | None = None) -> int:
             f"invoke_auditor={r['invoke_auditor']}"
         )
     elif args.cmd in ("watch", "dashboard"):
+        last_full: datetime | None = None
         while True:
             started = time.time()
+            now = datetime.now()
+            full = last_full is None or now - last_full >= timedelta(minutes=FULL_SCAN_MINUTES)
             error: str | None = None
             try:
-                run_check()
+                run_check(full=full)
+                if full:
+                    last_full = now
             except Exception as exc:  # keep running; record the error type only
                 error = type(exc).__name__
-            record_cycle(started, error)
+            record_cycle(started, error, "full" if full else "registry")
+            sleep_for = next_sleep(args.every, time.time() - started)
             if args.cmd == "dashboard":
                 if sys.platform == "win32":
                     os.system("cls")  # noqa: S605, S607 - fixed command, clears the console only
-                next_at = datetime.now() + timedelta(seconds=args.every)
+                next_at = datetime.now() + timedelta(seconds=sleep_for)
                 try:
                     print(render_dashboard(next_at, error), flush=True)
                 except (OSError, ValueError, KeyError) as exc:
                     print(f"dashboard unavailable: {type(exc).__name__}", flush=True)
             else:
                 print(f"cycle ok={error is None} error={error or '-'}", flush=True)
-            time.sleep(args.every)
+            time.sleep(sleep_for)
     else:
         state = json.loads(Path(args.state_file).read_text(encoding="utf-8"))
         print(json.dumps(classify(state), indent=2))
