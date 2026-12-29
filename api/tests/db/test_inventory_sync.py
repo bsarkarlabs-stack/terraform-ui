@@ -26,7 +26,7 @@ from app.integrations.interfaces import NotConfiguredError
 from app.routers.events_api import fetch_events, stream_events
 from app.services.inventory import execute_run, slot_number, start_scheduled_runs
 from app.services.inventory_scheduler import start_scheduler
-from tests.db.helpers import uid
+from tests.db.helpers import admin_context, uid
 from tests.db.stage_b_support import make_project
 from tests.db.test_inventory_api import _connected_target
 
@@ -236,7 +236,7 @@ def test_T_D8_02_the_sse_stream_sends_the_inventory_updated_frame(app_engine: En
         return [
             frame
             async for frame in stream_events(
-                app_engine, project["id"], 0, poll_seconds=0.0, keepalive_seconds=60.0, max_polls=1
+                app_engine, admin_context(project["id"]), 0, poll_seconds=0.0, keepalive_seconds=60.0, max_polls=1
             )
         ]
 

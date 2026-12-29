@@ -9,6 +9,8 @@ from typing import Any
 
 from sqlalchemy import Connection, insert, text
 
+from app.auth.identity import Identity
+from app.auth.rbac import ProjectContext
 from app.db.schema import agent_sessions, agents, jobs, projects, requests, targets, users
 
 
@@ -108,3 +110,14 @@ def sqlstate(exc: BaseException) -> str | None:
 
 def count(conn: Connection, sql: str, **params: Any) -> int:
     return int(conn.execute(text(sql), params).scalar_one())
+
+
+def admin_context(project_id: uuid.UUID) -> ProjectContext:
+    """A project admin context for tests that read the event stream. Admins see every target, so the stream applies
+    no target filter. The user id is not stored anywhere: an admin's visibility never reads the user row."""
+    return ProjectContext(
+        project_id=project_id,
+        slug="test-project",
+        identity=Identity(user_id=uuid.uuid4(), login="test-admin"),
+        role="admin",
+    )
