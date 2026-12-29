@@ -5,6 +5,7 @@
   and the denial is audited (T-D5-03). A replay with the same key returns 200 and the existing run.
 - The response carries sanitized fields only: identifiers, names, statuses and allowlisted attributes. No ARN, no
   account ID, no error message.
+- D.12: GET /inventory/{item_id}/import-eligibility returns eligible, locked or unknown with a fixed reason. Read only.
 """
 
 from __future__ import annotations
@@ -19,9 +20,11 @@ from sqlalchemy import Row
 from app.auth.identity import runtime_engine
 from app.auth.rbac import ProjectContext, require_project
 from app.services.inventory import (
+    IMPORT_REASON_MESSAGES,
     execute_run,
     get_item,
     get_run,
+    import_eligibility,
     list_items,
     list_runs,
     selector_options,
@@ -154,6 +157,33 @@ def item_detail(
     if row is None:
         raise HTTPException(status_code=404, detail="not found")
     return _item_out(row)
+
+
+ImportStatus = Literal["eligible", "locked", "unknown"]
+
+
+class ImportEligibilityOut(BaseModel):
+    item_id: str
+    status: ImportStatus
+    reason: str | None
+    message: str | None
+
+
+@router.get("/inventory/{item_id}/import-eligibility", response_model=ImportEligibilityOut)
+def item_import_eligibility(
+    request: Request, item_id: uuid.UUID, ctx: ProjectContext = Depends(require_project("read"))
+) -> dict[str, Any]:
+    """D.12: read only. Makes no AWS call and writes nothing. Creating an import request is Stage E."""
+    with runtime_engine(request).connect() as conn:
+        result = import_eligibility(conn, ctx, item_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="not found")
+    return {
+        "item_id": str(result.item_id),
+        "status": result.status,
+        "reason": result.reason,
+        "message": None if result.reason is None else IMPORT_REASON_MESSAGES[result.reason],
+    }
 
 
 @router.post("/discovery/runs", response_model=RunOut, status_code=202)

@@ -12,6 +12,7 @@ observed run, the reference stores the repository, stack, address and revision, 
 T-D3P-04: a stack without a repository connection is not verified; a configuration-only modify is refused.
 T-D3P-05: a source without a commit stores no revision; a configuration-only modify is refused.
 T-D3P-09: a verified Git source whose deployment is unknown (no AWS scan for its type) is accepted for config-only.
+T-D3P-10: an error inside one stack marks only that stack partial; the other stack stays configuration-only eligible.
 T-D3P-06: a partial source marks the Terraform rows partial and keeps them managed.
 T-D3P-07: an AWS item outside the source is unmanaged only with a clean source; with no source it is unknown (rule 4).
 T-D3P-08: case a: a deployed, managed item with a fixture identifier takes a direct modify (the deployed path).
@@ -321,3 +322,71 @@ def test_T_D3P_08_a_deployed_managed_item_with_a_fixture_identifier_takes_a_dire
     with _client(tmp_path, app_engine, project["login"]) as client:
         response = _modify(client, project["slug"], item, "d3d")
     assert response.status_code == 201, response.text
+
+
+# --- T-D3P-10: an error in one stack refuses only that stack's configuration-only modify -----------------------------
+
+STACK_MAIN = (
+    'terraform {\n  backend "s3" {}\n}\n\nprovider "aws" {\n  region = "us-east-1"\n}\n\n'
+    'resource "aws_subnet" "private" {\n  cidr_block = "10.0.1.0/24"\n}\n'
+)
+
+
+def _two_stack_source(tmp_path: Path) -> Path:
+    """Two root stacks, stacks/a and stacks/b, each with a main.tf. stacks/a also has a file that does not parse."""
+    root = tmp_path / f"two-{uid()}"
+    for stack in ("stacks/a", "stacks/b"):
+        (root / stack).mkdir(parents=True)
+        (root / stack / "main.tf").write_text(STACK_MAIN, encoding="utf-8")
+    (root / "stacks" / "a" / "broken.tf").write_text('resource "aws_subnet" "broken" {\n', encoding="utf-8")
+    git = root / ".git"
+    (git / "refs" / "heads").mkdir(parents=True)
+    (git / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (git / "refs" / "heads" / "main").write_text(REVISION + "\n", encoding="utf-8")
+    return root
+
+
+def _register_stack(engine: Engine, project_id: uuid.UUID, target_id: uuid.UUID, source_dir: str) -> None:
+    with engine.begin() as conn:
+        connection_id = conn.execute(
+            insert(repository_connections)
+            .values(project_id=project_id, label=f"repo-{uid()}", repo_ref=REPOSITORY, status="active")
+            .returning(repository_connections.c.id)
+        ).scalar_one()
+        conn.execute(
+            insert(stacks).values(
+                project_id=project_id,
+                target_id=target_id,
+                source_dir=source_dir,
+                repository_connection_id=connection_id,
+                status="active",
+            )
+        )
+
+
+def _stack_item(engine: Engine, target_id: uuid.UUID, stack: str) -> Any:
+    with engine.connect() as conn:
+        return conn.execute(
+            select(inventory_items).where(inventory_items.c.target_id == target_id, inventory_items.c.stack == stack)
+        ).one()
+
+
+def test_T_D3P_10_an_error_in_one_stack_leaves_the_other_stack_configuration_only_eligible(
+    tmp_path: Path, app_engine: Engine
+) -> None:
+    project = _project(app_engine, "requester")
+    pid, tid = project["project_id"], _target(app_engine, project)["id"]
+    _register_stack(app_engine, pid, tid, "stacks/a")
+    _register_stack(app_engine, pid, tid, "stacks/b")
+    _discover(app_engine, pid, tid, _two_stack_source(tmp_path))
+
+    broken, clean = _stack_item(app_engine, tid, "stacks/a"), _stack_item(app_engine, tid, "stacks/b")
+    assert (broken.source_status, clean.source_status) == ("partial", "ok")
+
+    with _client(tmp_path, app_engine, project["login"]) as client:
+        accepted = _modify(client, project["slug"], clean.id, "d3sb")
+        refused = _modify(client, project["slug"], broken.id, "d3sa")
+    assert accepted.status_code == 201, accepted.text
+    assert [r.reference_mode for r in _stored_for(app_engine, accepted)] == ["config_only"]
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["detail"] == MODIFY_REFERENCE_MESSAGES["not_verified"]
