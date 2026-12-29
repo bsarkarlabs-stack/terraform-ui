@@ -10,6 +10,7 @@ const requestForm = readFileSync(join(process.cwd(), "components", "ResourceRequ
 describe("catalog form copy (Stage C)", () => {
   it("no longer says the request waits for the database step (D3), which is done", () => {
     expect(catalogPage).not.toContain("waits for the database step");
+    expect(catalogPage).not.toContain("phase B");
     expect(requestForm).not.toContain("waits for the database step");
     expect(requestForm).not.toContain("D3");
   });

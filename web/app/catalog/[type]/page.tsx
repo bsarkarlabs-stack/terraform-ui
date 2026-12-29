@@ -41,7 +41,7 @@ async function ResourceForm({ params }: { params: Promise<{ type: string }> }) {
 
       <div className="notice warn" role="note">
         <strong>Temporary.</strong> The prompt builder below is a stopgap for testing with Cursor. It creates no request.
-        Once requests are stored (phase B), the form creates a request and Cursor claims it through the queue.
+        Requests are stored, and Cursor claims them through the queue, when you use New change. This form does not create a request yet.
       </div>
 
       <ResourceRequestForm form={form} />
