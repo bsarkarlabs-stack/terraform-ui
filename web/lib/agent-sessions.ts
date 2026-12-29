@@ -13,6 +13,14 @@ export function executionLabel(mode: string): string {
   return "Unknown mode";
 }
 
+// The label shown next to the name of a simulated agent (the test client, never a real Cursor). A9 and C9-4.
+export const SIMULATED_AGENT_BADGE = "Simulated agent (test client)";
+
+// Only a session the API registered as simulated_agent gets the badge. Any other source shows no badge.
+export function isSimulatedAgent(agent: Pick<AgentOut, "source">): boolean {
+  return agent.source === "simulated_agent";
+}
+
 export type SessionLabel = "Connected" | "No recent heartbeat" | "Lost" | "Ended";
 
 // The label comes from the API's status_label, so the page and the API agree. A disconnected session is shown as

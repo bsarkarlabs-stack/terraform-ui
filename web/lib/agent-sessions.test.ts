@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PAGE_SIZE, executionLabel, pageCount, parsePage, sessionBadgeClass, sessionLabel } from "./agent-sessions";
+import {
+  DEFAULT_PAGE_SIZE,
+  executionLabel,
+  isSimulatedAgent,
+  pageCount,
+  parsePage,
+  SIMULATED_AGENT_BADGE,
+  sessionBadgeClass,
+  sessionLabel,
+} from "./agent-sessions";
 
 describe("session labels follow the API's status_label", () => {
   it("shows Connected for an active live session", () => {
@@ -63,5 +72,17 @@ describe("paging (default 25 per page)", () => {
     expect(parsePage("-2")).toBe(1);
     expect(parsePage("2.5")).toBe(1);
     expect(parsePage("abc")).toBe(1);
+  });
+});
+
+describe("simulated-agent badge (A9, C9-4)", () => {
+  it("uses the exact badge text", () => {
+    expect(SIMULATED_AGENT_BADGE).toBe("Simulated agent (test client)");
+  });
+
+  it("is shown only for the simulated_agent source", () => {
+    expect(isSimulatedAgent({ source: "simulated_agent" })).toBe(true);
+    expect(isSimulatedAgent({ source: "cursor_manual" })).toBe(false);
+    expect(isSimulatedAgent({ source: "dashboard" })).toBe(false);
   });
 });
