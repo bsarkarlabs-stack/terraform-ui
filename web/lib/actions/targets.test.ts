@@ -4,6 +4,7 @@ import { REFERENCE_REFUSAL } from "../reference-rules";
 import { createStackAction, createTargetAction } from "./targets";
 
 // The API client is mocked: these tests check what the action decides before the call and what it shows after it.
+// The bodies follow the GAP-1 contract confirmed on gap/backend-followup (f551fcc).
 vi.mock("../api/targets", () => ({
   postTarget: vi.fn(),
   postStack: vi.fn(),
@@ -13,22 +14,30 @@ const FAKE_ACCOUNT_ID = "1".repeat(12);
 
 const target = {
   slug: "payments",
+  key: " uat-network ",
   label: "  UAT network  ",
   awsAccountLabel: "uat-account",
   environment: "uat",
   regionLabel: "eu-west-2",
   branch: "",
+};
+
+const stack = {
+  slug: "payments",
+  targetKey: "uat-network",
+  sourceDir: " stacks/network ",
+  repositoryLabel: "",
   stateKeyRef: "",
 };
 
-const stack = { slug: "payments", targetKey: "uat-network", sourceDir: " stacks/network ", stateKeyRef: "" };
+const created = { key: "uat-network", label: "UAT network", environment: "uat", region_label: "eu-west-2", status: "active" };
 
 beforeEach(() => {
   vi.mocked(postTarget).mockReset();
   vi.mocked(postStack).mockReset();
 });
 
-describe("createTargetAction (GAP-2)", () => {
+describe("createTargetAction (GAP-2, GAP-1 contract)", () => {
   it("refuses an invalid region before any API call", async () => {
     const result = await createTargetAction({ ...target, regionLabel: "london" });
     expect(result).toEqual({
@@ -39,29 +48,52 @@ describe("createTargetAction (GAP-2)", () => {
     expect(postTarget).not.toHaveBeenCalled();
   });
 
-  it("refuses an ARN or account ID in the state key reference before any API call", async () => {
-    const result = await createTargetAction({ ...target, stateKeyRef: FAKE_ACCOUNT_ID });
-    expect(result).toMatchObject({ ok: false, fields: { state_key_ref: REFERENCE_REFUSAL } });
+  it("refuses a missing or malformed key before any API call, and never derives it from the label", async () => {
+    const missing = await createTargetAction({ ...target, key: "" });
+    expect(missing).toMatchObject({ ok: false, fields: { key: expect.any(String) } });
+    const upper = await createTargetAction({ ...target, key: "UAT_Network" });
+    expect(upper).toMatchObject({ ok: false, fields: { key: expect.any(String) } });
     expect(postTarget).not.toHaveBeenCalled();
   });
 
-  it("sends the trimmed values, with main as the default branch and no state key when empty", async () => {
-    vi.mocked(postTarget).mockResolvedValue({
-      ok: true,
-      data: { key: "uat-network", label: "UAT network", environment: "uat", region_label: "eu-west-2", status: "active" },
-    });
+  it("sends the key, label, account reference, environment, region and branch, and no state key", async () => {
+    vi.mocked(postTarget).mockResolvedValue({ ok: true, data: created });
     expect(await createTargetAction(target)).toEqual({ ok: true });
     expect(postTarget).toHaveBeenCalledWith("payments", {
+      key: "uat-network",
       label: "UAT network",
       aws_account_label: "uat-account",
       environment: "uat",
       region_label: "eu-west-2",
       branch: "main",
-      state_key_ref: null,
+    });
+    const body = vi.mocked(postTarget).mock.calls[0][1];
+    expect(body).not.toHaveProperty("state_key_ref");
+  });
+
+  it("the state key is not a target input: an ARN-shaped value in it cannot reach the API", async () => {
+    vi.mocked(postTarget).mockResolvedValue({ ok: true, data: created });
+    const withState = { ...target, stateKeyRef: `arn:aws:s3:::${FAKE_ACCOUNT_ID}` } as typeof target;
+    expect(await createTargetAction(withState)).toEqual({ ok: true });
+    expect(vi.mocked(postTarget).mock.calls[0][1]).not.toHaveProperty("state_key_ref");
+  });
+
+  it("shows the API's 400 refusal for an unknown AWS account reference next to that field", async () => {
+    const reason = "Choose an AWS account reference that exists in this project.";
+    vi.mocked(postTarget).mockResolvedValue({
+      ok: false,
+      kind: "invalid",
+      fields: { aws_account_label: "Check this value." },
+      refusal: { field: "aws_account_label", reason },
+    });
+    expect(await createTargetAction(target)).toEqual({
+      ok: false,
+      message: reason,
+      fields: { aws_account_label: reason },
     });
   });
 
-  it("shows the API's refusal reason for the field it names", async () => {
+  it("shows the API's branch refusal next to the branch field", async () => {
     const reason = "Use a plain branch name.";
     vi.mocked(postTarget).mockResolvedValue({
       ok: false,
@@ -76,16 +108,16 @@ describe("createTargetAction (GAP-2)", () => {
     });
   });
 
-  it("shows the form-level duplicate wording on a conflict, with no field marked", async () => {
-    vi.mocked(postTarget).mockResolvedValue({ ok: false, kind: "conflict" });
+  it("shows the form-level duplicate-key wording on a 409, with no field marked", async () => {
+    vi.mocked(postTarget).mockResolvedValue({ ok: false, kind: "conflict", detail: "duplicate key" });
     expect(await createTargetAction(target)).toEqual({
       ok: false,
-      message: "An environment target with this name already exists in this project. Choose another name.",
+      message: "An environment target with this key already exists in this project. Choose another key.",
       fields: {},
     });
   });
 
-  it("shows the role wording when the caller is not a project admin (permission state)", async () => {
+  it("shows the role wording when the caller is not a project admin (403)", async () => {
     vi.mocked(postTarget).mockResolvedValue({ ok: false, kind: "forbidden" });
     expect(await createTargetAction(target)).toEqual({
       ok: false,
@@ -94,17 +126,19 @@ describe("createTargetAction (GAP-2)", () => {
     });
   });
 
-  it("shows the API's field errors next to their fields, under one form message", async () => {
+  it("shows a generic message for a 422 (unknown or invalid fields), never the raw body", async () => {
     vi.mocked(postTarget).mockResolvedValue({
       ok: false,
       kind: "invalid",
-      fields: { region_label: "Check this value.", environment: "Check this value." },
+      fields: { state_key_ref: "Check this value." },
     });
-    expect(await createTargetAction(target)).toEqual({
+    const result = await createTargetAction(target);
+    expect(result).toEqual({
       ok: false,
       message: "The platform did not accept these values.",
-      fields: { region_label: "Check this value.", environment: "Check this value." },
+      fields: { state_key_ref: "Check this value." },
     });
+    expect(JSON.stringify(result)).not.toContain("detail");
   });
 
   it("shows the fixed wording for a server error, never the API text", async () => {
@@ -126,28 +160,50 @@ describe("createTargetAction (GAP-2)", () => {
   });
 });
 
-describe("createStackAction (GAP-2)", () => {
+describe("createStackAction (GAP-2, GAP-1 contract)", () => {
   it("refuses a folder that climbs out of the source before any API call", async () => {
     const result = await createStackAction({ ...stack, sourceDir: "../outside" });
     expect(result).toMatchObject({ ok: false, fields: { source_dir: expect.any(String) } });
     expect(postStack).not.toHaveBeenCalled();
   });
 
-  it("sends the trimmed folder and no state key when empty", async () => {
+  it("refuses an ARN or account ID as the repository label before any API call", async () => {
+    const result = await createStackAction({ ...stack, repositoryLabel: FAKE_ACCOUNT_ID });
+    expect(result).toMatchObject({ ok: false, fields: { repository_label: REFERENCE_REFUSAL } });
+    expect(postStack).not.toHaveBeenCalled();
+  });
+
+  it("sends target_key, source_dir, and null for the empty optional reference names; no name field", async () => {
     vi.mocked(postStack).mockResolvedValue({
       ok: true,
-      data: { target_key: "uat-network", source_dir: "stacks/network", status: "active" },
+      data: { target_key: "uat-network", source_dir: "stacks/network", state_key_ref: null, status: "active" },
     });
     expect(await createStackAction(stack)).toEqual({ ok: true });
     expect(postStack).toHaveBeenCalledWith("payments", {
       target_key: "uat-network",
       source_dir: "stacks/network",
+      repository_label: null,
       state_key_ref: null,
+    });
+    expect(vi.mocked(postStack).mock.calls[0][1]).not.toHaveProperty("name");
+  });
+
+  it("sends the chosen repository and state key reference when given", async () => {
+    vi.mocked(postStack).mockResolvedValue({
+      ok: true,
+      data: { target_key: "uat-network", source_dir: "stacks/network", state_key_ref: "uat/network", status: "active" },
+    });
+    await createStackAction({ ...stack, repositoryLabel: "platform-terraform", stateKeyRef: "uat/network" });
+    expect(postStack).toHaveBeenCalledWith("payments", {
+      target_key: "uat-network",
+      source_dir: "stacks/network",
+      repository_label: "platform-terraform",
+      state_key_ref: "uat/network",
     });
   });
 
-  it("shows the API's reason when the folder is not in the verified source", async () => {
-    const reason = "The folder is not in the verified source.";
+  it("shows the API's 400 reason when the folder is not a root stack of the verified source", async () => {
+    const reason = "The folder is not a root stack of the verified source.";
     vi.mocked(postStack).mockResolvedValue({
       ok: false,
       kind: "invalid",
@@ -155,6 +211,21 @@ describe("createStackAction (GAP-2)", () => {
       refusal: { field: "source_dir", reason },
     });
     expect(await createStackAction(stack)).toEqual({ ok: false, message: reason, fields: { source_dir: reason } });
+  });
+
+  it("shows the API's 400 reason for an invalid state key reference next to its field", async () => {
+    const reason = "Use a reference name, not an ID or ARN.";
+    vi.mocked(postStack).mockResolvedValue({
+      ok: false,
+      kind: "invalid",
+      fields: { state_key_ref: "Check this value." },
+      refusal: { field: "state_key_ref", reason },
+    });
+    expect(await createStackAction({ ...stack, stateKeyRef: "uat/network" })).toEqual({
+      ok: false,
+      message: reason,
+      fields: { state_key_ref: reason },
+    });
   });
 
   it("keeps the fixed wording for a refusal with no reason", async () => {
@@ -166,7 +237,7 @@ describe("createStackAction (GAP-2)", () => {
     });
   });
 
-  it("shows the role wording when the caller is not an admin", async () => {
+  it("shows the role wording when the caller is not an admin (403)", async () => {
     vi.mocked(postStack).mockResolvedValue({ ok: false, kind: "forbidden" });
     expect(await createStackAction(stack)).toEqual({
       ok: false,
@@ -175,11 +246,20 @@ describe("createStackAction (GAP-2)", () => {
     });
   });
 
-  it("shows the form-level duplicate wording when the stack already exists in the project", async () => {
-    vi.mocked(postStack).mockResolvedValue({ ok: false, kind: "conflict" });
+  it("shows the form-level duplicate wording on a 409 (target and folder, or state key)", async () => {
+    vi.mocked(postStack).mockResolvedValue({ ok: false, kind: "conflict", detail: "duplicate" });
     expect(await createStackAction(stack)).toEqual({
       ok: false,
-      message: "A stack for this environment target and folder already exists in this project.",
+      message: "A stack for this environment target and folder, or with this state key reference, already exists in this project.",
+      fields: {},
+    });
+  });
+
+  it("shows a generic message for a 422, never the raw body", async () => {
+    vi.mocked(postStack).mockResolvedValue({ ok: false, kind: "invalid", fields: null });
+    expect(await createStackAction(stack)).toEqual({
+      ok: false,
+      message: "The platform did not accept these values.",
       fields: {},
     });
   });
@@ -198,11 +278,12 @@ describe("createStackAction (GAP-2)", () => {
       ok: false,
       kind: "invalid",
       fields: { target_key: "Check this value." },
+      refusal: { field: "target_key", reason: "Choose an environment target of this project." },
     });
     expect(await createStackAction(stack)).toEqual({
       ok: false,
-      message: "The platform did not accept these values.",
-      fields: { target_key: "Check this value." },
+      message: "Choose an environment target of this project.",
+      fields: { target_key: "Choose an environment target of this project." },
     });
   });
 });

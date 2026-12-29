@@ -28,9 +28,20 @@ describe("environment target form states (GAP-2)", () => {
     expect(html).toContain('aria-label="Add environment target"');
     expect(html).toMatch(option("uat-account", "uat-account"));
     expect(html).toMatch(option("production", "Production"));
+    expect(html).toContain('for="et-key"');
     expect(html).toContain('for="et-region"');
     expect(html).toContain("Add environment target</button>");
     expect(html).not.toContain('role="alert"');
+  });
+
+  it("has a client-supplied key field and no state key field (GAP-1 contract)", () => {
+    const html = renderToStaticMarkup(
+      <EnvironmentTargetForm slug="payments" accounts={[{ label: "uat-account", environment: "uat" }]} />,
+    );
+    expect(html).toContain('for="et-key"');
+    expect(html).toContain("cannot be changed later");
+    expect(html).not.toContain("et-state");
+    expect(html).not.toContain("State key reference");
   });
 
   it("the account and environment choices come from the server data, never from the browser", () => {
@@ -55,6 +66,22 @@ describe("stack form states (GAP-2)", () => {
     expect(html).toMatch(option("uat-network", "UAT network \\(uat\\)"));
     expect(html).toContain('aria-describedby="sk-dir-hint"');
     expect(html).toContain("Add stack</button>");
+  });
+
+  it("has no name field, and offers an optional repository with 'No repository' first", () => {
+    const html = renderToStaticMarkup(
+      <StackForm slug="payments" targets={[target]} repositories={[{ label: "platform-terraform" }]} />,
+    );
+    expect(html).not.toContain('for="sk-name"');
+    expect(html).toContain('for="sk-repo"');
+    expect(html).toMatch(option("", "No repository"));
+    expect(html).toMatch(option("platform-terraform", "platform-terraform"));
+  });
+
+  it("with no repositories listed, only the 'No repository' choice is offered", () => {
+    const html = renderToStaticMarkup(<StackForm slug="payments" targets={[target]} />);
+    expect(html).toMatch(option("", "No repository"));
+    expect(html).not.toContain('<option value="platform-terraform"');
   });
 });
 

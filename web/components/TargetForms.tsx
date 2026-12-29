@@ -2,7 +2,7 @@
 
 // Environment target and stack forms on the Environments page (GAP-2). Project admins only: the page does not render
 // them for other roles, and the API refuses them anyway. Each form calls a server action that checks the same rules
-// as the API first. The API decides every name, permission and source check; the form only shows the result.
+// as the API first. The API decides every uniqueness, permission and source check; the form only shows the result.
 import { useState, type FormEvent } from "react";
 import { createStackAction, createTargetAction } from "../lib/actions/targets";
 import { ENVIRONMENT_LABELS, ENVIRONMENTS } from "../lib/target-stack-form";
@@ -11,15 +11,16 @@ import { Notice, useSubmit } from "./FormState";
 import { EmptyState } from "./ui";
 
 export type AccountOption = { label: string; environment: string };
+export type RepositoryOption = { label: string };
 
 // Empty state: an environment target needs an AWS account reference first.
 export function EnvironmentTargetForm({ slug, accounts }: { slug: string; accounts: AccountOption[] }) {
+  const [key, setKey] = useState("");
   const [label, setLabel] = useState("");
   const [awsAccountLabel, setAwsAccountLabel] = useState(accounts[0]?.label ?? "");
   const [environment, setEnvironment] = useState<string>("uat");
   const [regionLabel, setRegionLabel] = useState("");
   const [branch, setBranch] = useState("main");
-  const [stateKeyRef, setStateKeyRef] = useState("");
   const { pending, message, success, fields, run } = useSubmit();
 
   if (accounts.length === 0) {
@@ -36,12 +37,12 @@ export function EnvironmentTargetForm({ slug, accounts }: { slug: string; accoun
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void run(
-      () => createTargetAction({ slug, label, awsAccountLabel, environment, regionLabel, branch, stateKeyRef }),
+      () => createTargetAction({ slug, key, label, awsAccountLabel, environment, regionLabel, branch }),
       "Environment target added.",
       () => {
+        setKey("");
         setLabel("");
         setRegionLabel("");
-        setStateKeyRef("");
       },
     );
   }
@@ -50,13 +51,32 @@ export function EnvironmentTargetForm({ slug, accounts }: { slug: string; accoun
     <form aria-label="Add environment target" onSubmit={onSubmit} noValidate>
       <div className="form-grid">
         <div className="field">
+          <label htmlFor="et-key">Target key</label>
+          <input
+            id="et-key"
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+            aria-invalid={!!fields.key}
+            aria-describedby="et-key-hint"
+          />
+          <div className="hint" id="et-key-hint">
+            Lowercase letters, digits and hyphens. It names the target and cannot be changed later.
+          </div>
+          {fields.key && <div className="error">{fields.key}</div>}
+        </div>
+        <div className="field">
           <label htmlFor="et-label">Target label</label>
           <input id="et-label" value={label} onChange={(e) => setLabel(e.target.value)} aria-invalid={!!fields.label} />
           {fields.label && <div className="error">{fields.label}</div>}
         </div>
         <div className="field">
           <label htmlFor="et-account">AWS account reference</label>
-          <select id="et-account" value={awsAccountLabel} onChange={(e) => setAwsAccountLabel(e.target.value)}>
+          <select
+            id="et-account"
+            value={awsAccountLabel}
+            onChange={(e) => setAwsAccountLabel(e.target.value)}
+            aria-invalid={!!fields.aws_account_label}
+          >
             {accounts.map((a) => (
               <option key={a.label} value={a.label}>
                 {a.label}
@@ -95,17 +115,6 @@ export function EnvironmentTargetForm({ slug, accounts }: { slug: string; accoun
           <input id="et-branch" value={branch} onChange={(e) => setBranch(e.target.value)} aria-invalid={!!fields.branch} />
           {fields.branch && <div className="error">{fields.branch}</div>}
         </div>
-        <div className="field">
-          <label htmlFor="et-state">State key reference (optional)</label>
-          <input
-            id="et-state"
-            value={stateKeyRef}
-            onChange={(e) => setStateKeyRef(e.target.value)}
-            aria-invalid={!!fields.state_key_ref}
-          />
-          <div className="hint">A name only. The state itself is never read here.</div>
-          {fields.state_key_ref && <div className="error">{fields.state_key_ref}</div>}
-        </div>
       </div>
       <p>
         <button className="btn primary" type="submit" disabled={pending}>
@@ -117,10 +126,20 @@ export function EnvironmentTargetForm({ slug, accounts }: { slug: string; accoun
   );
 }
 
-// Empty state: a stack belongs to one environment target, so a target must exist first.
-export function StackForm({ slug, targets }: { slug: string; targets: TargetOut[] }) {
+// Empty state: a stack belongs to one environment target, so a target must exist first. The repository choices are
+// reference names from the project's connections; none is required.
+export function StackForm({
+  slug,
+  targets,
+  repositories = [],
+}: {
+  slug: string;
+  targets: TargetOut[];
+  repositories?: RepositoryOption[];
+}) {
   const [targetKey, setTargetKey] = useState(targets[0]?.key ?? "");
   const [sourceDir, setSourceDir] = useState("");
+  const [repositoryLabel, setRepositoryLabel] = useState("");
   const [stateKeyRef, setStateKeyRef] = useState("");
   const { pending, message, success, fields, run } = useSubmit();
 
@@ -133,10 +152,11 @@ export function StackForm({ slug, targets }: { slug: string; targets: TargetOut[
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void run(
-      () => createStackAction({ slug, targetKey, sourceDir, stateKeyRef }),
+      () => createStackAction({ slug, targetKey, sourceDir, repositoryLabel, stateKeyRef }),
       "Stack added.",
       () => {
         setSourceDir("");
+        setRepositoryLabel("");
         setStateKeyRef("");
       },
     );
@@ -147,7 +167,12 @@ export function StackForm({ slug, targets }: { slug: string; targets: TargetOut[
       <div className="form-grid">
         <div className="field">
           <label htmlFor="sk-target">Environment target</label>
-          <select id="sk-target" value={targetKey} onChange={(e) => setTargetKey(e.target.value)}>
+          <select
+            id="sk-target"
+            value={targetKey}
+            onChange={(e) => setTargetKey(e.target.value)}
+            aria-invalid={!!fields.target_key}
+          >
             {targets.map((t) => (
               <option key={t.key} value={t.key}>
                 {t.label} ({t.environment})
@@ -166,13 +191,35 @@ export function StackForm({ slug, targets }: { slug: string; targets: TargetOut[
             aria-describedby="sk-dir-hint"
           />
           <div className="hint" id="sk-dir-hint">
-            A folder inside the verified source, such as stacks/network. Checked against the source when saved.
+            A root stack folder inside the verified source, such as stacks/network. Checked against the source when saved.
           </div>
           {fields.source_dir && <div className="error">{fields.source_dir}</div>}
         </div>
         <div className="field">
+          <label htmlFor="sk-repo">Repository (optional)</label>
+          <select
+            id="sk-repo"
+            value={repositoryLabel}
+            onChange={(e) => setRepositoryLabel(e.target.value)}
+            aria-invalid={!!fields.repository_label}
+          >
+            <option value="">No repository</option>
+            {repositories.map((r) => (
+              <option key={r.label} value={r.label}>
+                {r.label}
+              </option>
+            ))}
+          </select>
+          {fields.repository_label && <div className="error">{fields.repository_label}</div>}
+        </div>
+        <div className="field">
           <label htmlFor="sk-state">State key reference (optional)</label>
-          <input id="sk-state" value={stateKeyRef} onChange={(e) => setStateKeyRef(e.target.value)} aria-invalid={!!fields.state_key_ref} />
+          <input
+            id="sk-state"
+            value={stateKeyRef}
+            onChange={(e) => setStateKeyRef(e.target.value)}
+            aria-invalid={!!fields.state_key_ref}
+          />
           <div className="hint">A name only. The state itself is never read here.</div>
           {fields.state_key_ref && <div className="error">{fields.state_key_ref}</div>}
         </div>

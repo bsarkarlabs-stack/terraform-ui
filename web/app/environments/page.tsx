@@ -89,7 +89,11 @@ async function EnvironmentsContent({ searchParams }: { searchParams: SearchParam
           <h2 id="add-stack">Stacks</h2>
           <p className="hint">A stack is one Terraform folder in the verified source, for one environment target.</p>
           <div className="panel">
-            <StackForm slug={slug} targets={targets.data} />
+            <StackForm
+              slug={slug}
+              targets={targets.data}
+              repositories={connections?.ok ? connections.data.repositories : []}
+            />
           </div>
         </section>
       )}
