@@ -35,7 +35,8 @@ async function ResourceForm({ params }: { params: Promise<{ type: string }> }) {
     <>
       <h1>{form.resource_type}</h1>
       <p className="subtitle">
-        Generated from AWS provider {form.provider_version}. Creating a request waits for the database step (D3).
+        Generated from AWS provider {form.provider_version}. Creating a request from this form is not connected yet. Use{" "}
+        <Link href="/requests/new">New change</Link> to create one.
       </p>
 
       <div className="notice warn" role="note">
