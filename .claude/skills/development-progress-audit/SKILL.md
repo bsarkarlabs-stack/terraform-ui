@@ -1,6 +1,6 @@
 ---
 name: development-progress-audit
-description: Lightweight progress monitoring for the SBE multi-agent workflow (leader, developer-01, developer-02, qa-tester). Use when checking agent and task status, or detecting stalled, blocked, idle or conflicting work, file ownership or worktree overlaps, scope or dependency violations, repeated retries, or long commands that may be stuck. Routine checks run as a script with no AI calls. Read-only: never edits code, stops processes, removes worktrees, merges or pushes.
+description: Lightweight progress monitoring for the SBE multi-agent workflow (Senior Tech Lead, phase Team Leads, developers, senior developers, QA, reliability). Use when checking agent and task status, or detecting stalled, blocked, idle or conflicting work, file ownership or worktree overlaps, scope or dependency violations, repeated retries, or long commands that may be stuck. Routine checks run as a script with no AI calls. Read-only: never edits code, stops processes, removes worktrees, merges or pushes.
 ---
 
 # Development progress audit
@@ -10,8 +10,9 @@ Rules that bind agents: `.claude/tasks/ORCHESTRATION.md`.
 
 ## Who runs what
 
-- The **Tech Lead** runs the commands below. The **progress-auditor** agent only reads the output files and the
-  registry. It never runs a script, writes a file, or changes a process.
+- The **Senior Tech Lead** runs the commands below and posts the four-minute report. The **progress-auditor** agent
+  only reads the output files and the registry, and it gives the findings for each cycle. It never runs a script,
+  writes a file, or changes a process. Phase Team Leads read their own team's rows in the registry.
 
 ## Commands (Tech Lead only, repository root)
 
