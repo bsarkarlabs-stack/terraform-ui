@@ -14,13 +14,21 @@ from collections.abc import Iterator
 
 import pytest
 
-from tests.e2e.client import ApiClient, SimulatedAgent
+from tests.e2e.client import ApiClient, SimulatedAgent, work_dir
+from tests.e2e.stack import check_api_mounts
 
 STACK_REASON = "acceptance stack not running: set SBE_E2E=1 after `python -m tests.e2e.stack up`"
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     if os.environ.get("SBE_E2E") == "1":
+        # Refuse the run when the running API mounts work/ or .mock-source from another worktree. Otherwise the
+        # workspace files written by the tests would be invisible to the API (the failure seen on 29 Dec).
+        if any("tests/e2e/" in str(item.fspath).replace("\\", "/") for item in items):
+            try:
+                check_api_mounts(work_dir())
+            except SystemExit as exc:
+                pytest.exit(str(exc), returncode=3)
         return
     marker = pytest.mark.skip(reason=STACK_REASON)
     for item in items:
