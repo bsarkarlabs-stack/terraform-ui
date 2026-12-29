@@ -5,6 +5,80 @@ Repo: https://github.com/bsarkarlabs-stack/terraform-ui (private, `main`)
 Latest pushed commit: the checkpoint merge on `main` described below (fast-forward from `c14bfa7`, no force). Stage A accepted by the owner.
 Current work: Stage C closure (T-C11/T-C12 fix, sbe-e2e acceptance run, QA) and Stage D (D.7 API, D.10 web), in parallel. Plan: [.claude/tasks/02b-stage-b-backend.md](.claude/tasks/02b-stage-b-backend.md). Architecture: section 17 of [SBE_AI_Terraform_Platform_Architecture.md](SBE_AI_Terraform_Platform_Architecture.md).
 
+## 29 Dec 2026 PM checkpoint
+
+Recorded by the Tech Lead on `lead/roster-decisions-29dec` (from `int/project`). Local only: nothing is pushed, merged
+into `int/project` or `main`, or deployed by this checkpoint. Existing history below is kept unchanged.
+
+### Agent roster (definitions under `.claude/agents/`)
+
+- `senior-developer-01` to `senior-developer-05`: implementation review, fixes and assigned stage ownership. Each owns
+  only the files listed in its assignment, uses the branch prefix `agent/senior-0N/<topic>`, and never merges or pushes.
+- `phase-team-lead`: plans one phase at a time (C/D closure, E, F, G/H, I/J), assigns tasks, reviews and integrates into
+  its phase branch `int/<phase>` only. It does not change shared files.
+- `infrastructure-platform-architect`: architecture, security and cross-stage dependencies. Read-only for code. Writes a
+  review-note file only when the Tech Lead assigns one path.
+- `enterprise-platform-benchmark-analyst`: benchmark against HCP Terraform, Spacelift and enterprise workflows. Read-only
+  for the repository. Its outputs are review notes.
+- Shared files belong to the Tech Lead only: `status.md`, `docs/decisions.md`, `CLAUDE.md`, `.claude/tasks/*`, migrations,
+  `requirements*.txt`, `package.json` and `.claude/agents/*`.
+
+### Migrations
+
+- Adopted: `0006b` as the single migration chain (commit `5023b93` on `lead/migration-chain-0006b`).
+- The gap migrations `0004d` to `0004i` are byte-identical to `gap/backend-followup`.
+- Verified offline: one Alembic head, `0006_stage_e_cursor`.
+- Verified on PostgreSQL 16: upgrade from `0004c` to head, downgrade to `0004c`, upgrade again.
+- Superseded and kept, not deleted: `agent/dev-02/e-sessions-lease` (`0005_stage_e`) and `agent/dev-02/e-migration-0006`
+  (`0006_stage_e_cursor`).
+
+### Stage F branches
+
+- Base: `stage-f/f1-static-checks-base` (commits `9ffb101`, `25d4eb2`, `caf65ec`, `4f5c684`, rebased onto `int/project`).
+  F1 is the approved base.
+- F8 and F9 are stacked on F1.
+- `stage-f/static-checks` (`9ffb101`) is contained in F1 and is retired. It is kept, not deleted.
+- Rebased onto `int/project` as `stage-f/f2-rebased`, `stage-f/f6-rebased`, `stage-f/f7-rebased`, `stage-f/f10-rebased` and
+  `stage-f/f11-rebased`.
+- Unit tests pass in each: 100 (F1, F8 and F9, with 2 symlink tests skipped), then 28, 33, 57, 47 and 43 for F2, F6, F7,
+  F10 and F11 in that order.
+- Lint and type checks are running now. No result is recorded here yet.
+
+### Stage D web
+
+- 8 of 9 commits on `dev01/stage-d10-web` are already integrated.
+- The D.10-1 content is in `int/project` as `f4f03af`.
+- The replacement commit `40cbc6b` was not cherry-picked. It conflicts with `f4f03af` and duplicates it.
+- Web gates on the `stage-d10-rebased` worktree are running. The leader will record their results. No result is claimed here.
+
+### Monitoring
+
+- One watcher only: the pre-existing process PID 8124 (`audit.py watch --every 120`). The leader's own duplicate watcher
+  was stopped.
+- The last cycle in `cycles.log` took 2771 s. A two-minute cadence is not claimed. The cycle durations stay in the log, and
+  the cadence is claimed only when the log shows it.
+
+### Preview
+
+- Status: pending. The local preview has not been rebuilt from `int/project`.
+- Preview commit SHA: (empty until the rebuild)
+
+### Owner decisions still open (from the benchmark report)
+
+1. Production identity provider and SSO: before stages I, G and H.
+2. Policy-as-code engine (OPA or Sentinel) and its level (advisory or mandatory): stage G.
+3. Scheduled drift detection in UAT: stage G.
+4. State backend: stage G.
+5. Runner model for the UAT apply: stage H.
+6. Audit retention period and read-only audit export: stage B or I.
+
+None of these is decided. Each stays open until the owner records a decision in `docs/decisions.md`.
+
+### Deadline and estimates
+
+- No fixed deadline.
+- Stage estimates: not yet estimated. The leader will fill them in.
+
 ## Checkpoint (29 Dec 2026): integrated development checkpoint on `main`
 
 Pushed under the owner's authorisation of 29 Dec 2026, as a fast-forward of `origin/main` from `c14bfa7`. No force
