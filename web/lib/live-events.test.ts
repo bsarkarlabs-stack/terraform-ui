@@ -27,6 +27,14 @@ describe("live event contract (C.6)", () => {
   });
 });
 
+// The inventory page refreshes in the background when a discovery run finishes. LiveUpdates calls router.refresh() for
+// every type in this list, so inventory.updated must stay listed. It is not a full page reload.
+describe("inventory live refresh (D.10-4)", () => {
+  it("listens for inventory.updated on the existing event stream", () => {
+    expect(LIVE_EVENT_TYPES).toContain("inventory.updated");
+  });
+});
+
 describe("isNewEvent", () => {
   it("accepts ids greater than the last handled one", () => {
     expect(isNewEvent(5, "6")).toBe(true);

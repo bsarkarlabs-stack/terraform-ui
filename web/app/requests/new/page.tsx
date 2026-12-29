@@ -2,11 +2,27 @@ import { Streamed } from "@/components/Streamed";
 import { UnknownOrForbidden } from "@/components/ApiStates";
 import { NewChangeForm } from "@/components/NewChangeForm";
 import { EmptyState, ErrorState, PageHeader } from "@/components/ui";
+import { listInventory, listSelector, type SelectorOption } from "@/lib/api/inventory";
 import { listTargets } from "@/lib/api/projects";
 import { fetchCatalog, fetchResourceForm } from "@/lib/catalog-api";
 import { resolveProject } from "@/lib/project-session";
+import {
+  inventoryTypeFor,
+  isModifyChoice,
+  modifyChoices,
+  selectorKindFor,
+  type SelectorKind,
+} from "@/lib/selector-fields";
+import type { SelectorValues } from "@/components/NewChangeForm";
 
-type SearchParams = Promise<{ project?: string; target?: string; type?: string }>;
+// operation=modify with item=<inventory item id> starts a modify request from an inventory row (D.10-3).
+type SearchParams = Promise<{
+  project?: string;
+  target?: string;
+  type?: string;
+  operation?: string;
+  item?: string;
+}>;
 
 // The main flow (C4-7): choose a target and an enabled resource type, fill in the form, and create a request.
 // The API keeps the request, and the Cursor Agent makes the Terraform change from it.
@@ -19,7 +35,7 @@ export default function NewChangePage(props: Parameters<typeof NewChangeContent>
 }
 
 async function NewChangeContent({ searchParams }: { searchParams: SearchParams }) {
-  const { project: raw, target: targetParam, type: typeParam } = await searchParams;
+  const { project: raw, target: targetParam, type: typeParam, operation, item } = await searchParams;
   const resolved = await resolveProject(raw);
   if (resolved.kind === "unavailable") {
     return <ErrorState title="The platform API is not reachable. Try again in a moment." />;
@@ -39,6 +55,30 @@ async function NewChangeContent({ searchParams }: { searchParams: SearchParams }
   const target = targets.data.find((t) => t.key === targetParam) ?? targets.data[0];
   const resourceType = enabledTypes.find((i) => i.resource_type === typeParam) ?? enabledTypes[0];
   const form = resourceType ? await fetchResourceForm(resourceType.resource_type) : null;
+  const formReady = form && form.ok && target && resourceType ? form.data : null;
+
+  // Selectors replace typed IDs where a selector exists (D.10-3). Values come from the API's inventory only.
+  const kinds = formReady
+    ? [...new Set(formReady.fields.map((f) => selectorKindFor(f.name)).filter((k): k is SelectorKind => k !== null))]
+    : [];
+  const selectorResults = target
+    ? await Promise.all(kinds.map((kind) => listSelector(slug, target.key, kind)))
+    : [];
+  const selectors: SelectorValues = {};
+  kinds.forEach((kind, index) => {
+    const result = selectorResults[index];
+    const options: SelectorOption[] | null = result?.ok ? result.data.options : null;
+    selectors[kind] = options;
+  });
+
+  // The modify selector lists the inventory items the portal shows as managed, computed on the server (D.10-3).
+  const inventoryType = resourceType ? inventoryTypeFor(resourceType.resource_type) : null;
+  const inventory =
+    target && inventoryType ? await listInventory(slug, { target: target.key, resource_type: inventoryType }) : null;
+  const choices = inventoryType === null ? [] : inventory?.ok ? modifyChoices(inventory.data.items) : null;
+  const initialOperation = operation === "modify" ? "modify" : "create";
+  const initialItemId =
+    initialOperation === "modify" && item && inventory?.ok && isModifyChoice(inventory.data.items, item) ? item : null;
 
   return (
     <>
@@ -91,7 +131,16 @@ async function NewChangeContent({ searchParams }: { searchParams: SearchParams }
       ) : (
         <section aria-labelledby="change-form">
           <h2 id="change-form">Change details</h2>
-          <NewChangeForm slug={slug} targetKey={target.key} targetLabel={`${target.label} (${target.environment})`} form={form.data} />
+          <NewChangeForm
+            slug={slug}
+            targetKey={target.key}
+            targetLabel={`${target.label} (${target.environment})`}
+            form={form.data}
+            selectors={selectors}
+            modifyChoices={choices}
+            initialOperation={initialOperation}
+            initialItemId={initialItemId}
+          />
         </section>
       )}
     </>

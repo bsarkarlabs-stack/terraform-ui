@@ -3,7 +3,12 @@
 // Submits a create request to the platform API (C4-1, C4-2). Server-only: the browser sends the form values here,
 // and this action checks them against the catalog form before the API is called.
 import { createRequest } from "@/lib/api/requests";
-import type { CreateRequestIn } from "@/lib/api/types";
+import {
+  ITEM_NOT_AVAILABLE,
+  createRequestBody,
+  itemRefusalMessage,
+  usesTypedReference,
+} from "@/lib/change-payload";
 import { referenceExample, referenceMatches } from "@/lib/change-reference";
 import { fetchResourceForm } from "@/lib/catalog-api";
 import { projectQuery } from "@/lib/project-session";
@@ -15,6 +20,8 @@ export type ChangeInput = {
   operation: "create" | "modify";
   // Only for modify: the typed reference to the existing resource (unverified until Stage D).
   resourceReference: string;
+  // Only for modify: the inventory item chosen in the selector (D.10-3), or null.
+  existingItemId: string | null;
   summary: string;
   values: Record<string, string | boolean>;
   idempotencyKey: string;
@@ -26,6 +33,7 @@ export type ChangeResult =
 
 const SUMMARY_MAX = 200;
 const KEY_PATTERN = /^[A-Za-z0-9-]{8,64}$/;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function submitChange(input: ChangeInput): Promise<ChangeResult> {
   const fail = (message: string, fields: Record<string, string> = {}): ChangeResult => ({
@@ -70,7 +78,11 @@ export async function submitChange(input: ChangeInput): Promise<ChangeResult> {
       configuration[field.name] = text;
     }
   }
-  if (input.operation === "modify") {
+  const existingItemId = input.operation === "modify" ? input.existingItemId : null;
+  if (existingItemId !== null && !UUID_PATTERN.test(existingItemId)) {
+    fields.existing_item_id = ITEM_NOT_AVAILABLE;
+  }
+  if (usesTypedReference({ operation: input.operation, existingItemId })) {
     const reference = input.resourceReference.trim();
     if (!referenceMatches(input.resourceType, reference)) {
       fields.resource_reference = `Enter a reference like ${referenceExample(input.resourceType)}.`;
@@ -80,15 +92,19 @@ export async function submitChange(input: ChangeInput): Promise<ChangeResult> {
   }
   if (Object.keys(fields).length > 0) return fail("Fix the highlighted fields.", fields);
 
-  const body: CreateRequestIn = {
-    target_key: input.targetKey,
+  const body = createRequestBody({
+    targetKey: input.targetKey,
     operation: input.operation,
-    resource_type: input.resourceType,
+    resourceType: input.resourceType,
     summary,
     configuration,
-  };
+    existingItemId,
+  });
   const created = await createRequest(input.slug, body, input.idempotencyKey);
   if (!created.ok) {
+    // A refusal of the chosen item is shown as fixed text. The API's detail text is never shown.
+    const itemMessage = existingItemId !== null ? itemRefusalMessage(created) : null;
+    if (itemMessage) return fail(itemMessage, { existing_item_id: itemMessage });
     if (created.kind === "conflict") {
       return fail(
         "This change is already open for this target, or this attempt was sent with different values. Change the values, or start again.",
