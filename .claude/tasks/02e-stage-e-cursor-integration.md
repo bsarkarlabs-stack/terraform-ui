@@ -164,3 +164,14 @@ Cursor Agent uses two MCP servers, and they have separate jobs:
 - Cursor setup check (E11-1) and the real test run.
 - Decision: keep one shared MCP token plus per-agent session credentials (current plan), or move to one token per agent (more setup work).
 - Terraform MCP: confirm the pinned Docker image tag and the tool list for that release (E21-3) at setup, before the real test. Owner to approve the image source (official HashiCorp Docker Hub image).
+
+## Owner direction (29 Dec 2026): tasks E.22 and E.23
+
+### E.22 Terraform import configuration (Cursor Agent only)
+- [ ] E22-1 Cursor Agent reads the existing Terraform repository, asks HashiCorp MCP for the provider documentation, and writes the resource configuration and declarative import blocks through the platform MCP. The platform writes no Terraform itself.
+- [ ] E22-2 The import configuration uses only items with import eligibility eligible (D.12). Module structure, naming and provider constraints are kept.
+- [ ] E22-3 Tests: T-E22-01 an import block for a non-eligible item is refused; T-E22-02 the generated configuration keeps the provider version pinned in the lock file.
+
+### E.23 Session credential transport (no secret in model-visible content)
+- [ ] E23-1 A session credential is never a tool argument and never appears in chat context. It is sent as a transport header from the client configuration, or through a trusted integration layer. Project and target authorization still applies on every tool.
+- [ ] E23-2 Tests: T-E23-01 a tool call that passes a credential as an argument is refused; T-E23-02 the credential is absent from the tool schema, the audit rows and work/_activity.log.

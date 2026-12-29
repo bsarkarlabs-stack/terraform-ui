@@ -26,3 +26,7 @@ All T6 tests pass; run links and audit entries recorded; owner decides whether t
 ## Log
 
 (date, test ID, result, note)
+
+## Terraform import pilot: Stage H part (owner direction 29 Dec 2026)
+- [ ] H-IMP-1 End-to-end import pilot on the approved stack: discover, check eligibility, create the import request, generate configuration with Cursor, validate, approve, import, verify the state, update ownership.
+- [ ] H-IMP-2 Acceptance: no real import runs before the owner approves the target account, and the pilot uses sanitized sample source until the data-sharing check in decisions.md is verified.

@@ -46,3 +46,9 @@ All T5 and S tests pass; one real UAT subnet created and verified with the run l
 ## Log
 
 (date, test ID, result, note)
+
+## Terraform import: Stage G part (owner direction 29 Dec 2026)
+- [ ] G-IMP-1 The import plan runs in GitHub Actions and is checked before execution: only import blocks, with no create, update, destroy or replace. Any other change blocks the run.
+- [ ] G-IMP-2 Human approval is required before execution. The approval record binds the plan hash, commit and expiry, as for any apply.
+- [ ] G-IMP-3 After execution, the platform verifies the Terraform state. Only then does the dashboard change ownership to managed. Audit history, plan references and commit tracking are kept.
+- [ ] G-IMP-4 Tests: T-G-IMP-01 a plan with a destroy or replace is blocked; T-G-IMP-02 ownership stays unchanged until state verification passes.

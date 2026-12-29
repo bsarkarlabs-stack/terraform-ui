@@ -46,7 +46,7 @@ Each decision is recorded once, with the date and who decided. Changing one need
 - One MCP server only: the platform's own `sbe-infrastructure`. Cursor talks to it and to nothing else for this flow.
 - No separate AWS MCP server. AWS reads ("what is built, what is not") go through the backend's read-only discovery, and the AI gets sanitized results through `get_aws_inventory`. The AI never holds AWS access.
 - Owner principle: if one MCP can do the job, use one. Keep it simple; apply enterprise practices in a simple form, without over-engineering.
-- Optional, not adopted: HashiCorp's Terraform MCP server for schema lookup. Decide later if our own `get_terraform_schema` is not enough.
+- Superseded 29 Dec 2026 (see the section at the end of this file): HashiCorp's Terraform MCP server is adopted as the second MCP server, with a pinned official image. The pin is not yet verified.
 
 ## Dynamic catalog (PROPOSED, owner review pending; see docs/design/dynamic-catalog.md)
 
@@ -169,3 +169,26 @@ Inventory rules (detail in `.claude/tasks/02d-stage-d-aws-discovery-inventory.md
 - Three status fields per item, kept separate: source status, deployment status, Terraform ownership status.
 - Identity is the verified cloud resource id plus the Terraform stack and address, within the project, target, account, region and stack scope. Names and tags are hints only.
 - Ambiguous or incomplete evidence gives `unknown` or `not_verified`. `not_deployed` needs a successful scan and no verified match. A failed scan is never proof of absence.
+
+## Owner decisions: HashiCorp MCP, data sharing, agent lifecycle, modify rules and Terraform import (29 Dec 2026)
+
+These decisions come from the owner's direction of 29 Dec 2026. They supersede the open items above where they conflict.
+
+1. **HashiCorp Terraform MCP is adopted.** It is the official HashiCorp server, run from a pinned official Docker image. Only public registry tools are enabled. HCP Terraform operations are disabled. GitHub Actions stays the deployment mechanism. The image tag and digest are not yet pinned. The candidate is the v1.x line (v1.2.0 in the GitHub releases page, read 29 Dec 2026). It is verified and pinned at Stage E setup (E21-3), and the owner approves the image before any real use.
+2. **Cursor data sharing.** The conflicting statements in docs/design/cursor-data-sharing.md and in "Cursor use with SBE code" above must be reconciled in writing. Until company and client authorization is verified, only sanitized sample source is used with Cursor.
+3. **Session credentials never appear in model-visible content.** A session credential, token or secret must not be a tool argument or part of the chat context. Authentication uses a trusted transport: an MCP HTTP header set by the client configuration, or a trusted integration layer. Project-level and target-level authorization still applies on every tool.
+4. **Lost sessions follow the existing lease and fencing rules.** A CodeReady revision and the request history are preserved. A stale agent action is refused by fencing, and a duplicate execution is prevented. Details are in docs/design/cursor-integration.md (E.0 draft).
+5. **Coding attempts.** The default is three total coding attempts per request, configurable (SBE_MAX_ATTEMPTS). This replaces the earlier default of five. The validation retry limit in Stage F (F10-2) is a separate setting and is still open.
+6. **Modify rules (Stage D, D.7).**
+   - A direct modify request is allowed for a Terraform-managed resource that is verified and deployed.
+   - A configuration-only change is allowed for a Terraform-defined resource that is not yet deployed.
+   - An unmanaged or unverified AWS resource is never treated as Terraform-managed, so it cannot be a modify target.
+   - A missing observed_run_id returns a controlled 400 or 409 response, never HTTP 500.
+7. **Terraform import (new capability).** The inventory gets a controlled import option. Its stages:
+   - Stage D: import eligibility, inventory status, and the request interface (D.12).
+   - Stage E: Cursor generates the resource configuration and the declarative import blocks, with HashiCorp MCP for provider documentation.
+   - Stage F: validation, security checks, and Git integration.
+   - Stage G: the import plan, human approval, and execution through GitHub Actions.
+   - Stage H: the end-to-end import pilot.
+   - Import rules: exact identity and state ownership must be verified. A duplicate import into the same or another state is refused. Ambiguous ownership blocks execution. Configuration-driven imports are used where the project's Terraform version supports them. The plan must show only the import, with no create, update, destroy or replace. Human approval is required before execution. State is verified after import. The dashboard shows ownership only after verification. Audit history, plan references and commit tracking are kept.
+   - No real AWS import runs in Stage D or E. No separate import service, configuration engine or AI provider is added.

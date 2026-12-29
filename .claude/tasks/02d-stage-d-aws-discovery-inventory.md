@@ -109,6 +109,14 @@ Also: `platform_events` gains `inventory.updated`, `discovery.started`, `discove
 - [ ] D10-3 New change: selectors replace typed IDs where a selector exists; a modify request starts from an inventory row.
 - [ ] D10-4 Tests (browser): T-D10-01 inventory shows fixture items with states; T-D10-02 a discovery run started in the UI produces `inventory.updated` and the table refreshes without reload; T-D10-03 selectors offer only inventory values.
 
+## D.12 Terraform import eligibility (Stage D part of the import feature, owner direction 29 Dec 2026)
+
+Scope here is eligibility, inventory status and the request interface only. No import is executed in Stage D.
+
+- [ ] D12-1 Each inventory item gets an import eligibility: eligible, locked (with a fixed reason) or unknown. An item is eligible only when its identity is verified, its target's Terraform source is scanned, and its state ownership is not ambiguous. Names and tags are hints only.
+- [ ] D12-2 Interface: GET /api/v1/projects/{slug}/inventory/{item_id}/import-eligibility (read permission, project scoped). Creating an import request is declared here and enabled in Stage E, after Cursor can generate the configuration.
+- [ ] D12-3 The dashboard shows import status from the request state only. Ownership changes to managed happen in Stage G, after verification.
+- [ ] D12-4 Tests: T-D12-01 unmanaged item with verified identity is eligible; T-D12-02 an item already managed in any state is locked (no duplicate import); T-D12-03 two matching identities give unknown; T-D12-04 an item of another project is refused as not found; T-D12-05 the endpoint makes no AWS call and writes no state.
 ## D.11 Testing summary
 
 | Area | Tests | Where |
