@@ -19,6 +19,8 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
+from app.discovery.config import ConnectionDetailError, local_source_path
+
 logger = logging.getLogger("sbe.workspace")
 
 REQUEST_ID_PATTERN = re.compile(r"^req-[a-z0-9][a-z0-9-]{0,58}$")
@@ -72,13 +74,20 @@ class Workspaces:
         """Clone the source into a fresh folder. Returns the folder name (relative to the root)."""
         if not self._source or self._source.startswith("-"):
             raise WorkspaceError("Source repository is not configured on the platform.")
+        # D.1: the source is a local absolute path only. A URL or SSH address is refused before any git call.
+        try:
+            source = local_source_path(self._source)
+        except ConnectionDetailError as exc:
+            raise WorkspaceError("Source repository must be a local absolute path on the platform.") from exc
+        if source is None:
+            raise WorkspaceError("Source repository is not configured on the platform.")
         path = self.path_for(request_id)
         self._root.mkdir(parents=True, exist_ok=True)
         self.remove(request_id)  # a stale folder from an earlier crash is replaced, never reused
         try:
             # --no-local: the clone is made by git's transport, not by copying or linking the source's object files.
             # A local clone's object copy missed the HEAD commit in the acceptance stack (intermittent claim failure).
-            _run_git(["clone", "--depth", "1", "--quiet", "--no-local", "--", self._source, str(path)])
+            _run_git(["clone", "--depth", "1", "--quiet", "--no-local", "--", str(source), str(path)])
         except WorkspaceError:
             self.remove(request_id)  # failure: never leave a half-made clone behind (T2-06)
             raise
