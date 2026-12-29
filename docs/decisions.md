@@ -314,3 +314,10 @@ Source: docs/reviews/architect-review.md (review/architect-review, commit 4afd28
 18. Lease tokens are sensitive credentials. They never enter model-visible content (tool arguments, tool outputs, chat
     context, logs or audit rows). Session-bound authentication must be enforced before any real Cursor integration.
     This is a gate for Stage E (H3, essential).
+19. Stage E development may proceed before Stage C acceptance. Verified, reviewed and compatible changes merge into
+    int/project. Mandatory security and dependency gates still apply (decisions.md items 13, 18; H3 and L5 before real
+    Cursor use).
+20. senior/d10-consolidate (269754d) is the canonical D.10 branch. Checked 29 Dec 2026: it is already an ancestor of
+    int/project, with no missing commit. Other D.10 lines are superseded and kept, not deleted.
+21. Reassignment: Senior-03, Senior-04 and every available developer take independent pending tasks. Waiting for QA on
+    earlier work is not a reason to stay idle. Final; no further approval is needed for these assignments.

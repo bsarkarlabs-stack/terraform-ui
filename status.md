@@ -166,6 +166,16 @@ Plan: [PLAN_REVIEW.md](PLAN_REVIEW.md)
   QA verdict. Stage D needs its testing summary and QA verdict.
 - **Open:** the validation retry limit (F10-2) and the Phase Lead estimates. The deadline is not set until the estimates arrive.
 
+## Owner decisions round 3 (29 Dec 2026)
+
+- Stage E development may proceed before Stage C acceptance (decisions.md item 19).
+- Canonical D.10 branch: `senior/d10-consolidate`, already on `int/project` (item 20).
+- Senior-03, Senior-04 and available developers reassigned to independent pending tasks (item 21).
+- T-C13 visual defects: already fixed on `int/project` (developer-01 check, 29 Dec). Review `59f1dc6` is superseded;
+  QA to re-capture on the current head.
+- Assignments in progress: Stage D testing summary (`stage-d/d11-summary`, senior-03); Stage I H2 account check rebase
+  (`stage-i/h2-account-check`, senior-04); Stage I SI-8.2 digest pins (`stage-i/si82-digest-pins`, developer-01).
+
 ## Done
 
 | Area | What | How it was done | Evidence |
