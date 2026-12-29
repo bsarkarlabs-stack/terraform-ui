@@ -1,0 +1,88 @@
+"""Stage I web and container hardening, and lock discipline (SI-8, SI-9).
+
+Covers T-SI-15 to T-SI-18. The T-SI-16 check mirrors scripts/check-image-digests.sh in Python, so it runs on Windows
+without a shell or Docker daemon. It is not yet satisfied: docker-compose.hashicorp-mcp.yml still names the placeholder
+digest (Stage E21). It is marked xfail until that digest is pinned.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+API_DIR = REPO_ROOT / "api"
+
+_DIGEST = re.compile(r"@sha256:[a-f0-9]{64}$")
+_FROM = re.compile(r"^\s*FROM\s+(\S+)(?:\s+AS\s+(\S+))?", re.IGNORECASE)
+_IMAGE = re.compile(r"^\s*image:\s*(\S+)")
+_SKIPPED_EXCLUDED_DIRS = {"node_modules", ".venv", ".git", ".claude", "__pycache__"}
+
+
+def _repo_files(name_pattern: re.Pattern[str]) -> list[Path]:
+    """Files under the repository whose name matches, skipping dependency and VCS folders (pruned during the walk)."""
+    found: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(REPO_ROOT):
+        dirnames[:] = [name for name in dirnames if name not in _SKIPPED_EXCLUDED_DIRS]
+        found.extend(Path(dirpath, name) for name in filenames if name_pattern.fullmatch(name))
+    return found
+
+
+@pytest.mark.xfail(strict=True, reason="T-SI-16 not implemented (hashicorp MCP compose digest is a placeholder, E21)")
+def test_every_image_reference_is_pinned_by_digest() -> None:
+    dockerfiles = _repo_files(re.compile(r"Dockerfile(\..*)?"))
+    composefiles = _repo_files(re.compile(r"docker-compose.*\.ya?ml"))
+    assert dockerfiles, "no Dockerfile found"
+    assert composefiles, "no compose file found"
+
+    refs: list[tuple[str, str]] = []
+    for path in dockerfiles:
+        aliases: set[str] = set()
+        for line in path.read_text(encoding="utf-8").splitlines():
+            match = _FROM.match(line)
+            if match is None:
+                continue
+            ref, alias = match.group(1), match.group(2)
+            if ref.lower() != "scratch" and ref not in aliases:  # FROM <earlier stage> is not an image
+                refs.append((str(path), ref))
+            if alias:
+                aliases.add(alias)
+    for path in composefiles:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            match = _IMAGE.match(line)
+            if match is not None:
+                refs.append((str(path), match.group(1)))
+
+    assert refs, "no image references found"
+    untagged = [(where, ref) for where, ref in refs if _DIGEST.search(ref) is None]
+    assert untagged == []
+
+
+@pytest.mark.xfail(strict=True, reason="T-SI-15 not implemented")
+def test_content_security_policy_is_set_on_every_web_response() -> None:
+    config = (REPO_ROOT / "web" / "next.config.ts").read_text(encoding="utf-8")
+    assert "Content-Security-Policy" in config
+    assert "frame-ancestors" in config
+    assert "Referrer-Policy" in config
+
+
+@pytest.mark.xfail(strict=True, reason="T-SI-17 not implemented")
+def test_lock_file_added_changed_or_deleted_in_a_cursor_diff_is_rejected() -> None:
+    from app.domain.trusted_sources import check_lock_file_diff  # SI-9.3, not built
+
+    lock = "stacks/app/.terraform.lock.hcl"
+    assert check_lock_file_diff(added=(lock,), changed=(), deleted=()).refusals
+    assert check_lock_file_diff(added=(), changed=(lock,), deleted=()).refusals
+    assert check_lock_file_diff(added=(), changed=(), deleted=(lock,)).refusals
+
+
+@pytest.mark.xfail(strict=True, reason="T-SI-18 not implemented")
+def test_python_lock_file_exists_and_the_image_build_installs_from_it() -> None:
+    lock_names = ("requirements.lock", "uv.lock")  # format is open (OD-14)
+    present = [name for name in lock_names if (API_DIR / name).exists()]
+    assert present, "no Python lock file in api/ (SI-9.1)"
+    dockerfile = (API_DIR / "Dockerfile").read_text(encoding="utf-8")
+    assert any(name in dockerfile for name in present)

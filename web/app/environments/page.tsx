@@ -1,0 +1,102 @@
+import { Streamed } from "@/components/Streamed";
+import { UnknownOrForbidden } from "@/components/ApiStates";
+import { EnvironmentTargetForm, StackForm } from "@/components/TargetForms";
+import { EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
+import { getConnections } from "@/lib/api/audit-and-connections";
+import { listTargets } from "@/lib/api/projects";
+import { resolveProject } from "@/lib/project-session";
+
+type SearchParams = Promise<{ project?: string }>;
+
+// Targets are the environments a project can change (C3-2). They come from the registry. Project admins add
+// environment targets and stacks below the table (GAP-2). Other roles see the table only.
+export default function EnvironmentsPage(props: Parameters<typeof EnvironmentsContent>[0]) {
+  return (
+    <Streamed>
+      <EnvironmentsContent {...props} />
+    </Streamed>
+  );
+}
+
+async function EnvironmentsContent({ searchParams }: { searchParams: SearchParams }) {
+  const { project: raw } = await searchParams;
+  const resolved = await resolveProject(raw);
+  if (resolved.kind === "unavailable") return <ErrorState title="The platform API is not reachable. Try again in a moment." />;
+  if (resolved.kind === "unknown") return <UnknownOrForbidden id={resolved.id} />;
+  if (resolved.kind === "none") return <EmptyState title="You are not in any project yet">Ask a project admin to add you.</EmptyState>;
+
+  const slug = resolved.project.slug;
+  const targets = await listTargets(slug);
+  if (!targets.ok) {
+    if (targets.kind === "not_found" || targets.kind === "forbidden") return <UnknownOrForbidden id={slug} />;
+    return <ErrorState title="Environments could not be loaded. Try again in a moment." />;
+  }
+  const canManage = resolved.project.role === "admin";
+  // The AWS account references feed the target form. Loaded only for admins, who are the only ones who see the form.
+  const connections = canManage ? await getConnections(slug) : null;
+
+  return (
+    <>
+      <PageHeader
+        title="Environments"
+        subtitle="A target is one environment of one AWS account. Only targets you may see are listed."
+      />
+      <h2>Environment targets</h2>
+      {targets.data.length === 0 ? (
+        <EmptyState title="No environments yet">
+          {canManage ? "Add the first one below." : "An environment appears once an AWS account is referenced."}
+        </EmptyState>
+      ) : (
+        <TableWrap caption="Targets">
+          <table>
+            <thead>
+              <tr>
+                <th>Target</th>
+                <th>Environment</th>
+                <th>Region</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {targets.data.map((t) => (
+                <tr key={t.key}>
+                  <td>{t.label}</td>
+                  <td>{t.environment}</td>
+                  <td>{t.region_label}</td>
+                  <td>{t.status}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableWrap>
+      )}
+
+      {canManage && connections && (
+        <section aria-labelledby="add-target">
+          <h2 id="add-target">Add an environment target</h2>
+          <div className="panel">
+            {connections.ok ? (
+              <EnvironmentTargetForm slug={slug} accounts={connections.data.aws_accounts} />
+            ) : (
+              <ErrorState title="AWS account references could not be loaded. Try again in a moment." />
+            )}
+          </div>
+        </section>
+      )}
+
+      {canManage && (
+        <section aria-labelledby="add-stack">
+          <h2 id="add-stack">Stacks</h2>
+          <p className="hint">A stack is one Terraform folder in the verified source, for one environment target.</p>
+          <div className="panel">
+            <StackForm
+              slug={slug}
+              targets={targets.data}
+              repositories={connections?.ok ? connections.data.repositories : []}
+            />
+          </div>
+        </section>
+      )}
+    </>
+  );
+}

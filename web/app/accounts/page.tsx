@@ -1,0 +1,116 @@
+import { Streamed } from "@/components/Streamed";
+import { UnknownOrForbidden } from "@/components/ApiStates";
+import { AwsAccountForm, RepositoryForm } from "@/components/ManageForms";
+import { EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
+import { getConnections } from "@/lib/api/audit-and-connections";
+import { resolveProject } from "@/lib/project-session";
+
+type SearchParams = Promise<{ project?: string }>;
+
+// AWS accounts and repositories, by reference only (C3-1). Only project admins see the add forms.
+export default function AccountsPage(props: Parameters<typeof AccountsContent>[0]) {
+  return (
+    <Streamed>
+      <AccountsContent {...props} />
+    </Streamed>
+  );
+}
+
+async function AccountsContent({ searchParams }: { searchParams: SearchParams }) {
+  const { project: raw } = await searchParams;
+  const resolved = await resolveProject(raw);
+  if (resolved.kind === "unavailable") return <ErrorState title="The platform API is not reachable. Try again in a moment." />;
+  if (resolved.kind === "unknown") return <UnknownOrForbidden id={resolved.id} />;
+  if (resolved.kind === "none") return <EmptyState title="You are not in any project yet">Ask a project admin to add you.</EmptyState>;
+
+  const slug = resolved.project.slug;
+  const connections = await getConnections(slug);
+  if (!connections.ok) {
+    if (connections.kind === "not_found" || connections.kind === "forbidden") return <UnknownOrForbidden id={slug} />;
+    return <ErrorState title="Connections could not be loaded. Try again in a moment." />;
+  }
+  const canManage = resolved.project.role === "admin";
+
+  return (
+    <>
+      <PageHeader
+        title="AWS accounts"
+        subtitle="Accounts and repositories are stored as references only. No account numbers, role ARNs or secrets are kept here."
+      />
+
+      <h2>AWS accounts</h2>
+      {connections.data.aws_accounts.length === 0 ? (
+        <EmptyState title="No AWS account reference yet">Add one below, once you are a project admin.</EmptyState>
+      ) : (
+        <TableWrap caption="AWS account references">
+          <table>
+            <thead>
+              <tr>
+                <th>Label</th>
+                <th>Environment</th>
+                <th>Connection</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {connections.data.aws_accounts.map((a) => (
+                <tr key={a.label}>
+                  <td>{a.label}</td>
+                  <td>{a.environment}</td>
+                  <td>{a.connection_status}</td>
+                  <td>{a.status}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableWrap>
+      )}
+      {canManage && (
+        <section aria-labelledby="add-account">
+          <h2 id="add-account">Add an AWS account reference</h2>
+          <div className="panel">
+            <AwsAccountForm slug={slug} />
+          </div>
+        </section>
+      )}
+
+      <h2>Repositories</h2>
+      {connections.data.repositories.length === 0 ? (
+        <EmptyState title="No repository reference yet">Add one below, once you are a project admin.</EmptyState>
+      ) : (
+        <TableWrap caption="Repository references">
+          <table>
+            <thead>
+              <tr>
+                <th>Label</th>
+                <th>Repository</th>
+                <th>Default branch</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {connections.data.repositories.map((r) => (
+                <tr key={r.repo_ref}>
+                  <td>{r.label}</td>
+                  <td>
+                    <code>{r.repo_ref}</code>
+                  </td>
+                  <td>{r.default_branch}</td>
+                  <td>{r.status}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableWrap>
+      )}
+      {canManage && (
+        <section aria-labelledby="add-repo">
+          <h2 id="add-repo">Add a repository reference</h2>
+          <div className="panel">
+            <RepositoryForm slug={slug} />
+          </div>
+        </section>
+      )}
+    </>
+  );
+}

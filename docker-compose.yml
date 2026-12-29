@@ -1,0 +1,114 @@
+# The ONLY compose file. Used for the local stack, the acceptance stack and the container test run.
+#
+#   Local stack:        docker compose up -d --build                      (project sbe-platform, ports 3000 and 8000)
+#   Acceptance stack:   docker compose -p sbe-e2e up -d --build           (ports 13000 and 18000; set by api/tests/e2e/stack.py)
+#   Container tests:    docker compose --profile test run --rm tests      (PostgreSQL 16 database tests, sbe_test)
+#
+# Only web and api are reachable from the host, and only on 127.0.0.1.
+# Secrets come from .env (git-ignored). Copy .env.example to .env and set real local values.
+# Local test stage: every app service runs as root. Hardening is deferred to production (owner instruction).
+name: sbe-platform
+
+services:
+  db:
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+      # Read by db/init/10-app-role.sh to create the runtime role sbe_app (no DDL, no DELETE).
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # No host port: only other containers reach the database (test override adds 127.0.0.1:5433).
+
+  # One-shot: owner role runs the migrations, then the local demo seed. Exits when done.
+  migrate:
+    build:
+      context: ./api
+    # Local test stage: run as root so the stack needs no permission fixes. Security hardening comes at production.
+    user: root
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      APP_ENV: local
+      DATABASE_URL_MIGRATE: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      SBE_SEED_DEMO: "1"
+    command: ["sh", "-c", "alembic upgrade head && python -m app.seed"]
+
+  api:
+    build:
+      context: ./api
+    # Local test stage: run as root (see migrate). Hardening is deferred to production.
+    user: root
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      APP_ENV: local
+      # Runtime role only. The owner role is not used by the running API.
+      DATABASE_URL: postgresql+psycopg://sbe_app:${APP_DB_PASSWORD}@db:5432/${POSTGRES_DB}
+      SBE_AUTH_MODE: local_test
+      # E2E_DEV_USER is set by the acceptance driver (api/tests/e2e/stack.py); the laptop stack uses SBE_DEV_USER.
+      SBE_DEV_USER: ${E2E_DEV_USER:-${SBE_DEV_USER:-local-owner}}
+      # MCP test loop (local only). The token comes from .env; unset means every MCP call is 401.
+      SBE_MCP_TOKEN: ${SBE_MCP_TOKEN:-}
+      SBE_MCP_PROJECTS: proj-demo
+      SBE_WORK_DIR: /var/lib/sbe/work
+      SBE_SOURCE_REPO: /srv/source
+    volumes:
+      # Disposable clones appear in ./work/<request-id> on the laptop, so Cursor can open them.
+      - ./work:/var/lib/sbe/work
+      # Local MOCK Terraform source, read-only. Built by scripts/make-mock-source.sh.
+      - ./.mock-source:/srv/source:ro
+    ports:
+      # Host port is 8000 for the laptop stack; the acceptance driver sets API_HOST_PORT=18000.
+      - "127.0.0.1:${API_HOST_PORT:-8000}:8000"
+
+  web:
+    build:
+      context: ./web
+    # Local test stage: run as root (see migrate). Hardening is deferred to production.
+    user: root
+    restart: unless-stopped
+    environment:
+      # Server-side only: pages read the API over the compose network.
+      API_BASE_URL: http://api:8000
+    depends_on:
+      - api
+    ports:
+      # Host port is 3000 for the laptop stack; the acceptance driver sets WEB_HOST_PORT=13000.
+      - "127.0.0.1:${WEB_HOST_PORT:-3000}:3000"
+
+  # Container test run (PostgreSQL 16 database tests). Off by default: start it with --profile test.
+  # The tests use the database sbe_test. Migrations run as the owner role, the API checks run as sbe_app.
+  tests:
+    profiles: ["test"]
+    build:
+      context: ./api
+    user: root  # pip install of the dev requirements needs write access
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      APP_ENV: local
+      TEST_OWNER_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/sbe_test
+      TEST_APP_DATABASE_URL: postgresql+psycopg://sbe_app:${APP_DB_PASSWORD}@db:5432/sbe_test
+    volumes:
+      - ./api:/srv/api
+    command: ["sh", "-c", "pip install -q -r requirements-dev.txt && pytest -q"]
+
+volumes:
+  db-data:

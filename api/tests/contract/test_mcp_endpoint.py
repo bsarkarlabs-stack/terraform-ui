@@ -1,0 +1,106 @@
+"""Contract tests for the MCP endpoint at /mcp/ (T2-04 and the fail-closed rule).
+
+The MCP session manager only runs inside the app lifespan, so every test that makes a
+real MCP call uses TestClient as a context manager.
+"""
+
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import create_app
+
+TOKEN = "test-token-not-a-secret-0123456789"  # noqa: S105 - test fixture, not a real token
+LOCAL_BASE = "http://127.0.0.1:8000"  # the Host the published port really uses
+MCP_URL = "/mcp/"
+MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+INITIALIZE = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+        "clientInfo": {"name": "contract-test", "version": "0.0.0"},
+    },
+}
+
+
+def _post(client: TestClient, body: dict[str, Any], token: str | None) -> Any:
+    headers = dict(MCP_HEADERS)
+    if token is not None:
+        headers["Authorization"] = f"Bearer {token}"
+    return client.post(MCP_URL, json=body, headers=headers)
+
+
+def test_no_token_configured_refuses_everything(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Fail closed: without SBE_MCP_TOKEN in the environment, even a "correct-looking" header is refused.
+    monkeypatch.delenv("SBE_MCP_TOKEN", raising=False)
+    with TestClient(create_app(), base_url=LOCAL_BASE) as client:
+        assert _post(client, INITIALIZE, TOKEN).status_code == 401
+        assert _post(client, INITIALIZE, None).status_code == 401
+
+
+def test_missing_authorization_header_is_401(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SBE_MCP_TOKEN", TOKEN)
+    with TestClient(create_app()) as client:
+        response = _post(client, INITIALIZE, None)
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
+    assert response.json() == {"error": "unauthorized"}
+
+
+def test_wrong_token_is_401(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SBE_MCP_TOKEN", TOKEN)
+    with TestClient(create_app()) as client:
+        assert _post(client, INITIALIZE, TOKEN + "x").status_code == 401
+        assert _post(client, INITIALIZE, "").status_code == 401
+
+
+def test_token_must_use_bearer_scheme(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SBE_MCP_TOKEN", TOKEN)
+    with TestClient(create_app()) as client:
+        response = client.post(
+            MCP_URL,
+            json=INITIALIZE,
+            headers={**MCP_HEADERS, "Authorization": f"Basic {TOKEN}"},
+        )
+    assert response.status_code == 401
+
+
+def test_correct_token_initializes_the_sbe_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SBE_MCP_TOKEN", TOKEN)
+    with TestClient(create_app(), base_url=LOCAL_BASE) as client:
+        response = _post(client, INITIALIZE, TOKEN)
+    assert response.status_code == 200
+    result = response.json()["result"]
+    assert result["serverInfo"]["name"] == "sbe-infrastructure"
+
+
+def test_exposed_tools_are_exactly_the_reviewed_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Exactly these tools. Adding one means updating this list on purpose, with its own tests (B.5).
+    monkeypatch.setenv("SBE_MCP_TOKEN", TOKEN)
+    list_tools = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
+    with TestClient(create_app(), base_url=LOCAL_BASE) as client:
+        response = _post(client, list_tools, TOKEN)
+    assert response.status_code == 200
+    names = sorted(tool["name"] for tool in response.json()["result"]["tools"])
+    assert names == sorted(
+        [
+            "server_status",
+            "register_agent",
+            "list_pending_requests",
+            "claim_request",
+            "get_request_configuration",
+            "heartbeat",
+            "report_progress",
+            "submit_code_diff",
+            "update_request_status",
+            "get_terraform_schema",
+            "get_project_context",
+            "create_request_from_cursor",
+            "get_aws_inventory",
+            "get_deployment_result",
+        ]
+    )

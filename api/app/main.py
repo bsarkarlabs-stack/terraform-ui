@@ -1,0 +1,172 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
+from datetime import timedelta
+
+from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
+from fastapi.requests import Request
+from fastapi.responses import JSONResponse
+from sqlalchemy import Engine
+
+from app.config import AppSettings, ConfigError
+from app.db.engine import make_engine
+from app.mcp_server import build_mcp, mcp_lifespan, mount_mcp
+from app.routers import (
+    agent_enrollments_api,
+    catalog,
+    events_api,
+    instance_types_api,
+    inventory_api,
+    me_api,
+    owner_config_api,
+    platform_api,
+    project_admin_api,
+    projects_api,
+    requests_api,
+    subnets,
+)
+from app.services.activity import ActivityLog
+from app.services.inventory_scheduler import start_scheduler
+from app.services.request_queue import RequestQueue
+from app.services.workspace import Workspaces
+from app.settings import McpSettings
+from app.store.postgres_requests import PostgresRequestStore
+from app.store.requests import InMemoryRequestStore, RequestStore, demo_records
+
+logger = logging.getLogger(__name__)
+
+
+def docs_enabled() -> bool:
+    """API docs (Swagger, OpenAPI JSON) are on only for APP_ENV=local. Anything else fails closed."""
+    return os.environ.get("APP_ENV", "production") == "local"
+
+
+async def _sweep_loop(queue: RequestQueue, interval_seconds: float) -> None:
+    """Recovery pass at startup (the first pass) and then on every interval (B.6). Errors are logged and the
+    loop keeps running, so one bad pass cannot stop recovery."""
+    while True:
+        try:
+            await asyncio.to_thread(queue.sweep_all)
+        except Exception:
+            logger.exception("recovery pass failed; retrying on the next interval")
+        await asyncio.sleep(interval_seconds)
+
+
+def _select_store(
+    store: RequestStore | None,
+    engine: Engine | None,
+    base: AppSettings,
+    cfg: McpSettings,
+) -> RequestStore:
+    """Persistent by default. Memory is used only when it is configured for a non-production environment.
+
+    There is no silent fallback: with SBE_STORE=postgres and no database, startup fails."""
+    if store is not None:
+        return store  # injected explicitly (tests)
+    if base.store == "memory":
+        return InMemoryRequestStore(demo_records() if cfg.seed_demo and base.is_non_production else [])
+    if engine is None:
+        raise ConfigError("DATABASE_URL is required in persistent mode. Set SBE_STORE=memory only for local or test.")
+    return PostgresRequestStore(engine, session_ttl=timedelta(hours=base.agent_session_hours))
+
+
+def create_app(
+    settings: McpSettings | None = None,
+    store: RequestStore | None = None,
+    app_settings: AppSettings | None = None,
+    engine: Engine | None = None,
+) -> FastAPI:
+    show_docs = docs_enabled()
+    cfg = settings or McpSettings.from_env()
+    # Fails at startup for an unsafe configuration (for example local_test outside APP_ENV=local).
+    base = app_settings or AppSettings.from_env()
+    base.validate()
+    if engine is None and base.database_url:
+        engine = make_engine(base.database_url)
+    chosen = _select_store(store, engine, base, cfg)
+    queue = RequestQueue(
+        store=chosen,
+        workspaces=Workspaces(cfg.work_dir, cfg.source_repo),
+        allowed_projects=cfg.projects,
+        lease_ttl=cfg.lease_ttl,
+        max_attempts=base.max_attempts,
+        heartbeat_timeout=base.heartbeat_timeout,
+    )
+    # Cursor-origin requests and project context need the database. Without it they are refused, not faked.
+    mcp = build_mcp(queue, ActivityLog(cfg.work_dir), engine, session_ttl=timedelta(hours=base.agent_session_hours))
+    mcp_ctx = mcp_lifespan(mcp)
+
+    @asynccontextmanager
+    async def lifespan(app_: FastAPI) -> AsyncIterator[None]:
+        sweeper = asyncio.create_task(_sweep_loop(queue, base.sweep_interval.total_seconds()))
+        # Scheduled discovery (D.8). Needs the database; SBE_DISCOVERY_MINUTES=0 disables it.
+        scheduler = start_scheduler(engine, base.discovery_minutes) if engine is not None else None
+        try:
+            async with mcp_ctx(app_):
+                yield
+        finally:
+            if scheduler is not None:
+                scheduler.stop()
+            sweeper.cancel()
+            with suppress(asyncio.CancelledError):
+                await sweeper
+
+    app = FastAPI(
+        title="SBE Terraform Platform API",
+        version="0.1.0",
+        docs_url="/docs" if show_docs else None,
+        redoc_url=None,
+        openapi_url="/openapi.json" if show_docs else None,
+        lifespan=lifespan,
+    )
+    app.state.app_settings = base
+    app.state.engine = engine
+    # The work folder holds disposable clones and diff files. Only the diff endpoint reads it (C5-4).
+    app.state.work_root = cfg.work_dir
+    app.include_router(me_api.router)
+    app.include_router(owner_config_api.router)
+    app.include_router(subnets.router)
+    app.include_router(catalog.router)
+    app.include_router(projects_api.router)
+    app.include_router(project_admin_api.router)
+    app.include_router(requests_api.router)
+    app.include_router(platform_api.router)
+    app.include_router(events_api.router)
+    app.include_router(inventory_api.router)
+    app.include_router(instance_types_api.router)
+    app.include_router(agent_enrollments_api.router)
+    mount_mcp(app, mcp, cfg.token)
+
+    @app.get("/health", tags=["system"])
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.exception_handler(RequestValidationError)
+    async def handle_bad_input(_: Request, exc: RequestValidationError) -> JSONResponse:
+        # Bad input is a 400 with field names, never a 500 and never a stack trace (test S-05).
+        errors: dict[str, str] = {}
+        for item in exc.errors():
+            loc = [str(part) for part in item.get("loc", ()) if part not in ("body", "query", "path")]
+            errors[".".join(loc) or "request"] = str(item.get("msg", "invalid value"))
+        return JSONResponse(status_code=400, content={"valid": False, "errors": errors})
+
+    return app
+
+
+_default_app: FastAPI | None = None
+
+
+def __getattr__(name: str) -> FastAPI:
+    """`uvicorn app.main:app` reads `app` once at startup. It is created then, not at import, so importing
+    create_app (tests) does not need a database or the environment of a running server."""
+    global _default_app
+    if name != "app":
+        raise AttributeError(name)
+    if _default_app is None:
+        _default_app = create_app()
+    return _default_app
