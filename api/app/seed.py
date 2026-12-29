@@ -68,7 +68,7 @@ DEMO_REQUESTS: tuple[dict[str, Any], ...] = (
         "code": "req-0303",
         "project": "proj-demo",
         "target": "unified-uat",
-        "operation": "modify",
+        "operation": "create",  # a new security group: a modify would need an inventory item (D.7, D-3)
         "resource_type": "aws_security_group",
         "summary": "Mock: security group for the mock VPC",
         "configuration": {

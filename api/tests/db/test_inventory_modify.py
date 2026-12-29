@@ -12,8 +12,9 @@ T-D7-01: an item from another project (or another target, or an unknown id) is r
 and no reference row is written. T-D7-06: a deployed item without an observed run is a controlled refusal
 (no_observed_run, 409 at the API), never an exception. Migration 0004c round trip at the end.
 
-Requests are created through the existing create_request service, in the same transaction as the reference, which is
-how the API will call it. No AWS call: inventory rows are written directly.
+Modify request rows are written with the shared new_request fixture, because create_request refuses a modify without an
+inventory item (D7-1). These tests exercise record_modify_reference on its own; the HTTP and create_request paths are
+covered in test_inventory_modify_api.py and test_modify_reference.py. No AWS call: inventory rows are written directly.
 """
 
 from __future__ import annotations
@@ -34,7 +35,6 @@ from alembic.runtime.migration import MigrationContext
 from sqlalchemy import Connection, Engine, insert, select, text
 from sqlalchemy.exc import IntegrityError
 
-from app.auth.identity import Identity
 from app.db.inventory import discovery_runs, inventory_items, request_inventory_refs
 from app.db.schema import metadata, repository_connections, stacks
 from app.services.inventory import (
@@ -43,8 +43,7 @@ from app.services.inventory import (
     modify_reference_for_request,
     record_modify_reference,
 )
-from app.services.requests_db import create_request, dashboard_actor
-from tests.db.helpers import uid
+from tests.db.helpers import new_request, uid
 from tests.db.stage_b_support import GOOD_CONFIG, make_project, make_target, make_user
 
 API_ROOT = Path(__file__).resolve().parents[2]
@@ -61,16 +60,19 @@ def _modify_request(
     resource_type: str = "aws_subnet",
     operation: str = "modify",
 ) -> uuid.UUID:
-    """A request created through the existing service. A modify request names its resource by a typed reference."""
+    """A request row for record_modify_reference. Written directly: create_request refuses a modify without an item.
+
+    The owner rule (D7-1) is enforced by create_request and tested through the HTTP API; the reference rules under test
+    here start from a stored request.
+    """
     configuration = dict(GOOD_CONFIG)
     if operation == "modify":
         configuration["resource_reference"] = f"{resource_type}.web"
-    request_id, _, _ = create_request(
+    request_id = new_request(
         conn,
-        project_id=project["id"],
-        actor=dashboard_actor(Identity(user_id=user["id"], login=user["login"])),
-        idempotency_key=f"d7-{uid()}-key",
-        target_key=target["key"],
+        project["id"],
+        target["id"],
+        user_id=user["id"],
         operation=operation,
         resource_type=resource_type,
         summary="D.7 modify",
