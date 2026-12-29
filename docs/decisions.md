@@ -326,3 +326,29 @@ Source: docs/reviews/architect-review.md (review/architect-review, commit 4afd28
     int/project, with no missing commit. Other D.10 lines are superseded and kept, not deleted.
 21. Reassignment: Senior-03, Senior-04 and every available developer take independent pending tasks. Waiting for QA on
     earlier work is not a reason to stay idle. Final; no further approval is needed for these assignments.
+
+## 2026-12-29 owner-delegated decisions (TL, provisional)
+
+Source: the owner delegated these decisions to the Tech Lead on 2026-12-29. Each row is PROVISIONAL-TL. The owner reviews them later and may change any of them with a new entry. Rows above are not changed.
+
+| Date | Decision | Decided by |
+|---|---|---|
+| 2026-12-29 | P-3 Approver rule: the requester cannot approve their own request. Destroy or replace needs two different approvers. Approvers come from the project admin group (separation of duties) | PROVISIONAL-TL. Owner reviews later |
+| 2026-12-29 | P-4 Approval expiry: 24 hours | PROVISIONAL-TL. Owner reviews later |
+| 2026-12-29 | E23-1 Lease token transport: Option B (trusted local bridge). The token is not sent in the client header | PROVISIONAL-TL. Owner reviews later |
+| 2026-12-29 | S-8 Stage C and D acceptance: NOT ACCEPTED for now. Closing condition: web Playwright and DB tests pass, then owner sign-off. Acceptance is the owner's decision | PROVISIONAL-TL. Owner reviews later |
+| 2026-12-29 | P-2 Automation repository name: default `sbe-terraform-automation`. Placeholder until the owner confirms the name | PROVISIONAL-TL. Owner reviews later |
+| 2026-12-29 | P-8 Plan file retention: 90 days. Plan JSON is not stored in the portal; only its hash is kept | PROVISIONAL-TL. Owner reviews later |
+| 2026-12-29 | P-11 Post-apply verification scope: subnet only, for the pilot | PROVISIONAL-TL. Owner reviews later |
+| 2026-12-29 | GAP-3 Web display of API errors: fixed copy only ("Check this value." and "The platform did not accept these values."). The raw API reason is not shown | PROVISIONAL-TL. Owner reviews later |
+| 2026-12-29 | Full-stack Lead team model: keep the current TEAMS.md roster, no change. The docs-teams branch stays KEEP-PENDING | PROVISIONAL-TL. Owner reviews later |
+| 2026-12-29 | Cursor data sharing: no production data. Only dev and mock data until the written conditions are met | PROVISIONAL-TL. Owner reviews later |
+| 2026-12-29 | GitHub commit identity: `bsarkarlabs-stack` (in use now) | PROVISIONAL-TL. Owner reviews later |
+
+Not decided. These stay placeholders and are not written as facts:
+
+- IdP name, GitHub usernames, membership list, approver names (at least two), and whether the Bitbucket source exists. These need owner facts.
+- Push to `main`: not authorized. Nothing is pushed to `main` on this basis.
+- Stage K OWN-1 to OWN-9: the Stage K owner decides these.
+- Stage G P-2, P-3, P-4, P-8 and P-11 are listed above with their provisional values. Their final values need owner review.
+- Full-stack Lead model and GAP-3 display: provisional only until the owner reviews them.
