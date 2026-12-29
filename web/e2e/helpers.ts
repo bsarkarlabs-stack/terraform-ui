@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Page } from "@playwright/test";
 
-export const API_URL = process.env.E2E_API_URL ?? "http://127.0.0.1:8000";
+export const API_URL = process.env.E2E_API_URL ?? "http://127.0.0.1:18000";
 export const PROJECT = "proj-demo";
 
 // Screenshots of every connected page go here. The folder is git-ignored.
