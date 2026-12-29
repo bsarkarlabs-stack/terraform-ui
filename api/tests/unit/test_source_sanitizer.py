@@ -102,15 +102,16 @@ def test_T_E14_03_secret_content_is_excluded_and_only_the_rule_name_is_returned(
 
 
 @pytest.mark.parametrize(
-    ("body", "rule"),
+    ("body", "rules"),
     [
-        (f"token = {FAKE_GITHUB_TOKEN}", "github-token"),
-        (f"{FAKE_PRIVATE_KEY_HEADER}\nFAKEBODY\n", "private-key-block"),
+        # The labelled rule (M3) also matches "token = <value>", so both rule names are reported, in rule order.
+        (f"token = {FAKE_GITHUB_TOKEN}", ("github-token", "labelled-secret-assignment")),
+        (f"{FAKE_PRIVATE_KEY_HEADER}\nFAKEBODY\n", ("private-key-block",)),
     ],
 )
-def test_T_E14_03_each_secret_value_rule_excludes_the_file(body: str, rule: str) -> None:
+def test_T_E14_03_each_secret_value_rule_excludes_the_file(body: str, rules: tuple[str, ...]) -> None:
     selection = select_source_files(["notes/sample.txt"], {"notes/sample.txt": body})
-    assert selection.excluded == (Exclusion("notes/sample.txt", "secret-content", (rule,)),)
+    assert selection.excluded == (Exclusion("notes/sample.txt", "secret-content", rules),)
 
 
 def test_name_rule_wins_over_content_rule() -> None:
