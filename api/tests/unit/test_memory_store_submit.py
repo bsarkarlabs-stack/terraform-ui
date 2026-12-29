@@ -158,3 +158,56 @@ def test_memory_expired_lease_on_a_codeready_request_closes_without_requeue(
     assert CODE not in [record.id for record in queue.list_pending()]
     with pytest.raises(LeaseError, match="No active lease"):
         queue.heartbeat(CODE, legacy_proof)
+
+
+def test_b8_codeready_request_sent_to_needs_correction_can_be_claimed_again_at_once(
+    clock: FakeClock, workspaces: FakeWorkspaces
+) -> None:
+    # B8: the submit closes the lease. A CodeReady request that is sent back to NeedsCorrection holds no lease, so a new
+    # claim is not refused with "already claimed" and gets a new token.
+    store = InMemoryRequestStore(demo_records())
+    queue = _queue(store, clock, workspaces)
+    _, first_token = queue.claim(CODE, "agent-mem")
+    submitted = queue.submit_code_diff(CODE, first_token)
+    assert submitted.state == RequestState.CODE_READY
+    assert submitted.lease is None
+
+    stored = store.get(CODE)
+    assert stored is not None
+    store.put(stored.with_changes(state=RequestState.NEEDS_CORRECTION))
+
+    claimed, second_token = queue.claim(CODE, "agent-mem")
+
+    assert claimed.state == RequestState.CLAIMED
+    assert claimed.lease is not None
+    assert second_token != first_token
+    assert claimed.attempts == 2
+
+
+class _RevokedNameStore(InMemoryRequestStore):
+    """The memory store with one agent name reported as revoked (the PostgreSQL store answers this from sessions)."""
+
+    def __init__(self, records: list, revoked_holder: str) -> None:  # type: ignore[type-arg]
+        super().__init__(records)
+        self._revoked_holder = revoked_holder
+
+    def agent_revoked(self, project_slug: str, holder: str) -> bool:
+        return holder == self._revoked_holder
+
+
+def test_m1_a_revoked_agent_name_cannot_claim_but_another_agent_can(
+    clock: FakeClock, workspaces: FakeWorkspaces
+) -> None:
+    store = _RevokedNameStore(demo_records(), revoked_holder="agent-revoked")
+    queue = _queue(store, clock, workspaces)
+
+    with pytest.raises(LeaseError, match="revoked"):
+        queue.claim(CODE, "agent-revoked")
+    stored = store.get(CODE)
+    assert stored is not None
+    assert stored.state == RequestState.PENDING
+    assert stored.lease is None
+
+    claimed, token = queue.claim(CODE, "agent-other")
+    assert claimed.state == RequestState.CLAIMED
+    assert token

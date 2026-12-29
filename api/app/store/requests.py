@@ -66,6 +66,10 @@ class RequestStore(Protocol):
         """Mark sessions with an active claim and no heartbeat since cutoff as lost. Returns how many."""
         ...
 
+    def agent_revoked(self, project_slug: str, holder: str) -> bool:
+        """True when the agent named holder in the project has closed sessions and no open session (revoked)."""
+        ...
+
 
 def _is_submission(record: RequestRecord) -> bool:
     """A coding submit: CodeReady with a persisted patch while the lease is still held."""
@@ -122,6 +126,9 @@ class InMemoryRequestStore:
 
     def mark_lost_sessions(self, cutoff: datetime) -> int:
         return 0
+
+    def agent_revoked(self, project_slug: str, holder: str) -> bool:
+        return False  # sessions exist only in PostgreSQL
 
 
 def demo_records() -> list[RequestRecord]:

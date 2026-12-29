@@ -6,8 +6,9 @@ Rules:
 - register_agent consumes a code: the code must belong to the project named in the call, must be unused and must not
   be expired. The row is locked while it is checked, so two registrations cannot use one code. A refusal gives one
   generic message, so a caller cannot learn whether a code exists in another project.
-- A registered session expires after the configured session lifetime. A revoked session is closed and its active
-  leases expire now; the existing sweep then returns the claimed request to Pending (or closes the CodeReady lease).
+- A registered session expires after the configured session lifetime. Revoking an agent closes all of its open
+  sessions and releases every open lease of them in the same transaction (the lease, its attempt and its job).
+  The existing sweep then returns the claimed request to Pending.
 - No function here logs or audits a code or a digest.
 """
 
@@ -20,16 +21,26 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, select, update
+from sqlalchemy import Connection, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from app.db.schema import agent_enrollments, agent_sessions, agents, leases
+from app.db.schema import (
+    agent_enrollments,
+    agent_sessions,
+    agents,
+    job_attempts,
+    jobs,
+    leases,
+    platform_events,
+)
 from app.domain.agent_source import DEFAULT_SOURCE
+from app.services.agent_sessions import SESSION_RELEASE_REASON
 from app.services.audit import record as audit_record
 
 ENROLLMENT_TTL = timedelta(hours=24)
 CODE_BYTES = 24  # 32 URL-safe characters
 GENERIC_REFUSAL = "The enrollment code is not valid for this project."
+OPEN_ATTEMPT_STATUSES = ("claimed", "running")
 
 
 class EnrollmentError(ValueError):
@@ -175,26 +186,36 @@ def revoke_session(
     now: datetime,
     actor_login: str,
 ) -> dict[str, Any] | None:
-    """Close one session of the project and expire its active leases. Returns None when the session is not in
-    the project (the router answers 404). Audited in the same transaction."""
+    """Revoke the agent that owns one session of the project. Returns None when the session is not in the project
+    (the router answers 404). Audited, and all of it happens in this one transaction.
+
+    A claim opens its own session row for the same agent name, so the agent's open leases can sit on sessions other
+    than the enrollment session. Every open session of the agent is therefore closed, and every open lease of those
+    sessions is released: the lease row, its attempt and its job are closed here, so no lease stays usable and the
+    attempt does not block the next claim. The request itself returns to Pending on the next recovery pass (sweep),
+    which sees a claimed request without a lease."""
     row = conn.execute(
-        select(agent_sessions.c.id, agent_sessions.c.status)
+        select(agent_sessions.c.id, agent_sessions.c.agent_id)
         .where(agent_sessions.c.id == session_id, agent_sessions.c.project_id == project_id)
         .with_for_update()
     ).first()
     if row is None:
         return None
-    if row.status != "closed":
+    agent_session_rows = conn.execute(
+        select(agent_sessions.c.id, agent_sessions.c.status)
+        .where(agent_sessions.c.agent_id == row.agent_id, agent_sessions.c.project_id == project_id)
+        .with_for_update()
+    ).all()
+    open_session_ids = [item.id for item in agent_session_rows if item.status != "closed"]
+    released = 0
+    if open_session_ids:
         conn.execute(
             update(agent_sessions)
-            .where(agent_sessions.c.id == session_id)
+            .where(agent_sessions.c.id.in_(open_session_ids))
             .values(status="closed", ended_at=now, revoked_at=now, revoked_reason=reason)
         )
-        # The lease is not released here: expiring it lets the existing sweep release it and requeue the request.
-        conn.execute(
-            update(leases)
-            .where(leases.c.agent_session_id == session_id, leases.c.released_at.is_(None))
-            .values(expires_at=now)
+        released = _release_open_leases(
+            conn, project_id=project_id, session_ids=open_session_ids, now=now, actor_login=actor_login
         )
     audit_record(
         conn,
@@ -205,9 +226,50 @@ def revoke_session(
         outcome="allowed",
         target_type="agent_session",
         target_id=str(session_id),
-        detail={"reason": reason},
+        detail={"reason": reason, "sessions_closed": len(open_session_ids), "leases_released": released},
     )
     return {"session_id": str(session_id), "status": "closed", "revoked_at": now.isoformat()}
+
+
+def _release_open_leases(
+    conn: Connection,
+    *,
+    project_id: uuid.UUID,
+    session_ids: list[uuid.UUID],
+    now: datetime,
+    actor_login: str,
+) -> int:
+    """Release every open lease of the given sessions, with its open attempt and job. Returns how many were released."""
+    open_leases = conn.execute(
+        select(leases.c.id, leases.c.job_attempt_id, leases.c.request_id, leases.c.agent_session_id)
+        .where(leases.c.agent_session_id.in_(session_ids), leases.c.released_at.is_(None))
+        .with_for_update()
+    ).all()
+    for item in open_leases:
+        conn.execute(
+            update(leases).where(leases.c.id == item.id).values(released_at=now, release_reason=SESSION_RELEASE_REASON)
+        )
+        attempt = conn.execute(
+            update(job_attempts)
+            .where(job_attempts.c.id == item.job_attempt_id, job_attempts.c.status.in_(OPEN_ATTEMPT_STATUSES))
+            .values(status="released", ended_at=now, end_reason=SESSION_RELEASE_REASON)
+            .returning(job_attempts.c.job_id)
+        ).first()
+        if attempt is not None:
+            conn.execute(update(jobs).where(jobs.c.id == attempt.job_id).values(status="queued"))
+        conn.execute(
+            insert(platform_events).values(
+                project_id=project_id,
+                event_type="request.released",
+                request_id=item.request_id,
+                agent_session_id=item.agent_session_id,
+                job_attempt_id=item.job_attempt_id,
+                actor_type="user",
+                actor_id=actor_login[:128],
+                payload={"reason": SESSION_RELEASE_REASON},
+            )
+        )
+    return len(open_leases)
 
 
 def record_refusal(conn: Connection, *, project_id: uuid.UUID, agent_name: str, reason: str) -> None:
