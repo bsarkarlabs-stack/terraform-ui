@@ -1,6 +1,6 @@
 // Shared pieces of the onboarding wizard (Stage K): the step indicator and the pending-integration list.
 // Server-renderable. The step logic is in lib/onboarding.ts.
-import { PENDING_INTEGRATIONS, stepStatuses, type OnboardingStepId } from "@/lib/onboarding";
+import { PENDING_INTEGRATIONS, stepStatuses, type OnboardingStepId } from "../lib/onboarding";
 
 const STATUS_LABEL = { done: "Done", current: "Current", todo: "Not started" } as const;
 
