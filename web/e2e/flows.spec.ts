@@ -63,12 +63,12 @@ test("C4-5: a modify request needs a typed reference of the right type, and a ty
   await fillSubnetForm(page, summary);
   await page.getByLabel("Modify an existing resource").check();
 
-  await page.getByLabel("Existing resource reference (required)").fill("aws_instance.web");
+  // A typed reference alone is never enough (D.7). The form refuses it before the API is called, whatever its type.
+  await page.getByLabel("Typed reference (Stage C fallback, unverified)").fill("aws_instance.web");
   await page.getByRole("button", { name: "Create modify request" }).click();
-  await expect(page.getByText("Enter a reference like aws_subnet.web.")).toBeVisible();
+  await expect(page.getByText("A modify request must reference an inventory item of this target.")).toBeVisible();
 
-  // The API refuses a modify without an inventory item, so the typed reference alone is shown as refused.
-  await page.getByLabel("Existing resource reference (required)").fill("aws_subnet.app_a");
+  await page.getByLabel("Typed reference (Stage C fallback, unverified)").fill("aws_subnet.app_a");
   await page.getByRole("button", { name: "Create modify request" }).click();
   await expect(page.getByText("A modify request must reference an inventory item of this target.")).toBeVisible();
   await expect(page).not.toHaveURL(/\/requests\/req-/);

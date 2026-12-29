@@ -46,13 +46,13 @@ const PENDING = item({ id: "66666666-6666-4666-8666-666666666666", deployment_st
 describe("modify eligibility, the four cases (D.10-3, owner rules)", () => {
   it("deployed and Terraform-managed: listed for a direct change", () => {
     const [choice] = modifyChoices([DEPLOYED]);
-    expect(choice).toEqual({ id: DEPLOYED.id, label: "web (subnet-0abc)", deployed: true });
+    expect(choice).toEqual({ id: DEPLOYED.id, label: "web (subnet-0abc)", deployed: true, reference: "aws_subnet.web" });
   });
 
   it("verified Git source, not deployed: listed for a configuration-only change, with no run id", () => {
     const [choice] = modifyChoices([NOT_DEPLOYED]);
-    expect(choice).toEqual({ id: NOT_DEPLOYED.id, label: "api (subnet-0def)", deployed: false });
-    expect(Object.keys(choice)).toEqual(["id", "label", "deployed"]);
+    expect(choice).toEqual({ id: NOT_DEPLOYED.id, label: "api (subnet-0def)", deployed: false, reference: "aws_subnet.web" });
+    expect(Object.keys(choice)).toEqual(["id", "label", "deployed", "reference"]);
   });
 
   it("verified Git source with deployment unknown or not verified: listed for a configuration-only change (S4, item 8)", () => {

@@ -44,7 +44,8 @@ export function inventoryTypeFor(catalogType: string): string | null {
 
 // One item a modify request may start from. The label is built here, so no ARN or account id reaches the browser.
 // No AWS run id is carried: a configuration-only change to a not-deployed item is verified from its Git source.
-export type ModifyChoice = { id: string; label: string; deployed: boolean };
+// `reference` is the item's Terraform address (for example aws_subnet.web). The API needs it with existing_item_id.
+export type ModifyChoice = { id: string; label: string; deployed: boolean; reference: string };
 
 // A name or identifier that looks like an ARN or a 12-digit account id is not shown.
 const UNSAFE_TEXT = /arn:|\b\d{12}\b/i;
@@ -72,10 +73,11 @@ export function modifyChoices(items: readonly InventoryItem[]): ModifyChoice[] {
   return items.flatMap((item): ModifyChoice[] => {
     if (item.ownership_status !== "managed" || item.source_status !== "ok") return [];
     const label = choiceLabel(item);
-    if (item.deployment_status === "deployed") return [{ id: item.id, label, deployed: true }];
+    const reference = item.terraform_address ?? "";
+    if (item.deployment_status === "deployed") return [{ id: item.id, label, deployed: true, reference }];
     const sourceVerified = item.stack !== null && item.terraform_address !== null;
     if (sourceVerified && CONFIG_ONLY_DEPLOYMENT.has(item.deployment_status)) {
-      return [{ id: item.id, label, deployed: false }];
+      return [{ id: item.id, label, deployed: false, reference }];
     }
     return [];
   });

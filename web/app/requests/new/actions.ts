@@ -4,7 +4,7 @@
 // and this action checks them against the catalog form before the API is called.
 import { createRequest } from "@/lib/api/requests";
 import { ITEM_NOT_AVAILABLE, createRequestBody, itemRefusalMessage } from "@/lib/change-payload";
-import { MODIFY_NEEDS_ITEM_MESSAGE } from "@/lib/change-reference";
+import { MODIFY_NEEDS_ITEM_MESSAGE, referenceMatches } from "@/lib/change-reference";
 import { fetchResourceForm } from "@/lib/catalog-api";
 import { projectQuery } from "@/lib/project-session";
 
@@ -76,6 +76,15 @@ export async function submitChange(input: ChangeInput): Promise<ChangeResult> {
   const existingItemId = input.operation === "modify" ? input.existingItemId : null;
   if (existingItemId !== null && !UUID_PATTERN.test(existingItemId)) {
     fields.existing_item_id = ITEM_NOT_AVAILABLE;
+  }
+  // D-1 (QA): a chosen item is sent with its Terraform address as resource_reference. The API needs both fields.
+  if (existingItemId !== null) {
+    const chosenReference = input.resourceReference.trim();
+    if (referenceMatches(input.resourceType, chosenReference)) {
+      configuration.resource_reference = chosenReference;
+    } else {
+      fields.existing_item_id ??= ITEM_NOT_AVAILABLE;
+    }
   }
   // D.7: a modify names an inventory item. A typed reference alone is refused here, before the API is called.
   if (input.operation === "modify" && existingItemId === null) {

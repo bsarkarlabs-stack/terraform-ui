@@ -59,8 +59,9 @@ class WebCall:
 
 def _normalize(path: str) -> str:
     # Drop the query: the query is added in template literals after the path, e.g. ${query ? `?${query}` : ""} in
-    # requests.ts and ${pagingQuery(paging)} in audit-and-connections.ts. Path parameters use segment(...) or a name.
-    path = re.split(r"\?|\$\{query|\$\{pagingQuery", path)[0]
+    # requests.ts, ${pagingQuery(paging)} in audit-and-connections.ts and ${toQueryString(query)} in inventory.ts.
+    # Path parameters use segment(...) or a name.
+    path = re.split(r"\?|\$\{query|\$\{pagingQuery|\$\{toQueryString", path)[0]
     return re.sub(r"\$\{[^}]*\}|\{[^}]*\}", "{}", path)
 
 

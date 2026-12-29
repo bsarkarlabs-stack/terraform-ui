@@ -65,13 +65,15 @@ export function NewChangeForm({
     event.preventDefault();
     if (pending) return;
     const existingItemId = operation === "modify" && itemId !== "" ? itemId : null;
+    // A chosen inventory item supplies its own Terraform address; the typed field is disabled then.
+    const chosenReference = modifyChoices?.find((choice) => choice.id === itemId)?.reference ?? reference;
     const payload = JSON.stringify({
       slug,
       targetKey,
       resourceType: form.resource_type,
       operation,
       existingItemId,
-      reference: operation === "modify" ? reference : "",
+      reference: operation === "modify" ? chosenReference : "",
       summary,
       values,
     });
@@ -85,7 +87,7 @@ export function NewChangeForm({
       targetKey,
       resourceType: form.resource_type,
       operation,
-      resourceReference: reference,
+      resourceReference: chosenReference,
       existingItemId,
       summary,
       values,
