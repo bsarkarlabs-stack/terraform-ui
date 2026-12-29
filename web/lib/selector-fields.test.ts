@@ -42,6 +42,33 @@ const UNVERIFIED = item({ id: "44444444-4444-4444-8444-444444444444", deployment
 const UNKNOWN_OWNER = item({ id: "55555555-5555-4555-8555-555555555555", ownership_status: "unknown", name: "tbd" });
 const PENDING = item({ id: "66666666-6666-4666-8666-666666666666", deployment_status: "pending", name: "queued" });
 
+describe("modify eligibility, the four cases (D.10-3, owner rules)", () => {
+  it("deployed and Terraform-managed: listed for a direct change", () => {
+    const [choice] = modifyChoices([DEPLOYED]);
+    expect(choice).toEqual({ id: DEPLOYED.id, label: "web (subnet-0abc)", deployed: true });
+  });
+
+  it("verified Terraform-defined and not yet deployed: listed for a configuration-only change, with no run id", () => {
+    const [choice] = modifyChoices([NOT_DEPLOYED]);
+    expect(choice).toEqual({ id: NOT_DEPLOYED.id, label: "api (subnet-0def)", deployed: false });
+    expect(Object.keys(choice)).toEqual(["id", "label", "deployed"]);
+  });
+
+  it("unmanaged AWS resource: never listed (Import workflow only)", () => {
+    expect(modifyChoices([UNMANAGED])).toEqual([]);
+  });
+
+  it("unverified item: never listed", () => {
+    expect(modifyChoices([UNVERIFIED])).toEqual([]);
+    expect(modifyChoices([UNKNOWN_OWNER])).toEqual([]);
+  });
+
+  it("managed item whose source was not read fully: never listed", () => {
+    const partial = item({ id: "99999999-9999-4999-8999-999999999991", source_status: "partial" });
+    expect(modifyChoices([partial])).toEqual([]);
+  });
+});
+
 describe("modify choices (D.10-3)", () => {
   it("lists only Terraform-managed items that are deployed or not yet deployed", () => {
     const choices = modifyChoices([DEPLOYED, NOT_DEPLOYED, UNMANAGED, UNVERIFIED, UNKNOWN_OWNER, PENDING]);
