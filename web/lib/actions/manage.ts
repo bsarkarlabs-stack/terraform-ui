@@ -1,8 +1,12 @@
 "use server";
 
 // Server actions for connections by reference and project members (C3-1, C7-2, C7-4). Server-only.
-// The API decides every permission and every refusal. Each action returns a fixed message, or the API's own
-// refusal reason for a single field (GAP-3), and field names. Local checks use the same rules as the API.
+// Every action here changes data, so every one goes to the API, which checks the caller's identity on each write
+// route (current_identity) and answers 401 when there is none. A 401 is shown as "Sign in to make this change." and
+// is never reported as saved. The web has no login of its own yet (D2 is open).
+// The API decides every permission and every refusal. Each action returns a fixed message, the field names, and fixed
+// field copy. The API's refusal reason is logged on the server and not shown (web security review, low item 3).
+// Local checks use the same rules as the API.
 import {
   addMember,
   changeMemberRole,
