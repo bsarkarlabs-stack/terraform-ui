@@ -40,14 +40,26 @@ Owner: Project Manager / Senior Tech Lead. Inputs: the Infrastructure Platform A
 
 | ID | Recommendation | Priority | Team | Phase | Note |
 |---|---|---|---|---|---|
-| E-1 | Each validation check recorded as advisory or blocking | recommended | Stage F | F.10 | Data in the check result |
-| E-2 | Approval recorded with approver identity and plan hash, shown in the UI | essential for G | Stage G | G | Already planned |
-| E-3 | Audit export (CSV or JSON) with filters | recommended | Stage I | I | No automatic deletion stays |
-| E-4 | Requester can withdraw a Pending request | optional | Stabilization follow-up | after C | Owner decides |
-| E-5 | Designated approver per target (UAT auto, SBE and production manual) | essential for G | Stage G | G | decisions.md Q3 |
-| E-6 | Per-target status and last discovery run on the environment page | recommended | Stage D follow-up | after D | — |
-| E-7 | Monitoring view for expired leases, lost sessions and retries | recommended | Stage E | E | — |
-| E-8 | Connection test action (`POST /connections/{id}/test`) | recommended | Stage D follow-up | after D | Read-only |
+| E-1 | Each validation check recorded as advisory or blocking | recommended | Stage F | F.10 | Open on 6a67d56 (no field). Vendor pattern: HCP policy and run-task levels; Spacelift plan policies warn or deny. Review 29 Dec |
+| E-2 | Approval recorded with approver identity and plan hash, shown in the UI; plan review shows check results before approval | essential for G | Stage G | G | Open: `approve` permission unused on head. Atlantis does not bind approval to a plan. Review 29 Dec |
+| E-3 | Audit export (CSV or JSON) with filters, and a retention statement | essential for I | Stage I | I | Upgraded from recommended (architecture 4.2 "Filter and export"). Open: no export on head. No automatic deletion stays. Vendor retention: HCP 14 days, Spacelift 30 days with webhook export. Review 29 Dec |
+| E-4 | Requester can withdraw a Pending request (= earlier N3) | optional | Stabilization follow-up | after C | Open: no action or route on head. Owner decides (D-6). Review 29 Dec |
+| E-5 | Designated approver per target (UAT auto, SBE and production manual) | essential for G | Stage G | G | decisions.md Q3. Open. Atlantis lets any commenter run apply (verified 29 Dec). Review 29 Dec |
+| E-6 | Per-target status and last discovery run on the environment page (= N8) | recommended | Stage D follow-up | after D | Open: environments page has no discovery status on head. Review 29 Dec |
+| E-7 | Monitoring view for expired leases, lost sessions and retries (= N9) | recommended | Stage E | E | Open: no operator view on head. Review 29 Dec |
+| E-8 | Connection test action (`POST /connections/{id}/test`) (= N7) | recommended | Stage D follow-up | after D | Read-only. Open: no route on head; architecture 10.2 requires it. Review 29 Dec |
+| E-9 | Paged lists with a next page: inventory, selectors and discovered catalog (= N1, N2) | recommended | Stage D follow-up | before GAP-6 | New. Open: `GET /inventory` has no limit or offset; discovered catalog capped at 100. Review 29 Dec |
+| E-10 | Change-request list filters: origin, operation, date range (= N4) | optional | Stage C follow-up | after C | New. Open. Review 29 Dec |
+| E-11 | Notifications for approval requests, failures and drift; channel chosen by owner (= N6) | recommended | Stage G | G | New. Open. Decision D-4. Review 29 Dec |
+| E-12 | Module and variable view from Terraform source discovery (= N10) | optional | Stage D or E follow-up | after D | New. Open. Review 29 Dec |
+| E-13 | Request detail shows the inventory item a modify changes (= N11) | recommended | Stage D.7 follow-up | after D.7 | New. Open: `request_inventory_refs` is in the API only. Review 29 Dec |
+| E-14 | Cost-impact warning before approval (= N12) | optional | Stage G or later | G or later | New. Open. Needs an external estimator. Review 29 Dec |
+| E-15 | Role reference page; confirmation step for member removal (= N13) | optional | Stage C follow-up | after C | New. Open. Review 29 Dec |
+| E-16 | Platform admin settings page: global config, MCP token status, connection health (= N14) | optional | Stage I | I | New. Open: no page on head. Review 29 Dec |
+| E-17 | Cross-project health for platform admins (= N15) | optional | Stage J | J | New. Open. Review 29 Dec |
+| E-18 | Drift detection: scheduled read-only plan, report only; any remediation is a normal new request (extends L-4 in 08-later) | recommended | Stage I or J | I or J | New. Planned as L-4; not built. Vendors: HCP reports only; Spacelift reconciles only when enabled; env0 automatic or manual; Scalr no automatic. Review 29 Dec |
+| E-19 | Execution path for a private endpoint: self-hosted runner in the client network for EKS-dependent stacks; no vendor runtime | essential for G (conditional: private endpoint only) | Stage G | G, L-6 | New. Open, not designed. Architecture line 390. Review 29 Dec |
+| E-20 | State lock per stack; state version recorded at approval; recovery by a new reviewed request, no UI rollback | essential for G | Stage G | G, with L7 | New. Open: no state-lock code on head. Architect cross-review on mechanism. Review 29 Dec |
 
 **Not now (out of scope or later):** a second policy language beyond the planned static checks; cost estimation; a private module registry; nested spaces or organizations; custom RBAC roles; drift detection (Stage J or I, details unverified).
 
