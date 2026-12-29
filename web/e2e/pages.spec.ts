@@ -4,6 +4,9 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { CONNECTED_PAGES, PROJECT, hasPageHorizontalScroll, shotPath } from "./helpers";
 
+// T-C13 (visual review) is partial in .claude/tasks/t-c13-visual-review.md: 17 of 18 rows were reviewed, with PASS 15,
+// DEFECT 2 (rows 7 and 14) and MISSING 1 (row 18). This spec checks axe rules and captures screenshots. It does not
+// review them visually, so it does not close T-C13.
 for (const entry of CONNECTED_PAGES) {
   test(`T-C11/T-C13 ${entry.name}: 200, no axe violations, screenshot`, async ({ page }) => {
     const response = await page.goto(entry.path);
@@ -34,6 +37,11 @@ test("T-C11/T-C12 @mobile: every connected page at 390 px has no axe violations 
   }
 });
 
+// Words a success message would use. The inventory table names "Deployed" as a state for verified rows and its legend
+// defines it, so the inventory page is checked through its status and alert regions only. The other pages are checked
+// across the whole main element.
+const SUCCESS_TEXT = /\b(deployed|succeeded|success)\b/i;
+
 test("T-C14: integrations that are not built yet say so, and show no success", async ({ page }) => {
   for (const path of [
     `/inventory?project=${PROJECT}`,
@@ -44,6 +52,12 @@ test("T-C14: integrations that are not built yet say so, and show no success", a
     await page.goto(path);
     // The page states the pending state in its own words ("not connected yet", "not built yet", "pending"), never as a success.
     await expect(page.locator("main"), path).toContainText(/pending|not connected|not built yet/i);
+
+    const scope = path.startsWith("/inventory")
+      ? page.locator("main [role='status'], main [role='alert']")
+      : page.locator("main");
+    const shown = await scope.allInnerTexts();
+    expect(shown.join("\n"), `${path} shows a success message`).not.toMatch(SUCCESS_TEXT);
   }
 });
 
