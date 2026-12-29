@@ -42,6 +42,7 @@ const sections: { title: string; items: Item[] }[] = [
         scoped: true,
         active: (p) => p.startsWith("/requests") && p !== "/requests/new",
       },
+      { label: "Agents", href: () => "/agents", scoped: true, active: exact("/agents") },
       { label: "Deployments", href: () => "/deployments", scoped: true, active: exact("/deployments") },
     ],
   },

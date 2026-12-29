@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Streamed } from "@/components/Streamed";
 import { UnknownOrForbidden } from "@/components/ApiStates";
+import { AgentStatusTable } from "@/components/agent-status-table";
 import { EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
 import { getConnections, listAgentHistory, listAgents } from "@/lib/api/audit-and-connections";
 import type { AgentOut } from "@/lib/api/types";
@@ -142,7 +143,7 @@ async function IntegrationsContent({ searchParams }: { searchParams: SearchParam
             </p>
           ) : (
             <>
-              <SessionTable caption="Active agent sessions" rows={live.data.items} />
+              <AgentStatusTable caption="Active agent sessions" projectSlug={slug} agents={live.data.items} />
               <Pager
                 label="Active sessions"
                 page={activeRequested}
