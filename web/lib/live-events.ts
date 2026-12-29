@@ -17,6 +17,7 @@ export const LIVE_EVENT_TYPES = [
   "agent.connected",
   "agent.closed",
   "agent.lost",
+  "inventory.updated",
 ] as const;
 
 // Event ids come from one increasing sequence in the database. An event is new only when its id is greater than the
