@@ -1,7 +1,7 @@
 -- TEST-ONLY (T-D10-01, T-D10-03). Adds one fixture discovery run and its inventory items for proj-demo / unified-uat.
 -- No AWS call is made: the e2e stack has no AWS account. The run is marked partial with error_code e2e_fixture, so it
 -- is never a succeeded run and the Stage D pending panel stays visible. Every value is a fixture name, not a real one.
--- Runs once: the second call finds the fixture run and adds nothing. The runtime role has no DELETE, so none is used.
+-- Idempotent: the run is added once, and each item is added only when its identifier is not yet in the target. The runtime role has no DELETE, so none is used.
 \set ON_ERROR_STOP on
 
 WITH t AS (
@@ -22,21 +22,31 @@ r AS (
     SELECT 1 FROM discovery_runs d WHERE d.target_id = t.id AND d.requested_by = 'e2e-fixture'
   )
   RETURNING id, project_id, target_id
+),
+run AS (
+  SELECT id, project_id, target_id FROM r
+  UNION ALL
+  SELECT d.id, t.project_id, t.id FROM discovery_runs d JOIN t ON d.target_id = t.id
+  WHERE d.requested_by = 'e2e-fixture'
 )
 INSERT INTO inventory_items (
   project_id, target_id, account_ref, region, stack, terraform_address, resource_type, identifier, name,
   source_status, deployment_status, ownership_status, attributes, observed_run_id, observed_at
 )
-SELECT r.project_id, r.target_id, 'e2e-fixture-account', 'mock-region', NULL,
+SELECT run.project_id, run.target_id, 'e2e-fixture-account', 'mock-region', v.stack,
        v.terraform_address, v.resource_type, v.identifier, v.name,
-       v.source_status, v.deployment_status, v.ownership_status, '{}'::jsonb, r.id, now()
-FROM r
+       v.source_status, v.deployment_status, v.ownership_status, '{}'::jsonb, run.id, now()
+FROM run
 CROSS JOIN (VALUES
-  ('aws_subnet.app',                  'subnet',           'subnet-e2e-app',        'e2e-app-subnet',     'ok',      'deployed',     'managed'),
-  (NULL,                              'vpc',              'vpc-e2e-shared',        'e2e-shared-vpc',     'ok',      'deployed',     'unmanaged'),
-  (NULL,                              'subnet',           'subnet-e2e-unverified', 'e2e-unverified',     'partial', 'not_verified', 'not_verified'),
-  ('aws_security_group.web',          'security_group',   'sg-e2e-web',            'e2e-web-sg',         'ok',      'not_deployed', 'managed'),
-  (NULL,                              'ami',              'ami-0e2e0001',          'e2e-base-ami',       'ok',      'deployed',     'unmanaged'),
-  ('aws_iam_instance_profile.app',    'instance_profile', 'e2e-app-profile',       'e2e-app-profile',    'ok',      'deployed',     'managed'),
-  ('aws_route_table.private',         'route_table',      'rtb-e2e-private',       'e2e-private-rt',     'ok',      'deployed',     'managed')
-) AS v(terraform_address, resource_type, identifier, name, source_status, deployment_status, ownership_status);
+  (NULL, 'aws_subnet.app',                  'subnet',           'subnet-e2e-app',        'e2e-app-subnet',     'ok',      'deployed',     'managed'),
+  (NULL, NULL,                              'vpc',              'vpc-e2e-shared',        'e2e-shared-vpc',     'ok',      'deployed',     'unmanaged'),
+  (NULL, NULL,                              'subnet',           'subnet-e2e-unverified', 'e2e-unverified',     'partial', 'not_verified', 'not_verified'),
+  (NULL, 'aws_security_group.web',          'security_group',   'sg-e2e-web',            'e2e-web-sg',         'ok',      'not_deployed', 'managed'),
+  (NULL, NULL,                              'ami',              'ami-0e2e0001',          'e2e-base-ami',       'ok',      'deployed',     'unmanaged'),
+  (NULL, 'aws_iam_instance_profile.app',    'instance_profile', 'e2e-app-profile',       'e2e-app-profile',    'ok',      'deployed',     'managed'),
+  (NULL, 'aws_route_table.private',         'route_table',      'rtb-e2e-private',       'e2e-private-rt',     'ok',      'deployed',     'managed'),
+  ('e2e-network', 'aws_vpc.mock', 'vpc', 'vpc-mock-01', 'e2e-mock-vpc', 'ok', 'deployed', 'managed')
+) AS v(stack, terraform_address, resource_type, identifier, name, source_status, deployment_status, ownership_status)
+WHERE NOT EXISTS (
+  SELECT 1 FROM inventory_items i WHERE i.target_id = run.target_id AND i.identifier = v.identifier
+);

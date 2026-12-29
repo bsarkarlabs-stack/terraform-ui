@@ -11,9 +11,13 @@ function newSubnetSummary(tag: string): string {
 }
 
 async function fillSubnetForm(page: import("@playwright/test").Page, summary: string) {
-  await page.goto(`/requests/new?project=${PROJECT}&type=aws_subnet`);
+  // The target is named: the VPC selector is per target, and the seeded managed VPC is in unified-uat.
+  await page.goto(`/requests/new?project=${PROJECT}&target=unified-uat&type=aws_subnet`);
   await page.getByLabel("Summary (required)").fill(summary);
-  await page.locator("#field-vpc_id").fill("vpc-mock-01");
+  // The VPC comes from the inventory selector (D.10-3): the seeded managed VPC is chosen, never typed.
+  const vpc = page.locator("select#field-vpc_id");
+  await expect(vpc).toBeEnabled();
+  await vpc.selectOption("vpc-mock-01");
   await page.locator("#field-cidr_block").fill(`10.${Math.floor(Math.random() * 200) + 20}.4.0/24`);
   await page.locator("#field-availability_zone").fill("mock-az-a");
 }
@@ -44,6 +48,18 @@ test("T-C3: submit a request from New change; it is in the list within 2 s, with
 
   await page.goto(`/requests?project=${PROJECT}`);
   await expect(page.getByText(summary)).toBeVisible({ timeout: 2000 });
+});
+
+test("T-C3: a target with no VPC in its inventory offers none; the selector is disabled, with no typed input", async ({
+  page,
+}) => {
+  // client-staging has no inventory items in the seed, so no VPC is eligible for it.
+  await page.goto(`/requests/new?project=${PROJECT}&target=client-staging&type=aws_subnet`);
+  const vpc = page.locator("select#field-vpc_id");
+  await expect(vpc).toBeVisible();
+  await expect(vpc).toBeDisabled();
+  await expect(vpc.locator("option").first()).toHaveText("No values in the inventory for this target yet");
+  await expect(page.locator("input#field-vpc_id")).toHaveCount(0);
 });
 
 test("T-C6: a double click sends one request, not two", async ({ page }) => {
