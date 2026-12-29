@@ -280,3 +280,37 @@ Source: docs/reviews/architect-review.md (review/architect-review, commit 4afd28
    Its report goes to the owner through the Project Manager, who relays it unchanged. Alert generation is stopped.
    Cost: about 15 review runs an hour. The owner may lower the cadence later.
    Recorded in .claude/tasks/ORCHESTRATION.md and .claude/agents/progress-auditor.md.
+8. Progress auditor (confirms item 7). A read-only auditor reviews the whole team every four minutes and reports to the
+   owner through the Project Manager. No alert-based invocation.
+9. The 29 Dec GitHub checkpoint push was authorised. This is not production acceptance. Stage C and Stage D acceptance
+   stay open until their tests and QA verdicts pass.
+10. Development continues in parallel across all phases. Worktree isolation and branch ownership stay in force.
+11. Expert reviews (Infrastructure Platform Architect and Enterprise Platform Benchmark Analyst) run after significant
+    merges and at milestones, not on a timer.
+12. Transient-error retries: up to five, with bounded backoff. This covers transient infrastructure errors only.
+    Coding attempts stay at three (29 Dec rule 5). The validation retry limit (F10-2) is still open: owner to confirm.
+13. HashiCorp Terraform MCP approved. Image hashicorp/terraform-mcp-server:1.2.0, digest
+    sha256:bd095e2b442a2cb61255fe4db52f9e824f35d307a2044784c95d37a93f18d324. Verified 29 Dec 2026: server 1.2.0, only the
+    registry toolset enabled, nine registry tools, and no plan, apply, workspace or run tool. Run with
+    `--toolsets registry`. No TFE token is passed. ENABLE_TF_OPERATIONS stays unset.
+14. Stage K approved for self-service onboarding and configuration. Plan: docs/planning/02k-stage-k-onboarding.md.
+15. Estimates and deadline: the Project Manager collects estimates from every Phase Lead, then sets a realistic delivery
+    deadline. Until then, no date is recorded.
+16. Architect recommendations accepted (docs/reviews/architecture-29dec.md):
+    - D1 (M4): account IDs and ARNs are refused in request configuration. They may be stored only in the verified AWS
+      account configuration, as restricted metadata.
+    - D2 (L2): config-only modify keeps `not_deployed` under the approved S4 rules.
+    - D3 (L6): a target role is capped at the project role.
+    - D4 (H2, H6): AssumeRole with an external ID before Stage I.
+    - D5 (M12): company SSO through OIDC for the first non-local use.
+    - D6 (H5): repository connections are project-scoped (repo_ref schema).
+17. Benchmark recommendations accepted (docs/reviews/enterprise-benchmark-29dec.md):
+    - E-3: audit export from the dashboard at Stage I.
+    - E-19: runner per target, decided once the UAT endpoint is known.
+    - E-18: drift reporting is report-only, at Stage I or J.
+    - E-11: the dashboard approval queue plus one notification channel, which the owner picks.
+    - E-20: a state lock per stack. Rollback only by a new request.
+    - E-4: the requester can withdraw a Pending request.
+18. Lease tokens are sensitive credentials. They never enter model-visible content (tool arguments, tool outputs, chat
+    context, logs or audit rows). Session-bound authentication must be enforced before any real Cursor integration.
+    This is a gate for Stage E (H3, essential).

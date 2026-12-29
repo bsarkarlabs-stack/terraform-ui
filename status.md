@@ -142,6 +142,30 @@ Phase details and test IDs: [.claude/tasks/README.md](.claude/tasks/README.md)
 Decisions (owner, and provisional ones marked as such): [docs/decisions.md](docs/decisions.md)
 Plan: [PLAN_REVIEW.md](PLAN_REVIEW.md)
 
+## Owner decisions 29 Dec 2026 (round 2) and checkpoint
+
+- **Merged into int/project:** migration chain 0006b (`6a67d56`), roster and status (`82a752c`), consolidated expert backlog
+  (`3ddee23`), progress auditor policy (`57ac30b`), owner decisions and Stage K stub (this round).
+- **Owner decisions 8 to 18** are in [docs/decisions.md](docs/decisions.md). They cover the four-minute auditor, the
+  checkpoint push (authorised, not acceptance), parallel development, expert reviews at milestones, five transient retries,
+  HashiCorp image approval, Stage K approval, the estimate-based deadline, the architect and benchmark recommendations,
+  and the lease-token gate.
+- **HashiCorp Terraform MCP:** `hashicorp/terraform-mcp-server:1.2.0`, digest
+  `sha256:bd095e2b442a2cb61255fe4db52f9e824f35d307a2044784c95d37a93f18d324`, verified 29 Dec 2026 (registry toolset only,
+  nine tools, no operation tools). Not yet wired into compose or `.cursor/mcp.json`; that is Stage E21.
+- **Stage K:** approved for self-service onboarding and configuration. Plan stub in
+  [docs/planning/02k-stage-k-onboarding.md](docs/planning/02k-stage-k-onboarding.md). Task list pending from the Stage K Phase Lead.
+- **Progress auditor:** timed review every four minutes (session job `9f2ce73a`; session-only, expires after 30 days).
+  No alerts are generated. The audit watcher is stopped.
+- **Preview:** rebuilt from `int/project` `6a67d56`. Database at `0006_stage_e_cursor`. API `/health` 200 on 127.0.0.1:8000,
+  web 200 on 127.0.0.1:3000.
+- **Stage F (QA, read-only):** domain pieces exist on six branches; blockers remain for the validator runner, advisory lock
+  and retry interval (F.10), GitHub pusher (F.11), same-stack check and commit path (F.3, F.4), events and restart (F.12,
+  F.13). Stage F is not accepted.
+- **Stage C and D:** acceptance open. Stage C needs saved-log reruns, the 10 skipped end-to-end tests, two visual defects and a
+  QA verdict. Stage D needs its testing summary and QA verdict.
+- **Open:** the validation retry limit (F10-2) and the Phase Lead estimates. The deadline is not set until the estimates arrive.
+
 ## Done
 
 | Area | What | How it was done | Evidence |
