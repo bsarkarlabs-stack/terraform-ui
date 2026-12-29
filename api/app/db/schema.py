@@ -231,6 +231,7 @@ stacks = Table(
     Column("status", _str(16), nullable=False, server_default="active"),
     _created(),
     UniqueConstraint("project_id", "target_id", "source_dir", name="uq_stacks_project_target_dir"),
+    UniqueConstraint("project_id", "state_key_ref", name="uq_stacks_project_state_key"),  # 0004e (GAP-4)
     UniqueConstraint("id", "project_id", name="uq_stacks_id_project"),
     ForeignKeyConstraint(["target_id", "project_id"], ["targets.id", "targets.project_id"], name="fk_stacks_target"),
     ForeignKeyConstraint(
@@ -267,16 +268,65 @@ agent_sessions = Table(
     Column("status", _str(16), nullable=False, server_default="active"),
     Column("last_heartbeat_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
     Column("ended_at", DateTime(timezone=True), nullable=True),
+    # 0005 (E0-3): the session expires; the application sets SBE_AGENT_SESSION_HOURS on every insert.
+    Column("expires_at", DateTime(timezone=True), nullable=False, server_default=text("now() + interval '12 hours'")),
+    Column("revoked_at", DateTime(timezone=True), nullable=True),
+    Column("revoked_reason", _str(120), nullable=True),
+    # 0006 (E0-4): SHA-256 hex of the session credential. The plain credential is never stored.
+    Column("credential_digest", _str(64), nullable=True),
     _created(),
     UniqueConstraint("id", "project_id", name="uq_agent_sessions_id_project"),
     ForeignKeyConstraint(
         ["agent_id", "project_id"], ["agents.id", "agents.project_id"], name="fk_agent_sessions_agent"
     ),
     CheckConstraint("(status = 'closed') = (ended_at IS NOT NULL)", name="ck_agent_sessions_ended_matches_status"),
+    CheckConstraint("(revoked_at IS NULL) = (revoked_reason IS NULL)", name="ck_agent_sessions_revoked_pair"),
+    CheckConstraint(
+        "credential_digest IS NULL OR char_length(credential_digest) = 64", name="ck_agent_sessions_digest"
+    ),
     _in("agent_sessions", "execution_mode", EXECUTION_MODES),
     _in("agent_sessions", "source", AGENT_SOURCES),
     _in("agent_sessions", "status", SESSION_STATUS),
     Index("ix_agent_sessions_project_status", "project_id", "status", "last_heartbeat_at"),
+    Index(
+        "uq_agent_sessions_credential",
+        "credential_digest",
+        unique=True,
+        postgresql_where=text("credential_digest IS NOT NULL"),
+    ),
+)
+
+# 0005 (E0-3): one row per enrollment code. Only the SHA-256 digest of the code is stored. A code is bound to one
+# project, single use (used_at and used_by_agent_session_id are set together) and expires.
+agent_enrollments = Table(
+    "agent_enrollments",
+    metadata,
+    _id(),
+    Column(
+        "project_id",
+        Uuid,
+        ForeignKey("projects.id", ondelete="RESTRICT", name="fk_agent_enrollments_project"),
+        nullable=False,
+    ),
+    Column("code_digest", _str(64), nullable=False, unique=True),
+    Column(
+        "created_by_user_id",
+        Uuid,
+        ForeignKey("users.id", ondelete="RESTRICT", name="fk_agent_enrollments_user"),
+        nullable=False,
+    ),
+    _created(),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
+    Column("used_at", DateTime(timezone=True), nullable=True),
+    Column("used_by_agent_session_id", Uuid, nullable=True),
+    ForeignKeyConstraint(
+        ["used_by_agent_session_id", "project_id"],
+        ["agent_sessions.id", "agent_sessions.project_id"],
+        name="fk_agent_enrollments_session_project",
+    ),
+    CheckConstraint("char_length(code_digest) = 64", name="ck_agent_enrollments_digest_len"),
+    CheckConstraint("(used_at IS NULL) = (used_by_agent_session_id IS NULL)", name="ck_agent_enrollments_used_pair"),
+    Index("ix_agent_enrollments_project", "project_id", "created_at"),
 )
 
 requests = Table(

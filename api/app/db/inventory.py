@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any, cast
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Column,
     DateTime,
@@ -30,7 +31,17 @@ from app.db.schema import metadata
 
 RUN_KINDS = ("aws",)
 RUN_STATUSES = ("running", "succeeded", "failed", "partial")
-RESOURCE_TYPES = ("vpc", "subnet", "security_group", "route_table", "ami", "instance", "instance_profile")
+# 0004g added key_pair; 0004h removed instance_type (a reference catalog, not inventory). Matches the CHECK in 0004h.
+RESOURCE_TYPES = (
+    "vpc",
+    "subnet",
+    "security_group",
+    "route_table",
+    "ami",
+    "instance",
+    "instance_profile",
+    "key_pair",
+)
 SOURCE_STATUSES = ("ok", "partial", "failed", "not_run", "pending")
 DEPLOYMENT_STATUSES = ("deployed", "not_deployed", "unknown", "not_verified", "pending")
 OWNERSHIP_STATUSES = ("managed", "unmanaged", "unknown", "not_verified", "pending")
@@ -178,4 +189,70 @@ request_inventory_refs = Table(
         name="fk_request_inventory_refs_run",
     ),
     UniqueConstraint("request_id", "project_id", name="uq_request_inventory_refs_request"),
+)
+
+# 0004f (GAP-5): Terraform root metadata per (project, target, stack), refreshed by each discovery run that reads the
+# source. A root that disappears keeps its last row. Only the presence of the lock file is stored, never its content.
+terraform_roots = Table(
+    "terraform_roots",
+    metadata,
+    _id(),
+    Column(
+        "project_id",
+        cast(Any, Uuid),
+        ForeignKey("projects.id", ondelete="RESTRICT", name="fk_terraform_roots_project"),
+        nullable=False,
+    ),
+    Column("target_id", cast(Any, Uuid), nullable=False),
+    Column("stack", String(200), nullable=False),
+    Column("required_version", String(64), nullable=True),
+    Column("providers", cast(Any, JSONB), nullable=False, server_default=text("'[]'::jsonb")),
+    Column("lock_file_present", Boolean, nullable=False),
+    Column("source_revision", String(40), nullable=True),
+    Column("observed_run_id", cast(Any, Uuid), nullable=False),
+    Column("observed_at", cast(Any, DateTime(timezone=True)), nullable=False, server_default=text("now()")),
+    _created(),
+    ForeignKeyConstraint(
+        ["target_id", "project_id"], ["targets.id", "targets.project_id"], name="fk_terraform_roots_target"
+    ),
+    ForeignKeyConstraint(
+        ["observed_run_id", "project_id"],
+        ["discovery_runs.id", "discovery_runs.project_id"],
+        name="fk_terraform_roots_run",
+    ),
+    UniqueConstraint("project_id", "target_id", "stack", name="uq_terraform_roots_target_stack"),
+    CheckConstraint("jsonb_typeof(providers) = 'array'", name="ck_terraform_roots_providers_array"),
+    CheckConstraint("pg_column_size(providers) <= 16384", name="ck_terraform_roots_providers_size"),
+    CheckConstraint(
+        f"source_revision IS NULL OR source_revision ~ '{SOURCE_REVISION_PATTERN}'",
+        name="ck_terraform_roots_source_revision",
+    ),
+)
+
+# 0004h: instance types are a reference catalog, not project data, so neither table has a project_id.
+instance_type_catalog = Table(
+    "instance_type_catalog",
+    metadata,
+    _id(),
+    Column("region", String(64), nullable=False),
+    Column("name", String(64), nullable=False),
+    Column("family", String(32), nullable=False),
+    Column("current_generation", Boolean, nullable=False, server_default=text("true")),
+    Column("stale", Boolean, nullable=False, server_default=text("false")),
+    Column("observed_at", cast(Any, DateTime(timezone=True)), nullable=False, server_default=text("now()")),
+    _created(),
+    UniqueConstraint("region", "name", name="uq_instance_type_catalog_region_name"),
+    CheckConstraint("char_length(family) BETWEEN 1 AND 32", name="ck_instance_type_catalog_family_len"),
+    Index("ix_instance_type_catalog_region_family", "region", "family"),
+)
+
+instance_type_refresh_state = Table(
+    "instance_type_refresh_state",
+    metadata,
+    Column("region", String(64), primary_key=True),
+    Column("last_attempt_at", cast(Any, DateTime(timezone=True)), nullable=True),
+    Column("last_success_at", cast(Any, DateTime(timezone=True)), nullable=True),
+    Column("status", String(16), nullable=False, server_default=text("'never'")),
+    Column("error_code", String(64), nullable=True),  # short code only, never a message
+    _in("instance_type_refresh_state", "status", ("never", "fresh", "stale")),
 )
