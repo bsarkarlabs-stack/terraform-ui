@@ -15,6 +15,8 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import Engine, create_engine, text
 
+from tests._test_database import ensure_database
+
 API_ROOT = Path(__file__).resolve().parents[2]
 OWNER_URL = os.environ.get("TEST_OWNER_DATABASE_URL")
 APP_URL = os.environ.get("TEST_APP_DATABASE_URL")
@@ -24,6 +26,8 @@ APP_URL = os.environ.get("TEST_APP_DATABASE_URL")
 def owner_engine() -> Iterator[Engine]:
     if not OWNER_URL or not APP_URL:
         pytest.skip("TEST_OWNER_DATABASE_URL / TEST_APP_DATABASE_URL not set (run the `tests` Compose service)")
+    # A fresh Compose volume has no `sbe_test`; the owner role creates it before the schema is reset (TEST-ONLY).
+    ensure_database(OWNER_URL)
     engine = create_engine(OWNER_URL, pool_pre_ping=True)
     # Fresh schema for every test session; the runtime role's grants come back from the migration.
     with engine.begin() as conn:
