@@ -25,14 +25,17 @@ export type TargetOut = {
   status: string;
 };
 
+// The request states of the domain (RequestState in api/app/domain/request_state.py).
 export type RequestState =
   | "Pending"
   | "Claimed"
   | "CodeReady"
+  | "NeedsCorrection"
   | "Validated"
+  | "Completed"
   | "Failed"
-  | "Released"
-  | (string & {}); // the API may add states; unknown states are shown as-is
+  | "Rejected"
+  | (string & {}); // unknown states are shown as-is, so a state the API adds later does not break the page
 
 export type RequestOut = {
   code: string;

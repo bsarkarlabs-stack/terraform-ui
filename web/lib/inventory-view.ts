@@ -1,8 +1,19 @@
 // Pure rules for the inventory page (phase 02d, D.10-1). No I/O here, so they are unit tested with Vitest.
 // The three status fields stay separate (D4-3). The summary state is only a display label built from them.
 import type { DiscoveryRun, InventoryItem, InventoryQuery } from "./api/inventory";
+import { TARGET_KEY_PATTERN } from "./target-key";
 
-export const RESOURCE_TYPES = ["vpc", "subnet", "security_group", "route_table", "ami", "instance", "instance_profile"] as const;
+// The resource types the API's inventory filter accepts (ResourceType in api/app/routers/inventory_api.py).
+export const RESOURCE_TYPES = [
+  "vpc",
+  "subnet",
+  "security_group",
+  "route_table",
+  "ami",
+  "instance",
+  "instance_profile",
+  "key_pair",
+] as const;
 export const SOURCE_STATUSES = ["ok", "partial", "failed", "not_run", "pending"] as const;
 export const DEPLOYMENT_STATUSES = ["deployed", "not_deployed", "unknown", "not_verified", "pending"] as const;
 export const OWNERSHIP_STATUSES = ["managed", "unmanaged", "unknown", "not_verified", "pending"] as const;
@@ -44,8 +55,6 @@ export const RESOURCE_TYPE_LABELS: Record<string, string> = {
   instance_type: "Instance type",
 };
 
-const TARGET_KEY = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
-
 export type InventoryFilters = {
   target: string;
   resourceType: string;
@@ -67,7 +76,7 @@ export function parseInventoryFilters(params: {
   ownership_status?: string;
 }): InventoryFilters {
   return {
-    target: params.target !== undefined && TARGET_KEY.test(params.target) ? params.target : "",
+    target: params.target !== undefined && TARGET_KEY_PATTERN.test(params.target) ? params.target : "",
     resourceType: allowed(params.resource_type, RESOURCE_TYPES),
     sourceStatus: allowed(params.source_status, SOURCE_STATUSES),
     deploymentStatus: allowed(params.deployment_status, DEPLOYMENT_STATUSES),
@@ -129,24 +138,8 @@ export function labelOf(map: Record<string, string>, status: string): string {
   return map[status] ?? status;
 }
 
-// DEF-10 (owner rule S4 option D, docs/decisions.md item 8): Deployed and Managed are shown only with verified identity
-// evidence. The backend applies the same gate and returns the effective status. This view model applies it again to
-// the rows it shows, so no label can be ahead of the evidence. It only lowers a status, never raises one.
-// - deployed or not_deployed is an AWS observation: it needs a succeeded discovery run for the item's target;
-// - managed is the Terraform ownership: it needs a Git-defined identity (stack, Terraform address, complete source scan).
-//   It does not wait for the AWS run (S4 keeps source identity separate from deployment).
-// An AWS-only item is never managed. Names and tags are never used.
-export function verifiedItem(item: InventoryItem, runs: readonly DiscoveryRun[]): InventoryItem {
-  const succeeded = targetDiscovery(item.target, runs).succeeded;
-  let deployment = item.deployment_status;
-  let ownership = item.ownership_status;
-  if ((deployment === "deployed" || deployment === "not_deployed") && !succeeded) deployment = "not_verified";
-  if (ownership === "managed") {
-    const identity = item.source_status === "ok" && item.stack !== null && item.terraform_address !== null;
-    if (!identity) ownership = "not_verified";
-  }
-  return { ...item, deployment_status: deployment, ownership_status: ownership };
-}
+// The DEF-10 gate (Deployed and Managed need verified evidence) is applied once, by the API, which returns the effective
+// statuses on every row (api/app/services/inventory.py). The page shows those statuses as they are (review item 12).
 
 export type TargetDiscovery = { succeeded: boolean; reason: string };
 

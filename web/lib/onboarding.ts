@@ -1,6 +1,7 @@
 // Project onboarding wizard (Stage K): pure step logic. No API calls and no React here, so it can be unit tested.
 // The wizard only walks through steps that have an API today: create project, add members, then link to the
 // existing target and stack pages. Anything without an endpoint is listed as a pending integration, never as done.
+import { isProjectSlug } from "./project-slug";
 
 export const ONBOARDING_STEPS = [
   { id: "project", title: "Create project" },
@@ -31,12 +32,8 @@ export function previousStep(step: OnboardingStepId): OnboardingStepId | null {
   return index <= 0 ? null : ONBOARDING_STEPS[index - 1].id;
 }
 
-// Project slugs use the same rule as the create form and the API: lowercase letters, digits and dashes.
-const PROJECT_SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
-
-export function isProjectSlug(value: string | null | undefined): value is string {
-  return typeof value === "string" && PROJECT_SLUG.test(value);
-}
+// Project slugs use the one portal rule (lib/project-slug.ts), the same rule the API enforces.
+export { isProjectSlug };
 
 // Adds ?project=<slug> (or &project=) to a path that may already have a query.
 export function withProject(path: string, slug: string): string {

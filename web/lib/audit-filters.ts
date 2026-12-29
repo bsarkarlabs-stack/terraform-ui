@@ -1,7 +1,7 @@
-// Audit filters (C7-3). The outcome values are the stored ones (allowed, denied), as written by the API (see
-// api/app/auth/rbac.py). Each filter is checked here before it is sent, and the API checks it again.
+// Audit filters (C7-3). The outcome values are the stored ones (allowed, denied, error), as the API writes them
+// (AUDIT_OUTCOMES in api/app/db/schema.py). Each filter is checked here before it is sent, and the API checks it again.
 
-export const AUDIT_OUTCOMES = ["allowed", "denied"] as const;
+export const AUDIT_OUTCOMES = ["allowed", "denied", "error"] as const;
 export type AuditOutcome = (typeof AUDIT_OUTCOMES)[number];
 
 export type AuditFilters = {
@@ -33,7 +33,8 @@ export type AuditFilterInput = {
 // Reads the filter values from the page query. A value that is not valid is dropped, never sent to the API.
 export function parseAuditFilters(input: AuditFilterInput): AuditFilters {
   const filters: AuditFilters = {};
-  if (input.outcome === "allowed" || input.outcome === "denied") filters.outcome = input.outcome;
+  const outcome = AUDIT_OUTCOMES.find((value) => value === input.outcome);
+  if (outcome) filters.outcome = outcome;
   const action = (input.action ?? "").trim();
   if (ACTION_PATTERN.test(action)) filters.action = action;
   const request = (input.request ?? "").trim();
