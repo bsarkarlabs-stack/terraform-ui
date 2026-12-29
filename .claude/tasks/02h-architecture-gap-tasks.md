@@ -39,7 +39,7 @@ Source: the architecture review by the infrastructure-platform-architect (29 Dec
 
 | Developer | Branch | Worktree | Owns |
 |---|---|---|---|
-| developer-02 | `agent/dev-02/gap-backend` | `.claude/worktrees/gap-dev-02` | `api/app/**` (routes, services, db, discovery), `api/alembic/versions/` (new revision only), `api/tests/**` for these tasks |
+| developer-02 | `agent/dev-02/gap-backend` | `.claude/worktrees/gap-dev-02` | `api/app/**` (routes, services, db, discovery), `api/migrations/versions/` (new revision only), `api/tests/**` for these tasks |
 | developer-01 | `agent/dev-01/gap-web` | `.claude/worktrees/gap-dev-01` | `web/app/**`, `web/components/**`, `web/lib/**`, `web/e2e/**` for these tasks |
 
 Shared files: none planned. If a change to a file outside an owner's list is needed, stop and tell the Tech Lead before editing.
