@@ -30,13 +30,13 @@ async function defaultProjectSlug(): Promise<string | null> {
   return listed.data[0].slug;
 }
 
-function notFoundPage(title: string, message: string, backHref: string, backLabel: string): NextResponse {
-  return new NextResponse(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>${title}</title></head>` +
-      `<body style="font-family:system-ui;padding:32px"><main><h1>${title}</h1>` +
-      `<p>${message} <a href="${backHref}">${backLabel}</a></p></main></body></html>`,
-    { status: 404, headers: { "content-type": "text/html; charset=utf-8" } },
-  );
+// A 404 answer is a rewrite to a path that no page serves. Next then renders the app's own not-found page
+// (app/not-found.tsx) inside the root layout, with the shell and HTTP 404. The proxy writes no HTML of its own: a bare
+// body has no shell, which was the defect. The path must stay outside the matcher below, so the rewrite does not loop.
+const NOT_FOUND_PATH = "/__not-found__";
+
+function notFoundResponse(request: NextRequest): NextResponse {
+  return NextResponse.rewrite(new URL(NOT_FOUND_PATH, request.url), { status: 404 });
 }
 
 export async function proxy(request: NextRequest) {
@@ -46,28 +46,14 @@ export async function proxy(request: NextRequest) {
   const catalogMatch = /^\/catalog\/(aws_[^/]+)$/.exec(path);
   if (catalogMatch) {
     const result = await fetchResourceForm(decodeURIComponent(catalogMatch[1]));
-    if (!result.ok && (result.status === 403 || result.status === 404)) {
-      return notFoundPage(
-        "404: Resource type not available",
-        "This resource type does not exist in the catalog or is not enabled for requests.",
-        "/catalog",
-        "Back to the catalog",
-      );
-    }
+    if (!result.ok && (result.status === 403 || result.status === 404)) return notFoundResponse(request);
   }
 
   // Project pages: the project id in the path is its slug (C2-1). "/projects/new" is the create page.
   const projectMatch = /^\/projects\/([^/]+)(?:\/settings)?$/.exec(path);
   if (projectMatch && projectMatch[1] !== "new") {
     const status = await apiStatus(`/api/v1/projects/${encodeURIComponent(decodeURIComponent(projectMatch[1]))}`);
-    if (status === 404 || status === 403) {
-      return notFoundPage(
-        "404: Project not found",
-        "No project with this name is available to you.",
-        "/projects",
-        "Back to projects",
-      );
-    }
+    if (status === 404 || status === 403) return notFoundResponse(request);
   }
 
   // Request pages: the request is checked in the project from the query "project", or, without the query, in the
@@ -75,13 +61,7 @@ export async function proxy(request: NextRequest) {
   // cannot be in it and it gets the same 404.
   const requestMatch = /^\/requests\/([^/]+)(?:\/(?:diff|plan))?$/.exec(path);
   if (requestMatch && requestMatch[1] !== "new") {
-    const requestNotFound = () =>
-      notFoundPage(
-        "404: Request not found",
-        "No request with this code is available in this project.",
-        "/requests",
-        "Back to requests",
-      );
+    const requestNotFound = () => notFoundResponse(request);
     let code: string;
     try {
       code = encodeURIComponent(decodeURIComponent(requestMatch[1]));
@@ -93,14 +73,7 @@ export async function proxy(request: NextRequest) {
     const projectSlug = projectParam ? projectParam : await defaultProjectSlug();
     if (projectSlug) {
       const status = await apiStatus(`/api/v1/projects/${encodeURIComponent(projectSlug)}/requests/${code}`);
-      if (status === 404 || status === 403) {
-        return notFoundPage(
-          "404: Request not found",
-          "No request with this code is available in this project.",
-          `/requests?project=${encodeURIComponent(projectSlug)}`,
-          "Back to requests",
-        );
-      }
+      if (status === 404 || status === 403) return notFoundResponse(request);
     }
   }
 

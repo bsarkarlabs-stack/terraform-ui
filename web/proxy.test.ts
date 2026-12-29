@@ -1,5 +1,8 @@
 import { NextRequest } from "next/server";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import NotFound from "./app/not-found";
 import { proxy } from "./proxy";
 
 // Route-level checks for the request pages in proxy.ts. The API is replaced by a fake fetch: the default project is
@@ -45,6 +48,23 @@ function passedThrough(response: Response): boolean {
   return response.headers.get("x-middleware-next") === "1";
 }
 
+// A 404 answer is a rewrite to the not-found path in proxy.ts: status 404, no body of the proxy's own. Next renders
+// app/not-found.tsx for that path inside the root layout. The target must be the bare path, with no query, so no
+// request code or project name reaches the rendered page.
+const NOT_FOUND_PATH = "/__not-found__";
+
+function notFoundRewrite(response: Response): boolean {
+  const target = response.headers.get("x-middleware-rewrite");
+  if (response.status !== 404 || target === null) return false;
+  const url = new URL(target);
+  return url.pathname === NOT_FOUND_PATH && url.search === "";
+}
+
+// The markup of the app's not-found page, which the rewrite serves.
+function renderedNotFound(): string {
+  return renderToStaticMarkup(createElement(NotFound));
+}
+
 describe("proxy request pages", () => {
   beforeEach(() => {
     vi.unstubAllGlobals();
@@ -57,9 +77,7 @@ describe("proxy request pages", () => {
   it("returns a real 404 for an unknown request code with no project query", async () => {
     fakeApi();
     const response = await visit("/requests/req-nope-zz");
-    expect(response.status).toBe(404);
-    expect(response.headers.get("content-type")).toContain("text/html");
-    expect(await response.text()).toContain("404: Request not found");
+    expect(notFoundRewrite(response)).toBe(true);
   });
 
   it("lets a known request through with no project query", async () => {
@@ -72,24 +90,22 @@ describe("proxy request pages", () => {
   it("checks the default project only, so a request from another project is a 404 and is not shown", async () => {
     const { calls } = fakeApi();
     const response = await visit("/requests/REQ-BETA-1");
-    expect(response.status).toBe(404);
-    const body = await response.text();
-    expect(body).not.toContain("REQ-BETA-1");
+    expect(notFoundRewrite(response)).toBe(true);
+    expect(response.headers.get("x-middleware-rewrite")).not.toContain("REQ-BETA-1");
     expect(calls.some((url) => url.includes("/projects/beta/requests/"))).toBe(false);
   });
 
   it("returns a real 404 for an unknown request code with a project query", async () => {
     fakeApi();
     const response = await visit("/requests/req-nope-zz?project=alpha");
-    expect(response.status).toBe(404);
-    expect(await response.text()).toContain('href="/requests?project=alpha"');
+    expect(notFoundRewrite(response)).toBe(true);
   });
 
   it("returns a 404 when the request exists in another project than the query names", async () => {
     fakeApi();
     const response = await visit("/requests/REQ-BETA-1?project=alpha");
-    expect(response.status).toBe(404);
-    expect(await response.text()).not.toContain("REQ-BETA-1");
+    expect(notFoundRewrite(response)).toBe(true);
+    expect(response.headers.get("x-middleware-rewrite")).not.toContain("REQ-BETA-1");
   });
 
   it("lets a request through when the query names the project that owns it", async () => {
@@ -101,8 +117,7 @@ describe("proxy request pages", () => {
   it("returns the 404 without calling the API for a project query that is not a slug", async () => {
     const { calls } = fakeApi();
     const response = await visit("/requests/REQ-ALPHA-1?project=Not_A_Slug");
-    expect(response.status).toBe(404);
-    expect(await response.text()).toContain('href="/requests"');
+    expect(notFoundRewrite(response)).toBe(true);
     expect(calls).toEqual([]);
   });
 
@@ -130,5 +145,50 @@ describe("proxy request pages", () => {
     const response = await visit("/requests/new");
     expect(passedThrough(response)).toBe(true);
     expect(calls).toEqual([]);
+  });
+});
+
+// DEF-07: an unknown project page and an unknown request with a project query rendered bare HTML with no app shell.
+// Both now answer with the app's not-found page (app/not-found.tsx) inside the layout, status 404.
+describe("not-found routes render the app's styled not-found page (DEF-07)", () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("answers an unknown project page with the app's not-found page inside the layout", async () => {
+    fakeApi();
+    const response = await visit("/projects/nope");
+    expect(response.status).toBe(404);
+    expect(notFoundRewrite(response)).toBe(true);
+    expect(response.headers.get("content-type")).toBeNull();
+    expect(renderedNotFound()).toContain("Page not found");
+  });
+
+  it("answers an unknown request with a project query with the app's not-found page inside the layout", async () => {
+    fakeApi();
+    const response = await visit("/requests/req-nope-zz?project=sbe");
+    expect(response.status).toBe(404);
+    expect(notFoundRewrite(response)).toBe(true);
+    expect(response.headers.get("content-type")).toBeNull();
+    expect(renderedNotFound()).toContain("Page not found");
+  });
+
+  it("answers an unknown AWS resource type in the catalog with the same not-found page", async () => {
+    fakeApi();
+    const response = await visit("/catalog/aws_nope");
+    expect(notFoundRewrite(response)).toBe(true);
+  });
+
+  it("keeps the rewrite target outside the proxy matcher, so the not-found page does not pass through the proxy again", async () => {
+    fakeApi();
+    const response = await visit("/projects/nope");
+    const target = new URL(response.headers.get("x-middleware-rewrite") ?? "http://localhost/");
+    expect(target.pathname.startsWith("/projects")).toBe(false);
+    expect(target.pathname.startsWith("/requests")).toBe(false);
+    expect(target.pathname.startsWith("/catalog")).toBe(false);
   });
 });
