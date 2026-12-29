@@ -17,6 +17,7 @@ Every rule the agent depends on lives here, not in the tool functions:
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import threading
 from collections.abc import Callable
@@ -27,6 +28,8 @@ from app.domain.request_state import CLAIMABLE, RequestState, transition
 from app.domain.secret_check import contains_secret
 from app.services.workspace import Workspaces
 from app.store.requests import RequestRecord, RequestStore, StoreConflict
+
+logger = logging.getLogger("sbe.queue")
 
 NOT_IN_SCOPE = "Request not found or not in this agent's projects."
 HOLDER_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -70,6 +73,8 @@ class RequestQueue:
         # Serializes claim, submit, status change and sweep inside one API process. Across processes the
         # store's compare-and-set and lease fencing still decide the winner.
         self._lock = threading.RLock()
+        # Orphan folders the recovery pass could not remove. Each is logged once, not on every pass.
+        self._unremovable: set[str] = set()
 
     # --- reads -------------------------------------------------------------
 
@@ -211,9 +216,17 @@ class RequestQueue:
         }
         orphans = 0
         for name in self._workspaces.list_request_folders():
-            if name not in owned:
+            if name in owned:
+                continue
+            try:
                 self._workspaces.remove(name)
-                orphans += 1
+            except OSError as exc:
+                # One folder that cannot be removed must not stop the recovery of the others. It is logged once.
+                if name not in self._unremovable:
+                    self._unremovable.add(name)
+                    logger.warning("orphan workspace %s could not be removed and is skipped: %s", name, exc)
+                continue
+            orphans += 1
         return {"recovered": recovered, "lost_sessions": lost, "orphans_removed": orphans}
 
     # --- internals ---------------------------------------------------------
