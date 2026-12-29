@@ -1,6 +1,6 @@
 """PostgreSQL test fixtures (T-B1-*). Real PostgreSQL 16 only, never SQLite.
 
-Run inside Compose: `docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm tests`.
+Run inside Compose: `docker compose --profile test run --rm tests`.
 Without TEST_OWNER_DATABASE_URL the module is skipped with a clear reason (never silently passed).
 """
 

@@ -1,7 +1,7 @@
 """T-B1-01, T-B1-02, T-B1-03, T-B1-04, T-B1-06 and the partial unique indexes: schema constraints on real
 PostgreSQL 16. Each violating write runs in a savepoint, so the setup data stays for the other tests.
 
-Run: `docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm tests`.
+Run: `docker compose --profile test run --rm tests`.
 """
 
 from __future__ import annotations
