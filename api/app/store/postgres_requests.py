@@ -231,6 +231,19 @@ class PostgresRequestStore:
                         payload={},
                     )
                 )
+                # B12: the status change is audited in the same transaction as the change itself (B.8).
+                audit_record(
+                    conn,
+                    project_id=item.project_id,
+                    actor_type="system",
+                    actor_id="platform",
+                    action="agent.lost",
+                    outcome="allowed",
+                    target_type="agent_session",
+                    target_id=str(item.id),
+                    request_id=item.request_id,
+                    detail={"state": "lost"},
+                )
             return len(found)
 
     def agent_revoked(self, project_slug: str, holder: str) -> bool:

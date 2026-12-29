@@ -203,6 +203,24 @@ def target_id_for(conn: Connection, project_id: uuid.UUID, target_key: str) -> u
     return uuid.UUID(str(row.id))
 
 
+def _stored_idempotency(conn: Connection, project_id: uuid.UUID, idempotency_key: str) -> Any:
+    return conn.execute(
+        select(idempotency_records.c.request_hash, idempotency_records.c.result_request_id).where(
+            idempotency_records.c.project_id == project_id,
+            idempotency_records.c.scope == SCOPE,
+            idempotency_records.c.key == idempotency_key,
+        )
+    ).first()
+
+
+def _replay_or_refuse(conn: Connection, existing: Any, digest: str) -> tuple[uuid.UUID, str, bool]:
+    """A stored idempotency record: the same input replays its request (created False), other input is refused."""
+    if existing.request_hash != digest:
+        raise HTTPException(status_code=409, detail="idempotency key was already used with different input")
+    code = conn.execute(select(requests.c.code).where(requests.c.id == existing.result_request_id)).scalar_one()
+    return existing.result_request_id, code, False
+
+
 def create_request(
     conn: Connection,
     *,
@@ -252,18 +270,9 @@ def create_request(
     if existing_item_id is not None:  # added only when given, so earlier idempotency hashes stay the same
         payload["existing_item_id"] = str(existing_item_id)
     digest = input_hash(payload)
-    existing = conn.execute(
-        select(idempotency_records.c.request_hash, idempotency_records.c.result_request_id).where(
-            idempotency_records.c.project_id == project_id,
-            idempotency_records.c.scope == SCOPE,
-            idempotency_records.c.key == idempotency_key,
-        )
-    ).first()
+    existing = _stored_idempotency(conn, project_id, idempotency_key)
     if existing is not None:
-        if existing.request_hash != digest:
-            raise HTTPException(status_code=409, detail="idempotency key was already used with different input")
-        code = conn.execute(select(requests.c.code).where(requests.c.id == existing.result_request_id)).scalar_one()
-        return existing.result_request_id, code, False
+        return _replay_or_refuse(conn, existing, digest)
 
     code = f"req-{uuid.uuid4().hex[:8]}"
     try:
@@ -290,6 +299,11 @@ def create_request(
             ).scalar_one()
     except IntegrityError as exc:
         if _sqlstate(exc) == "23505":
+            # B4: a concurrent create with the same key won the unique index. The insert waited for that transaction,
+            # so its idempotency record is committed now. Replay it (200) instead of reporting a conflict (409).
+            winner = _stored_idempotency(conn, project_id, idempotency_key)
+            if winner is not None:
+                return _replay_or_refuse(conn, winner, digest)
             raise HTTPException(status_code=409, detail="an identical request is already open for this target") from exc
         raise
 

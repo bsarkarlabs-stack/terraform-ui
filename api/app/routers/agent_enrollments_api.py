@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.identity import runtime_engine
 from app.auth.rbac import ProjectContext, require_project
+from app.routers.project_admin_api import _refuse_reference  # the shared reference refusal (labels and reasons)
 from app.services.agent_enrollment import create_enrollment, revoke_session
 
 router = APIRouter(prefix="/api/v1/projects", tags=["agent-enrollment"])
@@ -63,6 +64,9 @@ def revoke_agent_session(
     request: Request,
     ctx: ProjectContext = Depends(require_project("manage_project")),
 ) -> RevokeOut:
+    # B13: the reason is stored (revoked_reason) and audited, so it gets the same reference check as the project
+    # labels: no account ID, no ARN and nothing that looks like a secret. Refused before any database work.
+    _refuse_reference(body.reason, "reason")
     engine = runtime_engine(request)
     now = datetime.now(UTC)
     with engine.begin() as conn:
