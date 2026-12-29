@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { DiscoveryRunButton } from "@/components/DiscoveryRunButton";
 import { Streamed } from "@/components/Streamed";
 import { UnknownOrForbidden } from "@/components/ApiStates";
@@ -21,6 +22,7 @@ import {
   targetDiscovery,
 } from "@/lib/inventory-view";
 import { resolveProject } from "@/lib/project-session";
+import { catalogTypeFor, modifyChoices } from "@/lib/selector-fields";
 
 type SearchParams = Promise<{
   project?: string;
@@ -69,6 +71,8 @@ async function InventoryContent({ searchParams }: { searchParams: SearchParams }
     .filter((t) => filters.target === "" || t.key === filters.target)
     .map((t) => ({ key: t.key, label: labelFor.get(t.key) ?? t.key, discovery: targetDiscovery(t.key, runList) }))
     .filter((p) => !p.discovery.succeeded);
+  // Only these rows can start a modify request (D.10-3). The same rule as the new change form's selector.
+  const eligible = new Set(modifyChoices(rows).map((choice) => choice.id));
 
   return (
     <>
@@ -183,7 +187,7 @@ async function InventoryContent({ searchParams }: { searchParams: SearchParams }
               </thead>
               <tbody>
                 {rows.map((item) => (
-                  <InventoryRow key={item.id} item={item} />
+                  <InventoryRow key={item.id} item={item} changeHref={changeHref(slug, item, eligible)} />
                 ))}
               </tbody>
             </table>
@@ -216,7 +220,15 @@ async function InventoryContent({ searchParams }: { searchParams: SearchParams }
   );
 }
 
-function InventoryRow({ item }: { item: InventoryItem }) {
+// The new change form, opened on the modify path with this item chosen (D.10-3). Null when the item cannot be changed.
+function changeHref(slug: string, item: InventoryItem, eligible: Set<string>): string | null {
+  const type = catalogTypeFor(item.resource_type);
+  if (type === null || !eligible.has(item.id)) return null;
+  const query = new URLSearchParams({ project: slug, target: item.target, type, operation: "modify", item: item.id });
+  return `/requests/new?${query.toString()}`;
+}
+
+function InventoryRow({ item, changeHref }: { item: InventoryItem; changeHref: string | null }) {
   const state = displayState(item);
   return (
     <tr>
@@ -224,6 +236,12 @@ function InventoryRow({ item }: { item: InventoryItem }) {
       <td>{item.name ?? "No name"}</td>
       <td>
         <code>{item.identifier}</code>
+        {changeHref && (
+          <>
+            {" "}
+            <Link href={changeHref}>Request a change</Link>
+          </>
+        )}
       </td>
       <td>{item.target}</td>
       <td>{item.terraform_address ? <code>{item.terraform_address}</code> : "Not in Terraform"}</td>

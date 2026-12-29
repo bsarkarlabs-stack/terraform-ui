@@ -9,7 +9,7 @@ import { referenceExample } from "@/lib/change-reference";
 import type { FormField, ResourceForm } from "@/lib/catalog-api";
 import type { SelectorOption } from "@/lib/api/inventory";
 import { OWNERSHIP_LABELS, labelOf } from "@/lib/inventory-view";
-import { selectorKindFor, type SelectorKind } from "@/lib/selector-fields";
+import { selectorKindFor, type ModifyChoice, type SelectorKind } from "@/lib/selector-fields";
 
 type Values = Record<string, string | boolean>;
 
@@ -22,22 +22,32 @@ function initialValues(fields: FormField[]): Values {
   return values;
 }
 
+// The chosen modify item is sent only for a modify request (D.10-3). Its value is "" when nothing is chosen.
 export function NewChangeForm({
   slug,
   targetKey,
   targetLabel,
   form,
   selectors,
+  modifyChoices,
+  initialOperation,
+  initialItemId,
 }: {
   slug: string;
   targetKey: string;
   targetLabel: string;
   form: ResourceForm;
   selectors: SelectorValues;
+  // The inventory items a modify request may start from, computed on the server. null means they could not be loaded.
+  modifyChoices: ModifyChoice[] | null;
+  initialOperation: "create" | "modify";
+  // Set when the form was opened from an inventory row. The page checks it is one of modifyChoices.
+  initialItemId: string | null;
 }) {
   const router = useRouter();
   const [summary, setSummary] = useState("");
-  const [operation, setOperation] = useState<"create" | "modify">("create");
+  const [operation, setOperation] = useState<"create" | "modify">(initialOperation);
+  const [itemId, setItemId] = useState(initialItemId ?? "");
   const [reference, setReference] = useState("");
   const [values, setValues] = useState<Values>(() => initialValues(form.fields));
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -54,11 +64,13 @@ export function NewChangeForm({
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
+    const existingItemId = operation === "modify" && itemId !== "" ? itemId : null;
     const payload = JSON.stringify({
       slug,
       targetKey,
       resourceType: form.resource_type,
       operation,
+      existingItemId,
       reference: operation === "modify" ? reference : "",
       summary,
       values,
@@ -74,6 +86,7 @@ export function NewChangeForm({
       resourceType: form.resource_type,
       operation,
       resourceReference: reference,
+      existingItemId,
       summary,
       values,
       idempotencyKey: attempt.current.key,
@@ -136,28 +149,64 @@ export function NewChangeForm({
       </fieldset>
 
       {operation === "modify" && (
-        <div className="field">
-          <label htmlFor="f-reference">Existing resource reference (required)</label>
-          <input
-            id="f-reference"
-            type="text"
-            value={reference}
-            aria-invalid={errors.resource_reference ? true : undefined}
-            aria-describedby={errors.resource_reference ? "f-reference-help f-reference-error" : "f-reference-help"}
-            onChange={(event) => setReference(event.target.value)}
-          />
-          <small id="f-reference-help" style={{ display: "block" }}>
-            Type it by hand for now, for example <code>{referenceExample(form.resource_type)}</code>.{" "}
-            <strong>Unverified:</strong> the platform cannot yet check that this resource exists. Until Stage D inventory
-            checks it, and Stage G approves the plan, the request is not deployed. The fields below are the desired values
-            after the change.
-          </small>
-          {errors.resource_reference && (
-            <span id="f-reference-error" className="error" style={{ display: "block" }}>
-              {errors.resource_reference}
-            </span>
-          )}
-        </div>
+        <>
+          <div className="field">
+            <label htmlFor="f-item">Existing resource from the inventory</label>
+            <select
+              id="f-item"
+              value={itemId}
+              disabled={modifyChoices === null || modifyChoices.length === 0}
+              aria-invalid={errors.existing_item_id ? true : undefined}
+              aria-describedby={errors.existing_item_id ? "f-item-help f-item-error" : "f-item-help"}
+              onChange={(event) => setItemId(event.target.value)}
+            >
+              <option value="">
+                {modifyChoices === null
+                  ? "The inventory could not be loaded"
+                  : modifyChoices.length > 0
+                    ? "Choose a resource"
+                    : "No Terraform-managed resource of this type in the inventory yet"}
+              </option>
+              {(modifyChoices ?? []).map((choice) => (
+                <option key={choice.id} value={choice.id}>
+                  {choice.label} ({choice.deployed ? "deployed: direct change" : "not deployed: configuration-only change"})
+                </option>
+              ))}
+            </select>
+            <small id="f-item-help" style={{ display: "block" }}>
+              Only resources that Terraform manages are listed. A deployed resource takes a direct change. A resource that
+              is not yet deployed takes a configuration-only change. Unmanaged and unverified resources cannot be chosen.
+            </small>
+            {errors.existing_item_id && (
+              <span id="f-item-error" className="error" style={{ display: "block" }}>
+                {errors.existing_item_id}
+              </span>
+            )}
+          </div>
+          <div className="field">
+            <label htmlFor="f-reference">Typed reference (Stage C fallback, unverified)</label>
+            <input
+              id="f-reference"
+              type="text"
+              value={reference}
+              disabled={itemId !== ""}
+              aria-invalid={errors.resource_reference ? true : undefined}
+              aria-describedby={errors.resource_reference ? "f-reference-help f-reference-error" : "f-reference-help"}
+              onChange={(event) => setReference(event.target.value)}
+            />
+            <small id="f-reference-help" style={{ display: "block" }}>
+              Use this only when no resource is chosen above. For example <code>{referenceExample(form.resource_type)}</code>.{" "}
+              <strong>Unverified:</strong> the platform cannot yet check that this resource exists. Until Stage D inventory
+              checks it, and Stage G approves the plan, the request is not deployed. The fields below are the desired values
+              after the change.
+            </small>
+            {errors.resource_reference && (
+              <span id="f-reference-error" className="error" style={{ display: "block" }}>
+                {errors.resource_reference}
+              </span>
+            )}
+          </div>
+        </>
       )}
 
       {form.fields.map((field) => {

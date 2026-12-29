@@ -77,6 +77,8 @@ export type CreateRequestIn = {
   resource_type: string;
   summary: string;
   configuration?: Record<string, unknown>;
+  // D.7: only for a modify request that starts from an inventory item. Absent otherwise.
+  existing_item_id?: string;
 };
 
 export type AuditOut = {
