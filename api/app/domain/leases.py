@@ -27,6 +27,8 @@ class Lease:
     token_digest: str
     expires_at: datetime
     source: str = DEFAULT_SOURCE  # where the claiming session came from (agent_source.py); set once, at claim time
+    # E.12: False when the claiming session is revoked or past its expiry. Such a lease is not active.
+    session_live: bool = True
 
 
 def new_token() -> str:
@@ -38,7 +40,7 @@ def digest(token: str) -> str:
 
 
 def is_active(lease: Lease, now: datetime) -> bool:
-    return now < lease.expires_at
+    return lease.session_live and now < lease.expires_at
 
 
 def acquire(
@@ -87,6 +89,7 @@ def renew(current: Lease | None, token: str, now: datetime, ttl: timedelta) -> L
         token_digest=lease.token_digest,
         expires_at=now + ttl,
         source=lease.source,
+        session_live=lease.session_live,
     )
 
 

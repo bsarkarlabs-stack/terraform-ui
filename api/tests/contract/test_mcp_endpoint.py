@@ -89,6 +89,7 @@ def test_exposed_tools_are_exactly_the_reviewed_set(monkeypatch: pytest.MonkeyPa
     assert names == sorted(
         [
             "server_status",
+            "register_agent",
             "list_pending_requests",
             "claim_request",
             "get_request_configuration",
