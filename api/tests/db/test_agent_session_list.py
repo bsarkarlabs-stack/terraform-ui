@@ -85,4 +85,4 @@ def test_the_live_list_pages_with_25_by_default_and_a_page_size_of_its_own(tmp_p
     assert len(small.json()) == 6  # items 21 to 26 of 26
     paged_ids = [row["session_id"] for row in first.json()] + [row["session_id"] for row in second.json()]
     assert sorted(paged_ids) == sorted(created)
-    assert too_big.status_code == 422
+    assert too_big.status_code == 400  # the app maps request validation errors to 400 (main.py)
