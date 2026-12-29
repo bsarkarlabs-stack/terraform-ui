@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { createProjectAction, updateProjectAction } from "@/app/projects/actions";
 import { Alert } from "@/components/ui";
+import { withProject } from "@/lib/onboarding";
 
 function Field({
   id,
@@ -34,7 +35,9 @@ function Field({
   );
 }
 
-export function ProjectCreateForm() {
+// continueTo (optional, Stage K wizard): a path such as /onboarding?step=members. After a create, the form goes there
+// with ?project=<slug> added. Without it the form opens the new project, as before.
+export function ProjectCreateForm({ continueTo }: { continueTo?: string }) {
   const router = useRouter();
   const [slug, setSlug] = useState("");
   const [name, setName] = useState("");
@@ -50,7 +53,7 @@ export function ProjectCreateForm() {
     setMessage(null);
     const result = await createProjectAction({ slug, name, description });
     if (result.ok) {
-      router.push(result.href);
+      router.push(continueTo ? withProject(continueTo, slug.trim()) : result.href);
       return;
     }
     setPending(false);
