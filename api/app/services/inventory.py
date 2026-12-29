@@ -199,7 +199,7 @@ def _stack_scan_states(stacks: list[str], errors: list[Any]) -> dict[str, str]:
     owned = sorted((stack for stack in stacks if stack != "."), key=len, reverse=True)
     states = dict.fromkeys(stacks, "ok")
     for error in errors:
-        path = str(error.file).replace("\\", "/")
+        path = str(error.path).replace("\\", "/")
         owner = next((stack for stack in owned if path.startswith(stack + "/")), None)
         if owner is None:
             return dict.fromkeys(stacks, "partial")
