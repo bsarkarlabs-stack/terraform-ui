@@ -29,7 +29,7 @@ Pilot access model (owner decision, 28 Dec 2026, [decisions.md](../decisions.md)
 ### 1.2 Session credential
 
 - `register_agent` creates or reuses an `agents` row for the project (name from `holder`) and creates an `agent_sessions` row with `execution_mode = manual_ide`, `status = active`, `expires_at = now + SBE_AGENT_SESSION_HOURS` (default 12).
-- The session credential is random, returned once, and stored only as a SHA-256 digest (`agent_sessions.credential_digest`, added in migration 0005, section 7).
+- The session credential is random, returned once, and stored only as a SHA-256 digest (`agent_sessions.credential_digest`, added in migration 0006, section 7).
 - No credential or token value is written to the audit row, to `platform_events` or to `work/_activity.log`. Audit rows record the outcome and the tool name only.
 
 ### 1.3 Every call is checked
@@ -185,11 +185,11 @@ Enrollment creation, enrollment listing, session revocation and the E.20 status 
 - Errors are safe text. They never contain a lease token, session credential, enrollment code, source URL, local path or secret.
 - Every call writes one `work/_activity.log` line and, when the database is configured, an audit row, with the tool name, request id, holder and outcome.
 
-## 7. Migration plan `0005_stage_e_cursor` (E0-3)
+## 7. Migration plan `0006_stage_e_cursor` (E0-3)
 
-Not created in this task. The file goes to `api/migrations/versions/0005_stage_e_cursor.py` when the owner approves code.
+Not created in this task. The file goes to `api/migrations/versions/0006_stage_e_cursor.py` when the owner approves code.
 
-- Revision: `0005_stage_e_cursor`. Down revision: `0004b` (verified head: `0001_baseline` -> `0002` -> `0003` -> `0004` -> `0004a` -> `0004b`).
+- Revision: `0006_stage_e_cursor`. Down revision: `0004b` (verified head: `0001_baseline` -> `0002` -> `0003` -> `0004` -> `0004a` -> `0004b`).
 - Follows the one-migration-per-stage rule and the Stage D note that a new migration must grant to `sbe_app`.
 
 ### 7.1 New table `agent_enrollments`
@@ -225,7 +225,7 @@ Unchanged: `status` (`active`, `lost`, `closed`), `execution_mode` (`manual_ide`
 | Column | Type | Rule |
 |---|---|---|
 | `base_ref` | varchar(120), null | branch name at claim (E13-3) |
-| `base_commit_sha` | varchar(40), null | 40 lowercase hex characters (check); NULL for attempts before 0005 |
+| `base_commit_sha` | varchar(40), null | 40 lowercase hex characters (check); NULL for attempts before 0006 |
 
 `code_revisions.base_ref` already exists from Stage B and is not changed.
 

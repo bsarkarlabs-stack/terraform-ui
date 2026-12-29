@@ -28,7 +28,7 @@ Status: decided for the test phase (28 Dec 2026): no identity provider now; the 
 
 नोट: personal email या personal data repo में न डालें।
 Scope: who can sign in, and which projects and targets a signed-in user may use.
-Related: test IDs T1-07 (403 on every endpoint for unauthorised users), S-04 (tenant isolation), TEST_PLAN.md section 5.
+Related: test IDs T1-07 (401 with no user; 404 for a user outside the project; 403 for a member whose role lacks the permission; see Known drift below), S-04 (tenant isolation), TEST_PLAN.md section 5.
 
 ## What must be true whatever option is chosen
 
@@ -71,9 +71,9 @@ Permissions are checked by the backend on each request, using project and target
 ## What the code will look like (after the choice)
 
 - `api/app/auth/`: `current_user` dependency; provider adapter (dev, GitHub or OIDC).
-- `api/app/domain/membership.py`: pure rule "user may act on target T in project P with role R".
+- Planned: `api/app/domain/membership.py`, a pure rule "user may act on target T in project P with role R". **Not present in the repo at this commit** (checked: `api/app/domain/` has no such file). The project-level check that exists today is `require_project` and the `PERMISSIONS` table in `api/app/auth/rbac.py`.
 - Database tables (D3): `users`, `project_memberships`, `audit_events`.
-- Tests: T1-07 (no user → 401; user without membership → 403 on every endpoint), S-04 (project A user cannot read project B), separation of duties (approver cannot approve own request).
+- Tests: T1-07 (no user → 401; user without membership → 404 on project routes; member whose role lacks the permission → 403), S-04 (project A user cannot read project B), separation of duties (approver cannot approve own request).
 
 ## Owner decision needed
 
@@ -83,3 +83,9 @@ Permissions are checked by the backend on each request, using project and target
 4. Who is allowed to approve SBE and production changes (names or roles, not personal data in this repo)?
 
 Until these are answered: development continues with option D (local only), and no endpoint is exposed outside localhost.
+
+## Known drift
+
+- **Status code for a user outside the project (not settled in the phase files).** This design doc and the code now say 404 for a user with no membership, as `require_project` in `api/app/auth/rbac.py` (lines 172 to 175) returns, and as `api/tests/db/test_stage_c_api.py` (line 249) asserts. The same answer is given for an unknown project. A member whose role lacks the permission gets 403 (`rbac.py` line 175; `test_stage_c_api.py` line 216). `docs/design/api-contract.md` (404 row) agrees with the code.
+- The phase file still says otherwise: `.claude/tasks/02-portal-form.md` line 45 (T1-07 "Unauthorised user gets 403 on every endpoint") and `.claude/tasks/TEST_PLAN.md` line 47 ("not in project gets 403"). Those files are not edited by this doc fix. The owner or Tech Lead must decide whether the test wording changes to 404 or the code changes to 403. Until then, this doc follows the code.
+- `api/app/domain/membership.py` is not in the repo (see "What the code will look like").
