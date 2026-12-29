@@ -866,3 +866,16 @@ Prepared now, connected later (owner-approved configuration only): the AWS read 
 ---
 
 The Mermaid architecture diagrams in this Markdown file are designed for a Markdown viewer that supports Mermaid, such as GitHub's Markdown renderer. An editor without Mermaid rendering will display the diagram source. All architecture and estimates above are proposals; no live integration has been created or tested.
+
+### 17.15 Deployment identity and configuration-only modify (owner decision S4, 29 Dec 2026)
+
+- Source identity is separate from AWS deployment and Terraform ownership verification. Source identity is the project, the repository (active connection), the source revision (40-hex), the stack and the Terraform resource address. It comes from the Terraform source discovery (D.3) and is stored in the existing inventory tables.
+- Stage D adds no mandatory Terraform tags and reads no Terraform state.
+- A configuration-only modify is allowed for a verified Git-defined resource whatever its deployment status (unknown or 
+ot_verified). It needs no cloud resource ID, no observed AWS run ID and no confirmed 
+ot_deployed. It creates a Cursor coding request. It does not bypass Stage F validation or the Stage G plan, approval and apply controls.
+- Deployment classification stays conservative. Names and tags are matching hints only. deployed, managed and 
+ot_deployed are reported only with sufficient verified evidence.
+- Unmanaged AWS resources remain eligible only for the controlled Import workflow.
+- Stage G may use authorized, sanitized Terraform state metadata for stronger reconciliation. Raw state is never exposed to the Cursor Agent and never stored in the application database.
+- Decision record: docs/decisions.md, owner decisions of 29 Dec 2026, item 8.

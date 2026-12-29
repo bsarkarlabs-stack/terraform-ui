@@ -181,7 +181,7 @@ These decisions come from the owner's direction of 29 Dec 2026. They supersede t
 5. **Coding attempts.** The default is three total coding attempts per request, configurable (SBE_MAX_ATTEMPTS). This replaces the earlier default of five. The validation retry limit in Stage F (F10-2) is a separate setting and is still open.
 6. **Modify rules (Stage D, D.7).**
    - A direct modify request is allowed for a Terraform-managed resource that is verified and deployed.
-   - A configuration-only change is allowed for a Terraform-defined resource that is not yet deployed.
+   - A configuration-only change is allowed for a Git-defined, Terraform-managed resource whose source identity is verified, whatever its deployment status (rule 8 below).
    - An unmanaged or unverified AWS resource is never treated as Terraform-managed, so it cannot be a modify target.
    - A missing observed_run_id returns a controlled 400 or 409 response, never HTTP 500.
 7. **Terraform import (new capability).** The inventory gets a controlled import option. Its stages:
@@ -192,3 +192,9 @@ These decisions come from the owner's direction of 29 Dec 2026. They supersede t
    - Stage H: the end-to-end import pilot.
    - Import rules: exact identity and state ownership must be verified. A duplicate import into the same or another state is refused. Ambiguous ownership blocks execution. Configuration-driven imports are used where the project's Terraform version supports them. The plan must show only the import, with no create, update, destroy or replace. Human approval is required before execution. State is verified after import. The dashboard shows ownership only after verification. Audit history, plan references and commit tracking are kept.
    - No real AWS import runs in Stage D or E. No separate import service, configuration engine or AI provider is added.
+8. **Deployment identity and configuration-only modify (S4, owner decision, 29 Dec 2026).** Source identity is kept separate from AWS deployment and Terraform ownership verification. Stage D adds no mandatory Terraform tags and reads no Terraform state.
+   - A configuration-only modify request is allowed for a Git-defined resource when the project, the repository (active connection), the source revision (40-hex), the stack and the Terraform resource address are verified. The deployment status may be `unknown` or `not_verified`. A cloud resource ID, an observed AWS run ID and a confirmed `not_deployed` status are not required.
+   - Deployment classification stays conservative. Never report `deployed`, `managed` or `not_deployed` without sufficient verified evidence. Names and tags are matching hints only. `unknown` and `not_verified` are kept when the evidence is incomplete.
+   - Unmanaged AWS resources remain eligible only for the controlled Import workflow (D.12).
+   - A configuration-only request creates a Cursor coding request. It does not bypass Stage F validation or the Stage G plan, approval and apply controls.
+   - Stage G may use authorized, sanitized Terraform state metadata for stronger deployment and ownership reconciliation. Raw state is never exposed to the Cursor Agent and never stored in the application database.
