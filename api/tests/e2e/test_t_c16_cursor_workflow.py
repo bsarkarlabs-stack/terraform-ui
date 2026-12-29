@@ -10,7 +10,7 @@ import pytest
 
 from tests.e2e.client import ApiClient, SimulatedAgent, marker_files, new_key, subnet_configuration
 
-pytestmark = pytest.mark.usefixtures("identity")
+pytestmark = [pytest.mark.simulated, pytest.mark.usefixtures("identity")]  # simulated MCP client, not Cursor
 
 
 def test_T_C16_cursor_request_is_created_claimed_submitted_and_visible_on_the_dashboard_api(

@@ -13,7 +13,7 @@ import pytest
 
 from tests.e2e.client import HOLDER, ApiClient, SimulatedAgent
 
-pytestmark = pytest.mark.usefixtures("identity")
+pytestmark = [pytest.mark.simulated, pytest.mark.usefixtures("identity")]  # simulated MCP client, not Cursor
 
 
 def _wait_for_claim_event(stream: httpx.Response, code: str, timeout_seconds: float) -> dict[str, object] | None:
