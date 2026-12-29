@@ -86,7 +86,7 @@ Also: `platform_events` gains `inventory.updated`, `discovery.started`, `discove
 ## D.7 Existing resource selection for modify requests
 
 - [ ] D7-1 A request with `operation = modify` must reference an inventory item of the same project and target (`existing_item_id`). The API refuses references to `unverified` or `not_deployed` items.
-- [ ] D7-2 The request stores the item id and the observed run id, so a stale reference is visible.
+- [ ] D7-2 The request stores the item id and the observed run id, so a stale reference is visible. Decision (Tech Lead, 29 Dec): the reference is stored in its own append-only table `request_inventory_refs` (one row per request, unique on request and project), not as columns on `requests`. This keeps `requests` unchanged, and the stored item and run never change, because the runtime role has no UPDATE or DELETE on that table.
 - [ ] D7-3 Tests: T-D7-01 modify with an item from another project refused; T-D7-02 modify with an `unverified` item refused; T-D7-03 modify with a valid item stored with the observed run id.
 
 ## D.8 Background synchronization and live updates

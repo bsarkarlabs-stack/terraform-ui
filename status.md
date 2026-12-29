@@ -1,6 +1,6 @@
 # Status: SBE AI Terraform Platform
 
-Last updated: 2026-12-29 (Tech Lead, after the 03:41 audit). Stage B accepted by the owner for the local pilot. Stage C is in closure. Stage D runs in parallel with Stage C closure on the owner's instruction (see decisions.md, 29 Dec). Local `main` is at `20359a1`. Nothing after `cd00e4a` is pushed: owner authorisation is needed first.
+Last updated: 2026-12-29 (Tech Lead, after the 03:41 audit). Stage B accepted by the owner for the local pilot. Stage C is in closure. Stage D runs in parallel with Stage C closure on the owner's instruction (see decisions.md, 29 Dec). Local `main` is at `05d22e5`. Nothing after `cd00e4a` is pushed: owner authorisation is needed first.
 Repo: https://github.com/bsarkarlabs-stack/terraform-ui (private, `main`)
 Latest pushed commit: `cd00e4a` (Stage A review fixes). Stage A accepted by the owner.
 Current work: Stage C closure (T-C11/T-C12 fix, sbe-e2e acceptance run, QA) and Stage D (D.7 API, D.10 web), in parallel. Plan: [.claude/tasks/02b-stage-b-backend.md](.claude/tasks/02b-stage-b-backend.md). Architecture: section 17 of [SBE_AI_Terraform_Platform_Architecture.md](SBE_AI_Terraform_Platform_Architecture.md).
@@ -179,9 +179,11 @@ Closure state at 29 Dec, 03:41 onward:
 | D.6 Dynamic selectors | Merged | `80d738f` | Route checks membership and target visibility |
 | D.8 Background sync and SSE event type (migration `0004a`) | Merged | `c679cf3`; wiring `20359a1` | 391 passed on developer-02's PostgreSQL run |
 | D.9 MCP `get_aws_inventory` and `get_project_context` | Merged | `c679cf3` | 397 passed on developer-02's PostgreSQL run |
-| D.7 Modify from inventory (API only) | Active, developer-02 (from 03:41) | | |
-| D.10 Stage D web (selectors, status, live refresh) | Active, developer-01 (from 03:25). Must rebase onto `20359a1` | | |
+| D.7 Modify from inventory (API only) | Committed, awaiting review. Branch `agent/dev-02/d7-modify` rebased onto `05d22e5`. Commits `9b5b5ce` (migration `0004b`, request_inventory_refs), `3eb9adf` (service), `6b1e91f` (create route takes `existing_item_id`). Decision open for owner: whether a modify request must always carry an item (D7-1 literal) or may stay a typed, unverified reference (current) | | Host: 232 unit tests, ruff, mypy pass (Windows DLL block skips one file). PostgreSQL T-D7 run in progress |
+| D.10 Stage D web (selectors, status, live refresh) | Committed, awaiting review, except D10-3 submit. Branch `dev01/stage-d10-web`: D10-1 `40cbc6b`, D10-3 `eb42c72`, catalog fix `b7c83d6` (T-C11/T-C12), event list `6b80b9b`, D10-2 run button `6fe9584`, D10-4 live refresh `19df9b2`. D10-3 submit waits for the D.7 merge | | Web: 89 unit tests, type-check and lint pass. Browser checks pending |
 | D.11 Testing summary | Not started | | |
+
+**Process exception (29 Dec):** the two developer subagents could not reach their existing worktrees, because each one runs in its own isolated worktree. They were relaunched as general-purpose agents with the developer rules in their prompts (ownership list, local commits only, no push or merge, no stash). The exception covers this relaunch only. Earlier 09:40 runs in the same worktrees, if any, were checked against git state before the relaunch: no duplicate commits.
 
 Full PostgreSQL regression on `20359a1`: **402 passed, 12 skipped** (330.9 s, 29 Dec). Earlier merged state `af33860`: 362 passed, 8 skipped. `b390256`: 375 passed, 12 skipped.
 
