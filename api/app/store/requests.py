@@ -9,8 +9,10 @@ Records hold no secrets. The lease keeps only the token's digest (see app/domain
 
 from __future__ import annotations
 
+import hmac
 import threading
 from collections.abc import Iterable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Protocol
@@ -54,12 +56,20 @@ class RequestStore(Protocol):
         The store writes the audit row for every state change in the same transaction (B.8)."""
         ...
 
-    def append_event(self, request_id: str, event_type: str, actor_id: str, payload: dict[str, Any]) -> None:
-        """Record a non-state event such as progress (B.5). The caller checks the lease first."""
+    def append_event(
+        self, request_id: str, event_type: str, actor_id: str, payload: dict[str, Any], token_digest: str
+    ) -> None:
+        """Record a non-state event such as progress (B.5). Fenced (B1): refused with LeaseError unless token_digest
+        is the digest of the request's active lease, checked in the same transaction as the write."""
         ...
 
-    def touch_session(self, request_id: str, holder: str) -> None:
-        """Record a heartbeat for the agent session of the active claim (B.5, B.6)."""
+    def touch_session(self, request_id: str, token_digest: str) -> None:
+        """Record a heartbeat for the agent session of the active claim (B.5, B.6). Fenced like append_event (B1)."""
+        ...
+
+    def lock_request(self, request_id: str) -> AbstractContextManager[None]:
+        """Hold the request's write lock for the block (B3 cross-process). A claim takes the same lock to commit a
+        lease, so no lease can commit while the block runs."""
         ...
 
     def mark_lost_sessions(self, cutoff: datetime) -> int:
@@ -117,12 +127,30 @@ class InMemoryRequestStore:
             self._items[record.id] = saved
             return saved
 
-    def append_event(self, request_id: str, event_type: str, actor_id: str, payload: dict[str, Any]) -> None:
+    def append_event(
+        self, request_id: str, event_type: str, actor_id: str, payload: dict[str, Any], token_digest: str
+    ) -> None:
         with self._lock:
+            self._fence(request_id, token_digest)
             self.events.append((request_id, event_type, actor_id, payload))
 
-    def touch_session(self, request_id: str, holder: str) -> None:
-        return None  # sessions exist only in PostgreSQL
+    def touch_session(self, request_id: str, token_digest: str) -> None:
+        with self._lock:
+            self._fence(request_id, token_digest)
+        # Sessions exist only in PostgreSQL: nothing else to record here.
+
+    def lock_request(self, request_id: str) -> AbstractContextManager[None]:
+        return nullcontext()  # one process, and the store lock already serializes its writes
+
+    def _fence(self, request_id: str, token_digest: str) -> None:
+        """B1: a write is accepted only for the digest of the request's active lease. Caller holds self._lock."""
+        current = self._items.get(request_id)
+        if (
+            current is None
+            or current.lease is None
+            or not hmac.compare_digest(current.lease.token_digest, token_digest)
+        ):
+            raise LeaseError("Lease token does not match this request.")
 
     def mark_lost_sessions(self, cutoff: datetime) -> int:
         return 0

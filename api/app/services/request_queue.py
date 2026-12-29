@@ -155,7 +155,8 @@ class RequestQueue:
         now = self._clock()
         record = self._sweep(self._scoped(request_id), now)
         lease = require_active(record.lease, token, now)
-        self._store.touch_session(record.id, lease.holder)
+        # B1: fenced on the digest of the lease verified above, in the same transaction as the write.
+        self._store.touch_session(record.id, lease.token_digest)
         return record
 
     def report_progress(self, request_id: str, token: str, message: str, percent: int | None) -> RequestRecord:
@@ -170,7 +171,10 @@ class RequestQueue:
         now = self._clock()
         record = self._sweep(self._scoped(request_id), now)
         lease = require_active(record.lease, token, now)
-        self._store.append_event(record.id, "request.progress", lease.holder, {"message": text, "percent": percent})
+        # B1: fenced on the digest of the lease verified above, in the same transaction as the insert.
+        self._store.append_event(
+            record.id, "request.progress", lease.holder, {"message": text, "percent": percent}, lease.token_digest
+        )
         return record
 
     def submit_code_diff(self, request_id: str, token: str) -> RequestRecord:
@@ -245,7 +249,9 @@ class RequestQueue:
         The lease is read fresh and the folder is removed under the queue lock, so a claim in this process cannot
         commit a lease and create the folder between the check and the removal. A snapshot from earlier in the pass
         is never used: it may show a claim that has since been recovered and claimed again."""
-        with self._lock:
+        # B3 cross-process: the store's request lock makes a claim in another process wait until this check and removal
+        # are done (the claim commits its lease under the same row lock).
+        with self._lock, self._store.lock_request(name):
             if self._has_live_lease(name, now):
                 return False
             try:

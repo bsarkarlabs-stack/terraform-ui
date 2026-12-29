@@ -9,9 +9,14 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
+import pytest
+
+from app.domain.leases import LeaseError
 from app.domain.request_state import RequestState
 from app.services.request_queue import RequestQueue
 from app.store.requests import InMemoryRequestStore, RequestRecord, demo_records
@@ -141,3 +146,86 @@ def test_b3_a_claim_during_orphan_removal_keeps_its_new_folder() -> None:
     assert "req-0101" in workspaces.folders
     assert len(claimed) == 1
     assert queue.get_configuration("req-0101", claimed[0]).state == RequestState.CLAIMED
+
+
+# B1-epoch (open, tracked separately; deferred by the owner with E23-1): the fencing epoch is not checked here. The
+# Lease object carries no epoch, so the digest of the claim's own token is the fence. Each claim has a new token, so a
+# stale agent's digest never matches a newer lease. The epoch check needs the lease-token design, not this change.
+
+
+class TakeoverStore(InMemoryRequestStore):
+    """Models a database write for a heartbeat or progress: the active claim's session is touched, and the write is
+    fenced on the lease token digest. `before_write` runs once, between the queue's token check and this write, which is
+    where a concurrent claim by another holder can land."""
+
+    def __init__(self) -> None:
+        super().__init__(demo_records())
+        self.before_write: Callable[[], None] | None = None
+        self.touched: list[str] = []  # the holder whose session a heartbeat actually reached
+
+    def _take_turn(self) -> None:
+        hook, self.before_write = self.before_write, None
+        if hook is not None:
+            hook()
+
+    def touch_session(self, request_id: str, *args: Any) -> None:
+        self._take_turn()
+        super().touch_session(request_id, *args)  # a stale digest raises here, before anything is recorded
+        current = self.get(request_id)
+        assert current is not None and current.lease is not None
+        self.touched.append(current.lease.holder)
+
+    def append_event(
+        self, request_id: str, event_type: str, actor_id: str, payload: dict[str, Any], *args: Any
+    ) -> None:
+        self._take_turn()
+        super().append_event(request_id, event_type, actor_id, payload, *args)
+
+
+def _two_holders(store: TakeoverStore) -> tuple[RequestQueue, str, list[str]]:
+    """The old holder claims the request. The store is armed to hand over on its next write: the old lease runs out and
+    a new holder claims it. Returns the queue, the old token and a list that receives the new holder's token."""
+    clock = FakeClock()
+    queue = _queue(store, FakeWorkspaces(), clock)
+    _, old_token = queue.claim("req-0101", "agent-old")
+    new_tokens: list[str] = []
+
+    def hand_over() -> None:
+        clock.now = T0 + TTL + timedelta(seconds=1)  # the old lease runs out
+        new_tokens.append(
+            queue.claim("req-0101", "agent-new")[1]
+        )  # the new holder claims in the middle of the old write
+
+    store.before_write = hand_over
+    return queue, old_token, new_tokens
+
+
+def test_b1_stale_heartbeat_cannot_touch_the_new_holders_session() -> None:
+    store = TakeoverStore()
+    queue, old_token, new_tokens = _two_holders(store)
+
+    with pytest.raises(LeaseError):
+        queue.heartbeat("req-0101", old_token)  # the hand-over happens inside the write; the stale write is refused
+    assert new_tokens  # the new holder did claim the request
+    assert store.touched == []  # the new holder's session was not touched by the stale agent
+
+
+def test_b1_stale_progress_cannot_write_to_the_new_holders_stream() -> None:
+    store = TakeoverStore()
+    queue, old_token, _ = _two_holders(store)
+
+    with pytest.raises(LeaseError):
+        queue.report_progress("req-0101", old_token, "stale agent", None)
+    assert [event for event in store.events if event[1] == "request.progress"] == []
+
+
+def test_b1_the_new_holder_still_heartbeats_and_reports() -> None:
+    store = TakeoverStore()
+    queue, old_token, new_tokens = _two_holders(store)
+    with pytest.raises(LeaseError):
+        queue.heartbeat("req-0101", old_token)  # triggers the hand-over; the stale write is refused
+
+    queue.heartbeat("req-0101", new_tokens[0])  # the current holder's own writes are accepted
+    queue.report_progress("req-0101", new_tokens[0], "current agent", 10)
+    assert store.touched == ["agent-new"]
+    assert [event[2] for event in store.events if event[1] == "request.progress"] == ["agent-new"]
