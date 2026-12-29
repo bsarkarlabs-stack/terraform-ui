@@ -16,11 +16,11 @@ from typing import Any
 
 from sqlalchemy import Engine, insert, select
 
-from app.db.schema import audit_events, project_memberships, projects, target_memberships, targets, users
+from app.db.schema import audit_events, project_memberships, projects, target_memberships, targets
 from app.services.request_queue import RequestQueue
 from app.services.workspace import Workspaces
 from app.store.postgres_requests import PostgresRequestStore
-from tests.db.helpers import uid
+from tests.db.helpers import insert_user, uid
 
 TTL = timedelta(minutes=15)
 STACK_FILE = "stack/main.tf"
@@ -74,15 +74,14 @@ def make_project(engine: Engine) -> dict[str, Any]:
 
 
 def make_user(engine: Engine, project: dict[str, Any] | None = None, role: str | None = None) -> dict[str, Any]:
-    """A user. When project and role are given, the user is a member of the project with that role."""
+    """A user. The users row is written by the owner role (insert_user). When project and role are given, the user is
+    a member of the project with that role, written through engine."""
     login = f"user-{uid()}"
-    with engine.begin() as conn:
-        user_id = conn.execute(
-            insert(users).values(login=login, display_name="Stage B").returning(users.c.id)
-        ).scalar_one()
-        if project is not None and role is not None:
+    user_id = insert_user(login, "Stage B")
+    if project is not None and role is not None:
+        with engine.begin() as conn:
             conn.execute(insert(project_memberships).values(project_id=project["id"], user_id=user_id, role=role))
-    return {"id": uuid.UUID(str(user_id)), "login": login}
+    return {"id": user_id, "login": login}
 
 
 def make_target(

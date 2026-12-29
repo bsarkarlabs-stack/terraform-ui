@@ -25,13 +25,13 @@ from sqlalchemy import Engine, insert, select
 
 from app.auth.identity import Identity
 from app.config import AppSettings
-from app.db.schema import platform_events, project_memberships, projects, requests, users
+from app.db.schema import platform_events, project_memberships, projects, requests
 from app.main import create_app
 from app.services.requests_db import create_request, dashboard_actor
 from app.services.workspace import Workspaces
 from app.settings import McpSettings
 from app.store.postgres_requests import PostgresRequestStore
-from tests.db.helpers import uid
+from tests.db.helpers import insert_user, uid
 from tests.db.stage_b_support import (
     GOOD_CONFIG,
     TTL,
@@ -186,11 +186,9 @@ def _live_server(app: Any) -> Iterator[str]:
 def _viewer(engine: Engine) -> dict[str, Any]:
     slug = f"live-{uid()}"
     login = f"live-user-{uid()}"
+    user_id = insert_user(login, "Live")
     with engine.begin() as conn:
         project_id = conn.execute(insert(projects).values(slug=slug, name="Live").returning(projects.c.id)).scalar_one()
-        user_id = conn.execute(
-            insert(users).values(login=login, display_name="Live").returning(users.c.id)
-        ).scalar_one()
         conn.execute(insert(project_memberships).values(project_id=project_id, user_id=user_id, role="viewer"))
     return {"id": project_id, "slug": slug, "login": login}
 
