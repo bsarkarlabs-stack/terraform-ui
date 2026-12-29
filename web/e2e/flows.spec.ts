@@ -59,7 +59,9 @@ test("T-C1: create a project, change its settings, reload: the values persist", 
   await expect(page.getByLabel("Description")).toHaveValue("changed description");
 });
 
-const NO_VPC_REASON = "no verified VPC for unified-uat in the seed: the empty state is asserted by fillSubnetForm";
+// Backlog DEV-08-VPC-SEED: no API route creates inventory VPCs for a non-AWS target, and this spec adds no seed. Until
+// that is decided, the tests that submit a subnet skip with this reason, after fillSubnetForm asserts the empty state.
+const NO_VPC_REASON = "no API route creates inventory VPCs for a non-AWS target (backlog DEV-08-VPC-SEED)";
 
 test("T-C3: submit a request from New change; it is in the list within 2 s, with no reload", async ({ page, request }) => {
   const summary = newSubnetSummary("list");
