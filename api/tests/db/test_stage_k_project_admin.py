@@ -47,9 +47,10 @@ def _client(tmp_path: Path, engine: Engine, login: str) -> TestClient:
     return TestClient(create_app(mcp, app_settings=settings, engine=engine))
 
 
-def _platform_admin(engine: Engine) -> dict[str, Any]:
-    user = make_user(engine)
-    with engine.begin() as conn:
+def _platform_admin(owner: Engine) -> dict[str, Any]:
+    # platform_admin is set by the owner role only: the runtime role may not update it (migration 0007, M6).
+    user = make_user(owner)
+    with owner.begin() as conn:
         conn.execute(update(users).where(users.c.login == user["login"]).values(platform_admin=True))
     return user
 
@@ -196,11 +197,11 @@ def test_stage_k_02_a_project_admin_cannot_add_or_change_their_own_membership(
 
 
 def test_stage_k_02_a_platform_admin_who_is_not_a_member_cannot_add_themselves(
-    app_engine: Engine, tmp_path: Path
+    app_engine: Engine, owner_engine: Engine, tmp_path: Path
 ) -> None:
     project = make_project(app_engine)
     make_user(app_engine, project, "admin")
-    platform = _platform_admin(app_engine)
+    platform = _platform_admin(owner_engine)
     client = _client(tmp_path, app_engine, platform["login"])
     path = f"/api/v1/projects/{project['slug']}/members"
 

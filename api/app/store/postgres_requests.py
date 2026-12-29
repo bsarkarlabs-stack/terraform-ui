@@ -233,6 +233,22 @@ class PostgresRequestStore:
                 )
             return len(found)
 
+    def agent_revoked(self, project_slug: str, holder: str) -> bool:
+        """M1: an agent is revoked when it has closed sessions in the project and none that is open. A claim of a
+        revoked agent is refused. Re-enrolling the agent opens a new session, which lifts the refusal."""
+        with self._engine.connect() as conn:
+            statuses = (
+                conn.execute(
+                    select(agent_sessions.c.status)
+                    .join(agents, agents.c.id == agent_sessions.c.agent_id)
+                    .join(projects, projects.c.id == agent_sessions.c.project_id)
+                    .where(projects.c.slug == project_slug, agents.c.name == holder)
+                )
+                .scalars()
+                .all()
+            )
+        return bool(statuses) and all(status == "closed" for status in statuses)
+
     # --- internals ---------------------------------------------------------
 
     def _request_row(self, conn: Connection, request_id: str) -> Any:

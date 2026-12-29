@@ -63,10 +63,12 @@ def _member_logins(engine: Engine, project_id: Any) -> set[str]:
 # --- M5: membership removal succeeds as the runtime role -----------------------------------------------------------
 
 
-def test_m5_project_admin_removes_a_member_as_the_runtime_role(app_engine: Engine, tmp_path: Path) -> None:
+def test_m5_project_admin_removes_a_member_as_the_runtime_role(
+    app_engine: Engine, owner_engine: Engine, tmp_path: Path
+) -> None:
     project = make_project(app_engine)
-    admin = make_user(app_engine, project, "admin")
-    viewer = make_user(app_engine, project, "viewer")
+    admin = make_user(owner_engine, project, "admin")
+    viewer = make_user(owner_engine, project, "viewer")
     client = _client(tmp_path, app_engine, admin["login"])
 
     response = client.delete(f"/api/v1/projects/{project['slug']}/members/{viewer['login']}")
@@ -84,10 +86,10 @@ def test_m5_project_admin_removes_a_member_as_the_runtime_role(app_engine: Engin
     assert len(audited) == 1
 
 
-def test_m5_runtime_role_deletes_a_membership_row(app_engine: Engine) -> None:
+def test_m5_runtime_role_deletes_a_membership_row(app_engine: Engine, owner_engine: Engine) -> None:
     project = make_project(app_engine)
-    make_user(app_engine, project, "admin")
-    viewer = make_user(app_engine, project, "viewer")
+    make_user(owner_engine, project, "admin")
+    viewer = make_user(owner_engine, project, "viewer")
     with app_engine.begin() as conn:
         conn.execute(
             delete(project_memberships).where(
@@ -101,8 +103,8 @@ def test_m5_runtime_role_deletes_a_membership_row(app_engine: Engine) -> None:
 # --- M6: the runtime role cannot set platform_admin -------------------------------------------------------------
 
 
-def test_m6_runtime_role_cannot_set_platform_admin(app_engine: Engine) -> None:
-    target = make_user(app_engine)
+def test_m6_runtime_role_cannot_set_platform_admin(app_engine: Engine, owner_engine: Engine) -> None:
+    target = make_user(owner_engine)
 
     with pytest.raises(DBAPIError) as refused, app_engine.begin() as conn:
         conn.execute(update(users).where(users.c.id == target["id"]).values(platform_admin=True))
@@ -113,8 +115,8 @@ def test_m6_runtime_role_cannot_set_platform_admin(app_engine: Engine) -> None:
     assert is_admin is False
 
 
-def test_m6_runtime_role_still_updates_display_name_and_status(app_engine: Engine) -> None:
-    target = make_user(app_engine)
+def test_m6_runtime_role_still_updates_display_name_and_status(app_engine: Engine, owner_engine: Engine) -> None:
+    target = make_user(owner_engine)
     with app_engine.begin() as conn:
         conn.execute(update(users).where(users.c.id == target["id"]).values(display_name="Renamed user"))
         conn.execute(update(users).where(users.c.id == target["id"]).values(status="active"))
@@ -124,8 +126,8 @@ def test_m6_runtime_role_still_updates_display_name_and_status(app_engine: Engin
     assert row.status == "active"
 
 
-def test_m6_runtime_role_cannot_delete_users(app_engine: Engine) -> None:
-    target = make_user(app_engine)
+def test_m6_runtime_role_cannot_delete_users(app_engine: Engine, owner_engine: Engine) -> None:
+    target = make_user(owner_engine)
     with pytest.raises(DBAPIError) as refused, app_engine.begin() as conn:
         conn.execute(delete(users).where(users.c.id == target["id"]))
     assert _sqlstate(refused.value) == PRIVILEGE

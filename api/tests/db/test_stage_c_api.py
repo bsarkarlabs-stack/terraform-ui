@@ -41,9 +41,10 @@ def _client(tmp_path: Path, engine: Engine, login: str) -> TestClient:
     return TestClient(create_app(mcp, app_settings=settings, engine=engine))
 
 
-def _platform_admin(engine: Engine) -> dict[str, Any]:
-    user = make_user(engine)
-    with engine.begin() as conn:
+def _platform_admin(owner: Engine) -> dict[str, Any]:
+    # platform_admin is set by the owner role only: the runtime role may not update it (migration 0007, M6).
+    user = make_user(owner)
+    with owner.begin() as conn:
         conn.execute(update(users).where(users.c.login == user["login"]).values(platform_admin=True))
     return user
 
@@ -52,8 +53,10 @@ def _slug() -> str:
     return f"c-{uuid.uuid4().hex[:12]}"
 
 
-def test_c2_05_me_reports_login_and_platform_admin_flag(app_engine: Engine, tmp_path: Path) -> None:
-    admin = _platform_admin(app_engine)
+def test_c2_05_me_reports_login_and_platform_admin_flag(
+    app_engine: Engine, owner_engine: Engine, tmp_path: Path
+) -> None:
+    admin = _platform_admin(owner_engine)
     plain = make_user(app_engine)
     admin_me = _client(tmp_path, app_engine, admin["login"]).get("/api/v1/me")
     plain_me = _client(tmp_path, app_engine, plain["login"]).get("/api/v1/me")
@@ -88,8 +91,10 @@ def _project_id(engine: Engine, slug: str) -> uuid.UUID:
 # --- C.2: project creation and settings ---------------------------------------------------------
 
 
-def test_c2_01_platform_admin_creates_a_project_and_becomes_its_admin(app_engine: Engine, tmp_path: Path) -> None:
-    admin = _platform_admin(app_engine)
+def test_c2_01_platform_admin_creates_a_project_and_becomes_its_admin(
+    app_engine: Engine, owner_engine: Engine, tmp_path: Path
+) -> None:
+    admin = _platform_admin(owner_engine)
     client = _client(tmp_path, app_engine, admin["login"])
     slug = _slug()
 
@@ -116,9 +121,9 @@ def test_c2_02_a_project_admin_without_platform_rights_cannot_create_projects(
 
 
 def test_c2_03_bad_input_is_refused_with_field_errors_and_no_platform_flag_can_be_sent(
-    app_engine: Engine, tmp_path: Path
+    app_engine: Engine, owner_engine: Engine, tmp_path: Path
 ) -> None:
-    admin = _platform_admin(app_engine)
+    admin = _platform_admin(owner_engine)
     client = _client(tmp_path, app_engine, admin["login"])
     slug = _slug()
     assert client.post("/api/v1/projects", json={"slug": slug, "name": "First"}).status_code == 201

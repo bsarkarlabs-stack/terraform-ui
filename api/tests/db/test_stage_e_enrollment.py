@@ -127,9 +127,11 @@ def _lease_session_id(engine: Engine, code: str) -> Any:
 # --- enrollment codes -----------------------------------------------------------------------------
 
 
-def test_enrollment_code_is_stored_only_as_a_digest_and_expires_in_24_hours(app_engine: Engine) -> None:
+def test_enrollment_code_is_stored_only_as_a_digest_and_expires_in_24_hours(
+    app_engine: Engine, owner_engine: Engine
+) -> None:
     project = make_project(app_engine)
-    admin = make_user(app_engine, project, "admin")
+    admin = make_user(owner_engine, project, "admin")
     now = datetime.now(UTC)
     code = _enroll(app_engine, project, admin, now)
 
@@ -160,11 +162,11 @@ def test_t_e12_01_registration_without_an_enrollment_code_is_refused_and_audited
 
 
 def test_t_e12_02_code_for_project_a_used_for_project_b_is_refused(
-    app_engine: Engine, tmp_path: Path, source: Path
+    app_engine: Engine, owner_engine: Engine, tmp_path: Path, source: Path
 ) -> None:
     project_a = make_project(app_engine)
     project_b = make_project(app_engine)
-    admin_a = make_user(app_engine, project_a, "admin")
+    admin_a = make_user(owner_engine, project_a, "admin")
     code_a = _enroll(app_engine, project_a, admin_a, datetime.now(UTC))
     mcp = _mcp(app_engine, tmp_path, source, [project_a["slug"], project_b["slug"]], Clock())
 
@@ -177,9 +179,11 @@ def test_t_e12_02_code_for_project_a_used_for_project_b_is_refused(
     assert registered["project_slug"] == project_a["slug"]
 
 
-def test_t_e12_03_enrollment_code_used_twice_is_refused(app_engine: Engine, tmp_path: Path, source: Path) -> None:
+def test_t_e12_03_enrollment_code_used_twice_is_refused(
+    app_engine: Engine, owner_engine: Engine, tmp_path: Path, source: Path
+) -> None:
     project = make_project(app_engine)
-    admin = make_user(app_engine, project, "admin")
+    admin = make_user(owner_engine, project, "admin")
     code = _enroll(app_engine, project, admin, datetime.now(UTC))
     mcp = _mcp(app_engine, tmp_path, source, [project["slug"]], Clock())
 
@@ -199,9 +203,9 @@ def test_t_e12_03_enrollment_code_used_twice_is_refused(app_engine: Engine, tmp_
 # --- T-E12-04 and T-E12-05 -------------------------------------------------------------------------
 
 
-def test_t_e12_04_expired_enrollment_code_is_refused(app_engine: Engine) -> None:
+def test_t_e12_04_expired_enrollment_code_is_refused(app_engine: Engine, owner_engine: Engine) -> None:
     project = make_project(app_engine)
-    admin = make_user(app_engine, project, "admin")
+    admin = make_user(owner_engine, project, "admin")
     code = _enroll(app_engine, project, admin, datetime.now(UTC) - ENROLLMENT_TTL - timedelta(minutes=1))
     with pytest.raises(EnrollmentError) as refused, app_engine.begin() as conn:
         register_session(
@@ -245,11 +249,11 @@ def test_t_e12_04_expired_session_refuses_its_lease_tools(app_engine: Engine, tm
 
 
 def test_t_e12_05_revoked_session_is_refused_and_its_lease_is_released(
-    app_engine: Engine, tmp_path: Path, source: Path
+    app_engine: Engine, owner_engine: Engine, tmp_path: Path, source: Path
 ) -> None:
     project = make_project(app_engine)
     target = make_target(app_engine, project)
-    admin = make_user(app_engine, project, "admin")
+    admin = make_user(owner_engine, project, "admin")
     clock = Clock()
     mcp = _mcp(app_engine, tmp_path, source, [project["slug"]], clock)
     code, token = _claim_with_session(mcp, app_engine, project, target)
@@ -280,10 +284,12 @@ def test_t_e12_05_revoked_session_is_refused_and_its_lease_is_released(
     assert lease.released_at is not None
 
 
-def test_t_e12_05_revoking_another_projects_session_is_not_found(app_engine: Engine, tmp_path: Path) -> None:
+def test_t_e12_05_revoking_another_projects_session_is_not_found(
+    app_engine: Engine, owner_engine: Engine, tmp_path: Path
+) -> None:
     project_a = make_project(app_engine)
     project_b = make_project(app_engine)
-    admin_b = make_user(app_engine, project_b, "admin")
+    admin_b = make_user(owner_engine, project_b, "admin")
     with app_engine.begin() as conn:
         agent_row = conn.execute(
             text(
@@ -341,11 +347,11 @@ def _create_and_claim(
 
 
 def test_m1_revoked_agent_cannot_heartbeat_or_submit_and_all_its_leases_are_released(
-    app_engine: Engine, tmp_path: Path, source: Path
+    app_engine: Engine, owner_engine: Engine, tmp_path: Path, source: Path
 ) -> None:
     project = make_project(app_engine)
     target = make_target(app_engine, project)
-    admin = make_user(app_engine, project, "admin")
+    admin = make_user(owner_engine, project, "admin")
     clock = Clock()
     mcp = _mcp(app_engine, tmp_path, source, [project["slug"]], clock)
     enrolled = _register(mcp, project["slug"], _enroll(app_engine, project, admin, clock.now))
@@ -390,8 +396,14 @@ def test_m1_revoked_agent_cannot_heartbeat_or_submit_and_all_its_leases_are_rele
         with pytest.raises(ToolError, match="No active lease|expired"):
             call_tool(mcp, "submit_code_diff", request_id=code, lease_token=token)
 
-    # The released attempts do not block the request: another holder can claim it at once (no 500, no unique clash).
-    reclaimed = call_tool(mcp, "claim_request", request_id=code_one, holder="other-agent")
+    # A revoked agent cannot claim again under its name, even for a request that was released.
+    with pytest.raises(ToolError, match="revoked"):
+        call_tool(mcp, "claim_request", request_id=code_one, holder="cursor-owner")
+
+    # Enrolling the agent again opens a new session, which lifts the refusal. The released attempts do not block the
+    # request (no 500, no unique clash on the open attempt).
+    _register(mcp, project["slug"], _enroll(app_engine, project, admin, clock.now))
+    reclaimed = call_tool(mcp, "claim_request", request_id=code_one, holder="cursor-owner")
     assert reclaimed["state"] == "Claimed"
 
 

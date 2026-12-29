@@ -38,6 +38,7 @@ HOLDER_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 AGENT_TARGET_STATES: frozenset[RequestState] = frozenset({RequestState.PENDING, RequestState.FAILED})
 MAX_PROGRESS_CHARS = 200
 RETRY_LIMIT_TEXT = "Retry limit reached for this request. An operator must review it before it can be claimed again."
+REVOKED_AGENT_TEXT = "This agent was revoked and cannot claim requests. A project administrator must enroll it again."
 
 
 class ScopeError(PermissionError):
@@ -120,6 +121,10 @@ class RequestQueue:
             raise ValueError("holder must be 1 to 64 letters, digits, dots, dashes or underscores.")
         now = self._clock()
         record = self._sweep(self._scoped(request_id), now)
+        # M1: a revoked agent (all its sessions closed, none open) cannot claim. The check and the claim are separate
+        # reads, so a revocation that commits between them can still let one claim through; the next claim is refused.
+        if self._store.agent_revoked(record.project_id, holder):
+            raise LeaseError(REVOKED_AGENT_TEXT)
         if record.attempts >= self._max_attempts:
             raise LeaseError(RETRY_LIMIT_TEXT)
         lease, token = acquire(record.id, record.state, record.lease, holder, now, self._ttl, source=source)
