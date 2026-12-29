@@ -15,7 +15,7 @@ export type ApiFailure =
   | { kind: "forbidden" } // 403
   | { kind: "unauthorized" } // 401
   | { kind: "conflict" } // 409
-  | { kind: "invalid"; fields: Record<string, string> | null } // 400 or 422
+  | { kind: "invalid"; fields: Record<string, string> | null; detail?: string } // 400 or 422; detail: see failureFor
   | { kind: "unavailable" }; // 5xx, network error or timeout
 
 export type ApiResult<T> = { ok: true; data: T } | ({ ok: false } & ApiFailure);
@@ -65,7 +65,13 @@ export function failureFor(status: number, body: unknown): ApiFailure {
   if (status === 403) return { kind: "forbidden" };
   if (status === 401) return { kind: "unauthorized" };
   if (status === 409) return { kind: "conflict" };
-  if (status === 400 || status === 422) return { kind: "invalid", fields: fieldErrors(body) };
+  if (status === 400 || status === 422) {
+    // A 400 with a string detail is a fixed refusal text from the API (for example a refused inventory item). It is
+    // kept as `detail` only so the caller can match it to its own fixed copy. A page never renders it directly.
+    const detail = status === 400 && body && typeof body === "object" ? (body as { detail?: unknown }).detail : undefined;
+    if (typeof detail === "string") return { kind: "invalid", fields: null, detail };
+    return { kind: "invalid", fields: fieldErrors(body) };
+  }
   return { kind: "unavailable" };
 }
 

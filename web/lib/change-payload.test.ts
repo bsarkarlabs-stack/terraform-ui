@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { failureFor } from "./api/client";
 import {
   ITEM_NOT_AVAILABLE,
   ITEM_REFUSED,
@@ -77,5 +78,47 @@ describe("modify request body (D.10-3)", () => {
     expect(usesTypedReference({ operation: "modify", existingItemId: null })).toBe(true);
     expect(usesTypedReference({ operation: "modify", existingItemId: ITEM })).toBe(false);
     expect(usesTypedReference({ operation: "create", existingItemId: null })).toBe(false);
+  });
+});
+
+// DEF-1 (QA-02): the API answers 400 with a string detail for a refused item. The page shows the API's exact text.
+describe("refused modify item shows the API's fixed text (DEF-1)", () => {
+  // Verbatim from MODIFY_REFERENCE_MESSAGES in api/app/services/inventory.py.
+  const NOT_VERIFIED = "the inventory item is not verified; reference a verified item";
+  const NOT_MANAGED =
+    "the inventory item is not managed by Terraform; bring it under Terraform with the Import workflow";
+
+  // The message shown for a 400 response with the given string detail, as the action builds it.
+  const shownFor = (detail: string) => itemRefusalMessage(failureFor(400, { detail }));
+
+  it("shows the exact not_verified text for a managed item that is not verified or pending", () => {
+    expect(shownFor(NOT_VERIFIED)).toBe("the inventory item is not verified; reference a verified item");
+  });
+
+  it("shows the exact not_managed text, with the Import pointer, for an unmanaged item", () => {
+    expect(shownFor(NOT_MANAGED)).toBe(NOT_MANAGED);
+    expect(shownFor(NOT_MANAGED)).toContain("Import workflow");
+  });
+
+  it("shows the other fixed 400 texts verbatim", () => {
+    for (const text of [
+      "the inventory item is not of the request's resource type",
+      "only a modify request can reference an existing resource",
+      "this request already references an inventory item",
+    ]) {
+      expect(shownFor(text)).toBe(text);
+    }
+  });
+
+  it("shows the generic text for an unknown refusal and never the raw detail", () => {
+    const raw = "role arn:aws:iam::EXAMPLE:role/internal failed";
+    expect(shownFor("an unknown refusal")).toBe(ITEM_REFUSED);
+    expect(shownFor(raw)).toBe(ITEM_REFUSED);
+    expect(shownFor(raw)).not.toContain("arn:aws");
+  });
+
+  it("keeps the 404 and 409 copy unchanged", () => {
+    expect(itemRefusalMessage(failureFor(404, { detail: NOT_VERIFIED }))).toBe(ITEM_NOT_AVAILABLE);
+    expect(itemRefusalMessage(failureFor(409, { detail: NOT_VERIFIED }))).toBe(ITEM_REFUSED);
   });
 });
