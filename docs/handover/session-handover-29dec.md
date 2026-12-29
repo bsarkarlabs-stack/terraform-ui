@@ -60,7 +60,7 @@ Merge state now (checked against 9629ab2): merged are K-1 (`stage-k/k1-project-a
 
 ## 3. Files changed and key decisions
 
-- **Migrations:** chain 0004d to 0004i (gap migrations, byte-identical to `gap/backend-followup`) plus `0005_stage_e_cursor`, `0006_stage_e_cursor`. Stage F migration name proposed as `0007_stage_f_validation` at the time; superseded, see Known drift (working name `0009`).
+- **Migrations:** chain 0004d to 0004i (gap migrations, byte-identical to `gap/backend-followup`) plus `0005_stage_e_cursor`, `0006_stage_e_cursor`. Stage F migration name proposed as `0007_stage_f_validation` at the time; superseded, see Known drift (decided number `0010_stage_f_validation`).
 - **Schema drift:** `api/app/db/schema.py` and `api/app/db/inventory.py` (on the schema-sync branch, not merged). Also `api/app/routers/inventory_api.py` still lacks `key_pair` in its ResourceType literal.
 - **Docs:** `docs/decisions.md` items 7 to 21; `status.md` (two owner-decision sections); `.claude/tasks/ORCHESTRATION.md`; `.claude/tasks/02e-stage-e-cursor-integration.md` (E23-3 lease-token gate; E21-0 image approved); `SBE_AI_Terraform_Platform_Architecture.md` section 17.13 (added K); `docs/planning/02k-stage-k-onboarding.md` (new stub; task list pending).
 - **Expert reviews:** architect and benchmark consolidated in `INFRASTRUCTURE_GAP_TASKS.md` (merged, `3ddee23`): 6 H, 12 M, 7 L, 20 E.
@@ -106,7 +106,7 @@ Owner decisions still open (none answered in the conversation):
 1. **E23 transport:** option A (client header) or option B (trusted local bridge). Recommendation: B, unless the live Option A test passes.
 2. **Option A live test:** approve a local Cursor-to-API test with a log-only header-presence change on a separate branch?
 3. **F10-2 validation retry limit:** 5 or 3.
-4. **Stage F migration name:** `0007_stage_f_validation`? (superseded: working name is `0009`, see Known drift)
+4. **Stage F migration name:** `0010_stage_f_validation`? (owner-level provisional decision is `0010`, see Known drift)
 5. **Cursor data-sharing written reconciliation** (decision 2 gate for Stage E, H).
 6. **E11 real Cursor test:** setup and window.
 7. **Stage G policy engine:** OPA, Sentinel or YAML.
@@ -127,7 +127,7 @@ Blockers without an owner:
 
 ## 7. Unmerged branches, migrations and conflicts
 
-- **Migrations (29 Dec check against 9629ab2):** the chain on main ends at `0006_stage_e_cursor`, one head. The E.backend line `agent/dev-02/e-migration-0006b` (3bdc076) is merged. `stage-e/enrollment` (179f13a) is merged. The Stage F migration name is open; see decisions.md (owner note): the working name is `0009_stage_f_validation`, not `0007`. No `0007` or `0008` revision exists on any local branch.
+- **Migrations (29 Dec check against 9629ab2):** the chain on main ends at `0006_stage_e_cursor`, one head. The E.backend line `agent/dev-02/e-migration-0006b` (3bdc076) is merged. `stage-e/enrollment` (179f13a) is merged. The Stage F migration name is provisional; see decisions.md (owner note): the working name was `0009_stage_f_validation`, and the owner-level provisional decision is `0010_stage_f_validation`. No `0007` or `0008` revision exists on any local branch (29 Dec check).
 - **Duplicate lines (kept, not deleted):**
   - Stage F: `agent/dev-02/*` superseded by `stage-f/*-rebased`.
   - D.10: `senior/d10-consolidate` is canonical; other D.10 lines superseded.
@@ -174,6 +174,6 @@ See section 3 for the full list. Summary: decisions 7 to 21; status.md (round-2 
 
 ## Known drift (docs review, 29 Dec 2026)
 
-- **Stage F migration name.** This file proposes `0007_stage_f_validation` (lines 63 and 109). Line 130 gives the working name `0009`, which matches `docs/decisions.md` (29 Dec row, line 109: "F is `0009 (working name, confirm when Stage F starts)`"). The number is not owner-confirmed. `0007` and `0008` are now taken on this commit by `api/migrations/versions/0007_grants_hardening.py` and `0008_db_composite_fks.py`, so the proposal `0007_stage_f_validation` cannot be used. No revision named `0006_stage_f_validation` is cited in this file.
+- **Stage F migration name.** This file proposes `0007_stage_f_validation` (lines 63 and 109). Line 130 gave the working name `0009`, which matched `docs/decisions.md` (29 Dec row, line 109: "F is `0009 (working name, confirm when Stage F starts)`"). Owner-level, provisional decision: Stage F is `0010_stage_f_validation`; the membership DELETE grant is `0009_membership_delete_grant`. `0007` and `0008` are taken on this commit by `api/migrations/versions/0007_grants_hardening.py` and `0008_db_composite_fks.py`, so `0007_stage_f_validation` cannot be used. decisions.md lines 108 to 110 still need a new entry. No revision named `0006_stage_f_validation` is cited in this file.
 - **"0006b".** This is a label for the migration chain, not a migration file. The branch names `agent/dev-02/e-migration-0006b` and `lead/migration-chain-0006b` are kept because they are real refs (see `status.md`).
 - **Line 130** says "No `0007` or `0008` revision exists on any local branch". That was true on 29 Dec at the time of writing. It does not hold for this commit, where `0007` and `0008` are on the branch (see above).
