@@ -29,7 +29,7 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
-from sqlalchemy import Engine, insert, select, text
+from sqlalchemy import Connection, Engine, insert, select, text
 from sqlalchemy.exc import IntegrityError
 
 from app.auth.identity import Identity
@@ -170,27 +170,37 @@ def _refuse(engine: Engine, project: dict[str, Any], request_id: uuid.UUID, item
 
 
 @contextmanager
+def _null_run_transaction(owner_engine: Engine) -> Iterator[Connection]:
+    """An owner transaction in which observed_run_id may be NULL (the column is NOT NULL, so it is dropped here).
+
+    Everything done through the yielded connection is rolled back at the end. A reference row is append-only, so a
+    row that points at a NULL item is never committed and never deleted; the test leaves nothing behind.
+    """
+    conn = owner_engine.connect()
+    transaction = conn.begin()
+    try:
+        conn.execute(text("ALTER TABLE inventory_items ALTER COLUMN observed_run_id DROP NOT NULL"))
+        yield conn
+    finally:
+        transaction.rollback()
+        conn.close()
+
+
+@contextmanager
 def _without_observed_run_column(owner_engine: Engine) -> Iterator[None]:
-    """observed_run_id is NOT NULL on inventory_items, so a NULL item needs the constraint dropped for the test."""
+    """Committed variant, for a test whose NULL item is refused and so has no reference row (the HTTP test)."""
     with owner_engine.begin() as conn:
         conn.execute(text("ALTER TABLE inventory_items ALTER COLUMN observed_run_id DROP NOT NULL"))
     try:
         yield
     finally:
         with owner_engine.begin() as conn:
-            # A configuration-only reference of such an item keeps it referenced; the owner removes the test rows first.
-            conn.execute(
-                text(
-                    "DELETE FROM request_inventory_refs WHERE item_id IN "
-                    "(SELECT id FROM inventory_items WHERE observed_run_id IS NULL)"
-                )
-            )
             conn.execute(text("DELETE FROM inventory_items WHERE observed_run_id IS NULL"))
             conn.execute(text("ALTER TABLE inventory_items ALTER COLUMN observed_run_id SET NOT NULL"))
 
 
 def _null_run_item(
-    owner_engine: Engine,
+    conn: Connection,
     project: dict[str, Any],
     target: dict[str, Any],
     deployment: str,
@@ -199,28 +209,33 @@ def _null_run_item(
     terraform_address: str | None = None,
     source_revision: str | None = None,
 ) -> uuid.UUID:
-    """A managed item with no observed run. Only usable inside _without_observed_run_column."""
-    with owner_engine.begin() as conn:
-        item_id = conn.execute(
-            insert(inventory_items)
-            .values(
-                project_id=project["id"],
-                target_id=target["id"],
-                account_ref="ref-d7",
-                region="us-east-1",
-                resource_type="subnet",
-                identifier=f"subnet-{uid()}",
-                source_status="ok",
-                deployment_status=deployment,
-                ownership_status="managed",
-                stack=stack,
-                terraform_address=terraform_address,
-                source_revision=source_revision,
-                observed_run_id=None,
-            )
-            .returning(inventory_items.c.id)
-        ).scalar_one()
+    """A managed item with no observed run. Only usable inside _null_run_transaction or _without_observed_run_column."""
+    item_id = conn.execute(
+        insert(inventory_items)
+        .values(
+            project_id=project["id"],
+            target_id=target["id"],
+            account_ref="ref-d7",
+            region="us-east-1",
+            resource_type="subnet",
+            identifier=f"subnet-{uid()}",
+            source_status="ok",
+            deployment_status=deployment,
+            ownership_status="managed",
+            stack=stack,
+            terraform_address=terraform_address,
+            source_revision=source_revision,
+            observed_run_id=None,
+        )
+        .returning(inventory_items.c.id)
+    ).scalar_one()
     return uuid.UUID(str(item_id))
+
+
+def _refuse_on(conn: Connection, project: dict[str, Any], request_id: uuid.UUID, item_id: uuid.UUID) -> str:
+    with pytest.raises(ModifyReferenceError) as refused:
+        record_modify_reference(conn, project["id"], request_id, item_id)
+    return refused.value.code
 
 
 # --- T-D7-01: an item of another project, another target or unknown is refused the same way ------------------------
@@ -462,9 +477,9 @@ def test_T_D7_05_a_config_only_change_needs_no_observed_run(app_engine: Engine, 
     with app_engine.begin() as conn:
         request_id = _modify_request(conn, project, target, user)
     _stack(app_engine, project, target)
-    with _without_observed_run_column(owner_engine):
+    with _null_run_transaction(owner_engine) as conn:
         item = _null_run_item(
-            owner_engine,
+            conn,
             project,
             target,
             "not_deployed",
@@ -472,9 +487,14 @@ def test_T_D7_05_a_config_only_change_needs_no_observed_run(app_engine: Engine, 
             terraform_address="aws_subnet.web",
             source_revision=REVISION,
         )
-        with app_engine.begin() as conn:
-            stored = record_modify_reference(conn, project["id"], request_id, item)
-    assert (stored.reference_mode, stored.observed_run_id, stored.source_revision) == ("config_only", None, REVISION)
+        stored = record_modify_reference(conn, project["id"], request_id, item)
+        assert (stored.reference_mode, stored.observed_run_id, stored.source_revision) == (
+            "config_only",
+            None,
+            REVISION,
+        )
+    # The transaction is rolled back: the reference row is not committed.
+    assert _refs_for(app_engine, request_id) == []
 
 
 @pytest.mark.parametrize(
@@ -539,9 +559,9 @@ def test_T_D7_06_a_deployed_item_without_an_observed_run_is_refused_with_a_code(
     user = make_user(app_engine, project, "requester")
     with app_engine.begin() as conn:
         request_id = _modify_request(conn, project, target, user)
-    with _without_observed_run_column(owner_engine):
-        item = _null_run_item(owner_engine, project, target, "deployed")
-        assert _refuse(app_engine, project, request_id, item) == "no_observed_run"
+    with _null_run_transaction(owner_engine) as conn:
+        item = _null_run_item(conn, project, target, "deployed")
+        assert _refuse_on(conn, project, request_id, item) == "no_observed_run"
     assert _refs_for(app_engine, request_id) == []
 
 

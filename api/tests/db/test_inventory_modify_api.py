@@ -240,7 +240,8 @@ def test_T_D7_06_http_item_without_an_observed_run_is_a_conflict(
     before = _request_count(app_engine, project)
 
     with _without_observed_run_column(owner_engine):
-        item = _null_run_item(owner_engine, {"id": project["project_id"]}, target, "deployed")
+        with owner_engine.begin() as seed:  # committed before the request, so the API can see the item
+            item = _null_run_item(seed, {"id": project["project_id"]}, target, "deployed")
         with _client(tmp_path, app_engine, project["login"]) as client:
             response = client.post(
                 URL_TEMPLATE.format(slug=project["slug"]), json=_modify_body(item), headers=_headers("d7n")
