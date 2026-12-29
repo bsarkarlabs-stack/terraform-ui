@@ -23,6 +23,7 @@ from app.routers import (
     instance_types_api,
     inventory_api,
     me_api,
+    owner_config_api,
     platform_api,
     project_admin_api,
     projects_api,
@@ -128,6 +129,7 @@ def create_app(
     # The work folder holds disposable clones and diff files. Only the diff endpoint reads it (C5-4).
     app.state.work_root = cfg.work_dir
     app.include_router(me_api.router)
+    app.include_router(owner_config_api.router)
     app.include_router(subnets.router)
     app.include_router(catalog.router)
     app.include_router(projects_api.router)
