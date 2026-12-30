@@ -3,7 +3,7 @@
 // Submits a create request to the platform API (C4-1, C4-2). Server-only: the browser sends the form values here,
 // and this action checks them against the catalog form before the API is called.
 import { createRequest } from "@/lib/api/requests";
-import { ITEM_NOT_AVAILABLE, createRequestBody, itemRefusalMessage } from "@/lib/change-payload";
+import { ITEM_NOT_AVAILABLE, changeFields, createRequestBody, itemRefusalMessage } from "@/lib/change-payload";
 import { MODIFY_NEEDS_ITEM_MESSAGE, referenceMatches } from "@/lib/change-reference";
 import { fetchResourceForm } from "@/lib/catalog-api";
 import { summaryError } from "@/lib/network-submit";
@@ -47,12 +47,12 @@ export async function submitChange(input: ChangeInput): Promise<ChangeResult> {
   const summaryProblem = summaryError(summary);
   if (summaryProblem) fields.summary = summaryProblem;
 
-  // Only the fields the catalog form defines are sent. Anything else in the input is ignored.
+  // Only the fields the form defines for this operation are sent. Anything else in the input is ignored.
   const form = await fetchResourceForm(input.resourceType);
   if (!form.ok) return fail("The resource type could not be checked. Try again in a moment.");
 
   const configuration: Record<string, string | number | boolean> = {};
-  for (const field of form.data.fields) {
+  for (const field of changeFields(input.resourceType, input.operation, form.data.fields)) {
     const raw = input.values[field.name];
     if (field.kind === "bool") {
       configuration[field.name] = raw === true;

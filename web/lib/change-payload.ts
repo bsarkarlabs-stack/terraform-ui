@@ -2,6 +2,49 @@
 // A modify request must name an inventory item of the target (D.7, D7-1). The API refuses a modify without one
 // (MODIFY_NEEDS_ITEM), so no body is built for it: the caller refuses it first and the API is never called.
 import type { CreateRequestIn } from "./api/types";
+import type { FormField } from "./catalog-api";
+import type { SelectorKind } from "./selector-fields";
+
+// A field of the change form. options is a fixed list of values. selector names the inventory selector of a field that
+// selectorKindFor does not know by name.
+export type ChangeField = FormField & { options?: readonly string[]; selector?: SelectorKind };
+
+// The rule fields of a security group (SECURITY_GROUP_FIELDS in api/app/services/resource_rules.py). The API refuses a
+// configuration with any other key, so the provider's own arguments (name, description) cannot carry a modify.
+const SECURITY_GROUP_FIELDS: readonly ChangeField[] = [
+  { name: "vpc_id", kind: "text", required: true, description: "The VPC of the group." },
+  { name: "group_name", kind: "text", required: true, description: "The name of the group." },
+  { name: "direction", kind: "text", required: true, description: "Inbound or outbound.", options: ["ingress", "egress"] },
+  { name: "protocol", kind: "text", required: true, description: "The protocol of the rule.", options: ["tcp", "udp", "icmp", "all"] },
+  { name: "from_port", kind: "number", required: false, description: "First port. For tcp and udp only." },
+  { name: "to_port", kind: "number", required: false, description: "Last port. For tcp and udp only." },
+  { name: "cidr", kind: "text", required: false, description: "The CIDR range. Give this or a security group, not both." },
+  {
+    name: "source_group_id",
+    kind: "text",
+    required: false,
+    description: "A security group of the same VPC, in place of a CIDR range.",
+    selector: "security_group",
+  },
+  {
+    name: "affected_consumers",
+    kind: "text",
+    required: true,
+    description: "The applications or resources this rule affects. The group may be shared.",
+  },
+];
+
+// The fields the change form shows and sends. A create uses the catalog fields. A modify changes a resource that already
+// has its values, so no catalog field is required: an empty one is left out, and the API checks what is sent.
+export function changeFields(
+  resourceType: string,
+  operation: "create" | "modify",
+  catalogFields: readonly FormField[],
+): readonly ChangeField[] {
+  if (operation === "create") return catalogFields;
+  if (resourceType === "aws_security_group") return SECURITY_GROUP_FIELDS;
+  return catalogFields.map((field) => ({ ...field, required: false }));
+}
 
 export type ChangeDraft = {
   targetKey: string;

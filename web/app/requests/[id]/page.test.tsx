@@ -81,7 +81,7 @@ function activeAgent(name: string): Record<string, unknown> {
     session_id: "s-1",
     execution_mode: "manual_ide",
     session_status: "active",
-    status_label: "active",
+    status_label: "connected",
     source: "cursor_manual",
     last_heartbeat_at: "2026-12-29T10:00:00Z",
     heartbeat_fresh: true,

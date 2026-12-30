@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/api/client", async () => await import("./api/client"));
+vi.mock("@/lib/live-events", async () => await import("./live-events"));
+vi.mock("@/lib/project-session", async () => await import("./project-session"));
+
+import { GET } from "../app/api/events/route";
 import {
   HANDLED_ID_LIMIT,
   LIVE_EVENT_TYPES,
@@ -89,6 +95,81 @@ describe("streamUrl (missed events are replayed by id)", () => {
 
   it("passes the last handled id so the API replays what the page missed", () => {
     expect(streamUrl("proj-demo", 42)).toBe("/api/events?project=proj-demo&last_event_id=42");
+  });
+});
+
+describe("streamUrl with no project in the page URL (C02)", () => {
+  it("names no project, so the proxy uses the default one", () => {
+    expect(streamUrl(null, 0)).toBe("/api/events");
+    expect(streamUrl(null, 42)).toBe("/api/events?last_event_id=42");
+  });
+});
+
+// The proxy route, with the platform API faked at the HTTP layer.
+describe("the /api/events proxy (C02)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  type Call = { url: string; headers: Record<string, string> };
+
+  function fakeApi(projects: { slug: string }[] | "unreachable", streamStatus = 200): Call[] {
+    const calls: Call[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init: RequestInit) => {
+        calls.push({ url: String(input), headers: init.headers as Record<string, string> });
+        if (projects === "unreachable") throw new TypeError("fetch failed");
+        if (String(input).endsWith("/api/v1/projects")) return new Response(JSON.stringify(projects));
+        return new Response("id: 1\n\n", { status: streamStatus });
+      }),
+    );
+    return calls;
+  }
+  const get = (query: string, headers?: HeadersInit) =>
+    GET(new Request(`http://localhost/api/events${query}`, { headers }));
+  const streamed = (calls: Call[]) => calls.filter((call) => call.url.endsWith("/events/stream"));
+
+  it.each(["", "?project="])("streams the project the page shows by default for %j", async (query) => {
+    const calls = fakeApi([{ slug: "alpha" }, { slug: "beta" }]);
+    expect((await get(query)).status).toBe(200);
+    expect(streamed(calls)).toHaveLength(1);
+    expect(streamed(calls)[0].url).toContain("/projects/alpha/events/stream");
+  });
+
+  it("streams only the named project, and never falls back to the default one", async () => {
+    const calls = fakeApi([{ slug: "alpha" }], 404);
+    const response = await get("?project=private");
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe("");
+    expect(calls.map((call) => call.url).join()).not.toContain("alpha");
+  });
+
+  it("answers 404 when the caller has no project, and opens no stream", async () => {
+    const calls = fakeApi([]);
+    expect((await get("")).status).toBe(404);
+    expect(streamed(calls)).toEqual([]);
+  });
+
+  it("refuses a malformed project without calling the API", async () => {
+    const calls = fakeApi([{ slug: "alpha" }]);
+    expect((await get("?project=..%2Fx")).status).toBe(400);
+    expect(calls).toEqual([]);
+  });
+
+  it("forwards a numeric cursor from the header or the query, and nothing else", async () => {
+    const calls = fakeApi([{ slug: "alpha" }]);
+    await get("?project=alpha&last_event_id=42");
+    await get("?project=alpha&last_event_id=42", { "last-event-id": "50" });
+    await get("?project=alpha&last_event_id=1e3");
+    expect(calls.map((call) => call.headers["last-event-id"])).toEqual(["42", "50", undefined]);
+  });
+
+  it("answers every retry of an outage with a readable 503", async () => {
+    fakeApi("unreachable");
+    for (const query of ["?project=alpha", "?project=alpha", ""]) {
+      const response = await get(query);
+      expect(response.status).toBe(503);
+      expect(await response.text()).toBe("The live update service is not reachable.");
+    }
   });
 });
 

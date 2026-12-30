@@ -75,10 +75,33 @@ export function decideAfterError(readyState: number, attempt: number): ErrorDeci
   return { kind: "wait" };
 }
 
+// The proxy's answers that a retry cannot change: a malformed project, no identity, no read access, and no such project
+// for this caller (also a caller with no project at all). Anything else is an outage.
+const REFUSED_STATUS: ReadonlySet<number> = new Set([400, 401, 403, 404]);
+const ASK_TIMEOUT_MS = 10_000;
+
+// Asks the proxy why a stream was closed, because EventSource does not show the status. Only the status is used: a
+// stream that opens here is closed again at once.
+export async function streamIsRefused(url: string, signal: AbortSignal): Promise<boolean> {
+  try {
+    const response = await fetch(url, {
+      cache: "no-store",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(ASK_TIMEOUT_MS)]),
+    });
+    response.body?.cancel().catch(() => undefined);
+    return REFUSED_STATUS.has(response.status);
+  } catch {
+    return false; // not reachable: an outage
+  }
+}
+
 // The stream URL for a project. A new EventSource does not send Last-Event-ID, so the last handled id is passed in
 // the query and the proxy forwards it. The API then replays every event after that id, so nothing is lost.
-export function streamUrl(slug: string, lastEventId: number): string {
-  const params = new URLSearchParams({ project: slug });
+// With no project in the page URL the slug is null, and the proxy uses the default project the page shows.
+export function streamUrl(slug: string | null, lastEventId: number): string {
+  const params = new URLSearchParams();
+  if (slug) params.set("project", slug);
   if (lastEventId > 0) params.set("last_event_id", String(lastEventId));
-  return `/api/events?${params.toString()}`;
+  const query = params.toString();
+  return query ? `/api/events?${query}` : "/api/events";
 }

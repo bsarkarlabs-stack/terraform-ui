@@ -3,7 +3,7 @@ import { ForbiddenState, UnknownOrForbidden } from "@/components/ApiStates";
 import { ChoiceGate } from "@/components/ChoiceGate";
 import { NewChangeForm } from "@/components/NewChangeForm";
 import { EmptyState, ErrorState, PageHeader } from "@/components/ui";
-import { listInventory, listSelector, type SelectorOption } from "@/lib/api/inventory";
+import { listInventory, listSelector } from "@/lib/api/inventory";
 import { listTargets } from "@/lib/api/projects";
 import { fetchCatalog, fetchResourceForm } from "@/lib/catalog-api";
 import { catalogHref } from "@/lib/catalog-view";
@@ -17,6 +17,8 @@ import {
   type SelectorKind,
 } from "@/lib/selector-fields";
 import type { SelectorValues } from "@/components/NewChangeForm";
+import { listVpcs } from "../../../lib/api/subnets";
+import { changeFields } from "../../../lib/change-payload";
 
 // operation=modify with item=<inventory item id> starts a modify request from an inventory row (D.10-3).
 type SearchParams = Promise<{
@@ -71,19 +73,30 @@ async function NewChangeContent({ searchParams }: { searchParams: SearchParams }
   const form = resourceType ? await fetchResourceForm(resourceType.resource_type) : null;
   const formReady = form && form.ok && target && resourceType ? form.data : null;
 
-  // Selectors replace typed IDs where a selector exists (D.10-3). Values come from the API's inventory only.
-  const kinds = formReady
-    ? [...new Set(formReady.fields.map((f) => selectorKindFor(f.name)).filter((k): k is SelectorKind => k !== null))]
+  // Selectors replace typed IDs where a selector exists (D.10-3). Values come from the API's inventory only. The form
+  // switches between create and modify in the browser, so the selectors of both are loaded.
+  const shownFields = formReady
+    ? (["create", "modify"] as const).flatMap((op) => changeFields(formReady.resource_type, op, formReady.fields))
     : [];
-  const selectorResults = target
-    ? await Promise.all(kinds.map((kind) => listSelector(slug, target.key, kind)))
-    : [];
+  const kinds = [
+    ...new Set(shownFields.map((f) => f.selector ?? selectorKindFor(f.name)).filter((k): k is SelectorKind => k !== null)),
+  ];
+  // A subnet or security group is checked against the target's VPC list, so its VPC is chosen from that same list.
+  const usesVpcList = resourceType !== undefined && OWN_FORM_TYPES.includes(resourceType.resource_type);
   const selectors: SelectorValues = {};
-  kinds.forEach((kind, index) => {
-    const result = selectorResults[index];
-    const options: SelectorOption[] | null = result?.ok ? result.data.options : null;
-    selectors[kind] = options;
-  });
+  if (target) {
+    await Promise.all(
+      kinds.map(async (kind) => {
+        if (kind === "vpc" && usesVpcList) {
+          const vpcs = await listVpcs(slug, target.key);
+          selectors[kind] = vpcs.ok ? vpcs.data.map((v) => ({ id: v.id, value: v.id, label: `${v.name} (${v.cidr})` })) : null;
+          return;
+        }
+        const result = await listSelector(slug, target.key, kind);
+        selectors[kind] = result.ok ? result.data.options : null;
+      }),
+    );
+  }
 
   // The modify selector lists the inventory items the portal shows as managed, computed on the server (D.10-3).
   const inventoryType = resourceType ? inventoryTypeFor(resourceType.resource_type) : null;

@@ -8,8 +8,15 @@ vi.mock("@/lib/change-reference", async () => await import("../../../lib/change-
 vi.mock("@/lib/network-submit", async () => await import("../../../lib/network-submit"));
 vi.mock("@/lib/refusal", async () => await import("../../../lib/refusal"));
 vi.mock("@/lib/project-session", () => ({ projectQuery: (slug: string) => `project=${slug}` }));
+// The form fields the catalog policy gives each type (api/app/registry/catalog_policy.py).
+const text = (name: string, required = false) => ({ name, kind: "text", required });
+const FIELDS: Record<string, unknown[]> = {
+  aws_instance: [text("ami")],
+  aws_subnet: [text("availability_zone"), text("cidr_block"), text("vpc_id", true)],
+  aws_security_group: [text("description"), text("name"), text("vpc_id")],
+};
 vi.mock("@/lib/catalog-api", () => ({
-  fetchResourceForm: async () => ({ ok: true, data: { fields: [{ name: "ami", kind: "text", required: false }] } }),
+  fetchResourceForm: async (type: string) => ({ ok: true, data: { fields: FIELDS[type] } }),
 }));
 
 import { submitChange } from "./actions";
@@ -31,6 +38,112 @@ function answer(status: number, body: unknown) {
 }
 
 afterEach(() => vi.restoreAllMocks());
+
+describe("submitChange modify (C02)", () => {
+  const ITEM = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const modify = { ...input, operation: "modify" as const, existingItemId: ITEM };
+
+  async function sent(change: Parameters<typeof submitChange>[0]) {
+    const spy = answer(201, { code: "req-0001" });
+    const result = await submitChange(change);
+    expect(result).toEqual({ ok: true, href: "/requests/req-0001?project=alpha" });
+    expect(spy).toHaveBeenCalledTimes(1);
+    return JSON.parse(String(spy.mock.calls[0][1]?.body));
+  }
+
+  it("sends a security group port change with the API's rule fields only", async () => {
+    const body = await sent({
+      ...modify,
+      resourceType: "aws_security_group",
+      resourceReference: "aws_security_group.web",
+      values: {
+        name: "not a rule field",
+        vpc_id: "vpc-mock-01",
+        group_name: "app-web",
+        direction: "ingress",
+        protocol: "tcp",
+        from_port: "443",
+        to_port: "443",
+        cidr: "10.10.0.0/16",
+        source_group_id: "",
+        affected_consumers: "web service",
+      },
+    });
+    expect(body).toMatchObject({ operation: "modify", existing_item_id: ITEM });
+    expect(body.configuration).toEqual({
+      resource_reference: "aws_security_group.web",
+      vpc_id: "vpc-mock-01",
+      group_name: "app-web",
+      direction: "ingress",
+      protocol: "tcp",
+      from_port: 443,
+      to_port: 443,
+      cidr: "10.10.0.0/16",
+      affected_consumers: "web service",
+    });
+  });
+
+  it("sends a subnet modify that changes only the CIDR", async () => {
+    const body = await sent({
+      ...modify,
+      resourceType: "aws_subnet",
+      resourceReference: "aws_subnet.app",
+      values: { cidr_block: "10.10.50.0/24", vpc_id: "" },
+    });
+    expect(body.configuration).toEqual({ resource_reference: "aws_subnet.app", cidr_block: "10.10.50.0/24" });
+  });
+
+  it("still requires the VPC on a subnet create", async () => {
+    const spy = answer(201, {});
+    const result = await submitChange({ ...input, resourceType: "aws_subnet", values: { cidr_block: "10.10.50.0/24" } });
+    expect(result).toMatchObject({ ok: false, fields: { vpc_id: "This field is required." } });
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("refuses a security group modify that left a required field empty, and does not call the API", async () => {
+    const spy = answer(201, {});
+    const result = await submitChange({
+      ...modify,
+      resourceType: "aws_security_group",
+      resourceReference: "aws_security_group.web",
+      values: {
+        vpc_id: "vpc-mock-01",
+        group_name: "",
+        direction: "ingress",
+        protocol: "tcp",
+        from_port: "443",
+        to_port: "443",
+        cidr: "10.10.0.0/16",
+        affected_consumers: "web service",
+      },
+    });
+    expect(result).toMatchObject({ ok: false, fields: { group_name: "This field is required." } });
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("shows a VPC that is not on the target on the vpc field", async () => {
+    answer(400, { detail: "configuration refused: vpc_id: VPC not found for this target." });
+    const result = await submitChange({
+      ...modify,
+      resourceType: "aws_security_group",
+      resourceReference: "aws_security_group.web",
+      values: {
+        vpc_id: "vpc-missing",
+        group_name: "app-web",
+        direction: "ingress",
+        protocol: "tcp",
+        from_port: "443",
+        to_port: "443",
+        cidr: "10.10.0.0/16",
+        affected_consumers: "web service",
+      },
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      fields: { vpc_id: "VPC not found for this target." },
+    });
+  });
+});
 
 describe("submitChange refusals (C01)", () => {
   it("shows the reason of a secret-looking summary on the summary field", async () => {

@@ -101,7 +101,7 @@ export type AuditOut = {
 
 // One agent session (GET /agents and GET /agents/history, developer-02, 7d96be3). session_id is the session's id, not
 // a credential. session_status is the stored status (active, lost, closed). status_label is what the page shows.
-export type AgentStatusLabel = "active" | "disconnected" | "ended";
+export type AgentStatusLabel = "connected" | "busy" | "background_not_configured" | "disconnected" | "ended";
 
 // Where a session came from, set by the API at registration (A9, C9-4). Only simulated_agent is labelled on the page.
 export type AgentSource = "dashboard" | "cursor_manual" | "simulated_agent";

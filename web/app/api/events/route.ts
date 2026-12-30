@@ -3,15 +3,26 @@
 // same 404 here. Nothing is cached, and the upstream connection closes when the browser goes away.
 import { API_BASE } from "@/lib/api/client";
 import { SLUG_PATTERN } from "@/lib/live-events";
+import { resolveProject } from "@/lib/project-session";
 
-const UNAVAILABLE = new Response("The live update service is not reachable.", {
-  status: 503,
-  headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
-});
+// A new Response for each answer: a body can be read only once, and an outage makes the page ask again and again.
+function unavailable(): Response {
+  return new Response("The live update service is not reachable.", {
+    status: 503,
+    headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+  });
+}
 
 export async function GET(request: Request): Promise<Response> {
   const url = new URL(request.url);
-  const slug = url.searchParams.get("project") ?? "";
+  let slug = url.searchParams.get("project") ?? "";
+  if (slug === "") {
+    // A page opened without a project shows the caller's default project, so its stream is that project's stream.
+    const resolved = await resolveProject(undefined);
+    if (resolved.kind === "unavailable") return unavailable();
+    if (resolved.kind !== "ok") return new Response(null, { status: 404, headers: { "cache-control": "no-store" } });
+    slug = resolved.project.slug;
+  }
   if (!SLUG_PATTERN.test(slug)) {
     return new Response("Choose a project first.", {
       status: 400,
@@ -33,7 +44,7 @@ export async function GET(request: Request): Promise<Response> {
       signal: request.signal,
     });
   } catch {
-    return UNAVAILABLE;
+    return unavailable();
   }
   if (!upstream.ok || !upstream.body) {
     // Pass the refusal through as a status only. The API's text is not sent to the browser.

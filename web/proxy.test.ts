@@ -19,7 +19,10 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
-function fakeApi(projects: { slug: string }[] | "unreachable" = PROJECTS): { calls: FetchCall[] } {
+function fakeApi(
+  projects: { slug: string }[] | "unreachable" = PROJECTS,
+  projectStatus: Record<string, number> = {},
+): { calls: FetchCall[] } {
   const calls: FetchCall[] = [];
   vi.stubGlobal(
     "fetch",
@@ -28,10 +31,18 @@ function fakeApi(projects: { slug: string }[] | "unreachable" = PROJECTS): { cal
       calls.push(url);
       if (projects === "unreachable") throw new TypeError("fetch failed");
       if (url.endsWith("/api/v1/projects")) return json(projects);
-      const match = /\/api\/v1\/projects\/([^/]+)\/requests\/([^/?]+)$/.exec(url);
-      if (match) {
-        const [, slug, code] = match;
+      const requestMatch = /\/api\/v1\/projects\/([^/]+)\/requests\/([^/?]+)$/.exec(url);
+      if (requestMatch) {
+        const [, slug, code] = requestMatch;
         return REQUESTS[slug]?.includes(code) ? json({ code }) : json({ detail: "Not found" }, 404);
+      }
+      const projectMatch = /\/api\/v1\/projects\/([^/?]+)$/.exec(url);
+      if (projectMatch) {
+        const slug = decodeURIComponent(projectMatch[1]);
+        const override = projectStatus[slug];
+        if (override !== undefined) return json({ detail: "refused" }, override);
+        const known = Array.isArray(projects) && projects.some((project) => project.slug === slug);
+        return known ? json({ slug }) : json({ detail: "Not found" }, 404);
       }
       return json({ detail: "Not found" }, 404);
     }),
@@ -166,6 +177,31 @@ describe("not-found routes render the app's styled not-found page (DEF-07)", () 
     expect(notFoundRewrite(response)).toBe(true);
     expect(response.headers.get("content-type")).toBeNull();
     expect(renderedNotFound()).toContain("Page not found");
+  });
+
+  it("lets a known project page and its settings page through", async () => {
+    fakeApi();
+    expect(passedThrough(await visit("/projects/alpha"))).toBe(true);
+    expect(passedThrough(await visit("/projects/alpha/settings"))).toBe(true);
+  });
+
+  it("answers a forbidden project, and its settings, with the same 404 as an unknown project", async () => {
+    fakeApi(PROJECTS, { alpha: 403 });
+    expect(notFoundRewrite(await visit("/projects/alpha"))).toBe(true);
+    expect(notFoundRewrite(await visit("/projects/alpha/settings"))).toBe(true);
+  });
+
+  it("lets the project page show its own message when the API answers 401 or cannot be reached", async () => {
+    fakeApi(PROJECTS, { alpha: 401 });
+    expect(passedThrough(await visit("/projects/alpha"))).toBe(true);
+    fakeApi("unreachable");
+    expect(passedThrough(await visit("/projects/alpha"))).toBe(true);
+  });
+
+  it("does not treat the create-project page as a project id", async () => {
+    const { calls } = fakeApi();
+    expect(passedThrough(await visit("/projects/new"))).toBe(true);
+    expect(calls).toEqual([]);
   });
 
   it("answers an unknown request with a project query with the app's not-found page inside the layout", async () => {

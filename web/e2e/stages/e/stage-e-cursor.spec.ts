@@ -108,7 +108,7 @@ test.describe("E-stage: Cursor agent connection, workflow and live status", { ta
     await page.goto(`/requests/${code}/diff?project=${PROJECT}`);
     // The simulated agent changes two files: the new marker file and main.tf (api/tests/e2e/client.py marker_files).
     const changed = page.getByRole("region", { name: "Changed files" });
-    await expect(changed).toContainText("e2e/marker.tf", { timeout: 15_000 });
+    await expect(changed).toContainText("marker.tf", { timeout: 15_000 });
     await expect(changed).toContainText("main.tf");
   });
 

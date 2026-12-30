@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { failureFor } from "./api/client";
 import {
@@ -5,6 +7,7 @@ import {
   ITEM_NOT_FOUND_TEXT,
   ITEM_NO_OBSERVED_RUN_TEXT,
   ITEM_REFUSED,
+  changeFields,
   createRequestBody,
   itemRefusalMessage,
   type ChangeDraft,
@@ -72,6 +75,43 @@ describe("modify request body (D.10-3)", () => {
     for (const message of [ITEM_NOT_AVAILABLE, ITEM_REFUSED]) {
       expect(message).not.toMatch(/inventory item|request's target|arn:|\d{12}/i);
     }
+  });
+});
+
+// C02: the fields a change form shows and sends.
+describe("change form fields (C02)", () => {
+  const CATALOG = [
+    { name: "vpc_id", kind: "text" as const, required: true, description: "" },
+    { name: "name", kind: "text" as const, required: false, description: "" },
+  ];
+
+  // SECURITY_GROUP_FIELDS in api/app/services/resource_rules.py: any other key is refused.
+  function apiGroupFields(): string[] {
+    const source = readFileSync(join(__dirname, "..", "..", "api", "app", "services", "resource_rules.py"), "utf8");
+    const names = ["_GROUP_TEXT", "_GROUP_OPTIONAL_TEXT", "_GROUP_PORTS"].flatMap((constant) => {
+      const tuple = new RegExp(`^${constant} = \\(([^)]*)\\)`, "m").exec(source);
+      if (!tuple) throw new Error(`${constant} not found in resource_rules.py`);
+      return [...tuple[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
+    });
+    return ["vpc_id", ...names];
+  }
+
+  it("offers exactly the API's rule fields for a security group modify", () => {
+    const fields = changeFields("aws_security_group", "modify", CATALOG);
+    expect(fields.map((f) => f.name).sort()).toEqual(apiGroupFields().sort());
+    expect(fields.find((f) => f.name === "source_group_id")?.selector).toBe("security_group");
+  });
+
+  it("requires no catalog field of another type on a modify: the resource already has a value", () => {
+    expect(changeFields("aws_subnet", "modify", CATALOG).map((f) => [f.name, f.required])).toEqual([
+      ["vpc_id", false],
+      ["name", false],
+    ]);
+  });
+
+  it("keeps the catalog fields as they are for a create", () => {
+    expect(changeFields("aws_subnet", "create", CATALOG)).toEqual(CATALOG);
+    expect(changeFields("aws_security_group", "create", CATALOG)).toEqual(CATALOG);
   });
 });
 

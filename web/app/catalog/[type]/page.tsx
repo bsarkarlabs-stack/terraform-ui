@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { ChoiceGate } from "@/components/ChoiceGate";
+import { ForbiddenState, UnknownOrForbidden } from "@/components/ApiStates";
+import { EmptyState, ErrorState } from "@/components/ui";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { ResourceRequestForm, type RequestContext } from "@/components/ResourceRequestForm";
@@ -7,6 +9,7 @@ import { listSelector } from "@/lib/api/inventory";
 import { listTargets } from "@/lib/api/projects";
 import { fetchResourceForm, type ResourceForm as FormDefinition } from "@/lib/catalog-api";
 import { resolveProject } from "@/lib/project-session";
+import { canCreateRequest } from "@/lib/roles";
 import { selectorKindFor, type SelectorKind } from "@/lib/selector-fields";
 
 type SearchParams = Promise<{ project?: string; target?: string }>;
@@ -78,7 +81,21 @@ async function ResourceForm({
   }
 
   const form = result.data;
-  const request = await requestContext(await searchParams, form);
+  const search = await searchParams;
+  const resolved = await resolveProject(search.project);
+  // Same order as /requests/new: unreachable API, unknown project, no project, then the role check, then the form.
+  if (resolved.kind === "unavailable") {
+    return <ErrorState title="The platform API is not reachable. Try again in a moment." />;
+  }
+  if (resolved.kind === "unknown") return <UnknownOrForbidden id={resolved.id} />;
+  if (resolved.kind === "none") {
+    return <EmptyState title="You are not in any project yet">Ask a project admin to add you.</EmptyState>;
+  }
+  // Viewers and auditors can reach this URL directly. They get the forbidden state, not a form that cannot be sent.
+  if (!canCreateRequest(resolved.project.role)) {
+    return <ForbiddenState what="create a change request" />;
+  }
+  const request = await requestContext(search, form);
   const body = (
     <>
       <div className="notice warn" role="note">

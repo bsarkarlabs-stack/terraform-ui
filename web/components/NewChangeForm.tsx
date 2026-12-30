@@ -9,14 +9,17 @@ import { OperationChoice } from "@/components/OperationChoice";
 import { submitChange } from "@/app/requests/new/actions";
 import type { FormField, ResourceForm } from "@/lib/catalog-api";
 import type { SelectorOption } from "@/lib/api/inventory";
+import { changeFields } from "@/lib/change-payload";
 import { OWNERSHIP_LABELS, labelOf } from "@/lib/inventory-view";
 import { selectorKindFor, type ModifyChoice, type SelectorKind } from "@/lib/selector-fields";
 import { newIdempotencyKey } from "@/components/idempotency-key";
 
 type Values = Record<string, string | boolean>;
 
-// Selector values for the fields that have one. null means the values could not be loaded.
-export type SelectorValues = Partial<Record<SelectorKind, SelectorOption[] | null>>;
+// Selector values for the fields that have one. null means the values could not be loaded. The target's VPC list
+// (GET /targets/{key}/vpcs) carries no ownership, so none is shown for it.
+type Choice = Omit<SelectorOption, "ownership_status"> & { ownership_status?: string };
+export type SelectorValues = Partial<Record<SelectorKind, Choice[] | null>>;
 
 function initialValues(fields: FormField[]): Values {
   const values: Values = {};
@@ -201,12 +204,12 @@ export function NewChangeForm({
         </>
       )}
 
-      {form.fields.map((field) => {
+      {changeFields(form.resource_type, operation, form.fields).map((field) => {
         const id = `field-${field.name}`;
         const errorId = `${id}-error`;
         const message = errors[field.name];
         // A field with a selector takes its value from the inventory only (D.10-3). No typed input is shown for it.
-        const kind = field.kind === "bool" ? null : selectorKindFor(field.name);
+        const kind = field.kind === "bool" ? null : (field.selector ?? selectorKindFor(field.name));
         const choices = kind ? (selectors[kind] ?? null) : null;
         return (
           <div className="field" key={field.name}>
@@ -222,6 +225,21 @@ export function NewChangeForm({
                 aria-describedby={`${id}-help`}
                 onChange={(event) => setValue(field.name, event.target.checked)}
               />
+            ) : field.options ? (
+              <select
+                id={id}
+                value={String(values[field.name] ?? "")}
+                aria-invalid={message ? true : undefined}
+                aria-describedby={message ? `${id}-help ${errorId}` : `${id}-help`}
+                onChange={(event) => setValue(field.name, event.target.value)}
+              >
+                <option value="">Choose a value</option>
+                {field.options.map((option) => (
+                  <option key={option} value={option}>
+                    {option}
+                  </option>
+                ))}
+              </select>
             ) : kind ? (
               <select
                 id={id}
@@ -240,7 +258,8 @@ export function NewChangeForm({
                 </option>
                 {(choices ?? []).map((option) => (
                   <option key={option.id} value={option.value}>
-                    {option.label} ({labelOf(OWNERSHIP_LABELS, option.ownership_status)})
+                    {option.label}
+                    {option.ownership_status ? ` (${labelOf(OWNERSHIP_LABELS, option.ownership_status)})` : ""}
                   </option>
                 ))}
               </select>

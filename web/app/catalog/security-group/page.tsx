@@ -1,5 +1,5 @@
 import { Streamed } from "@/components/Streamed";
-import { UnknownOrForbidden } from "@/components/ApiStates";
+import { ForbiddenState, UnknownOrForbidden } from "@/components/ApiStates";
 import { ChoiceGate } from "@/components/ChoiceGate";
 import { SecurityGroupForm } from "@/components/SecurityGroupForm";
 import { EmptyState, ErrorState, PageHeader } from "@/components/ui";
@@ -8,6 +8,7 @@ import { listSecurityGroups } from "@/lib/api/security-groups";
 import { listVpcs } from "@/lib/api/subnets";
 import { pickNetworkTarget } from "@/lib/network-target";
 import { resolveProject } from "@/lib/project-session";
+import { canCreateRequest } from "@/lib/roles";
 
 type SearchParams = Promise<{ project?: string; target?: string }>;
 
@@ -28,6 +29,8 @@ async function Content({ searchParams }: { searchParams: SearchParams }) {
   if (resolved.kind === "none") return <EmptyState title="You are not in any project yet">Ask a project admin to add you.</EmptyState>;
 
   const slug = resolved.project.slug;
+  // Viewers and auditors can reach this URL directly. They get the forbidden state, not a form that cannot be sent.
+  if (!canCreateRequest(resolved.project.role)) return <ForbiddenState what="create a change request" />;
   const targets = await listTargets(slug);
   if (!targets.ok) {
     if (targets.kind === "not_found" || targets.kind === "forbidden") return <UnknownOrForbidden id={slug} />;

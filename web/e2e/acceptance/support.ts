@@ -36,11 +36,14 @@ export function stack(args: string[]): string {
 }
 
 // Runs the simulated agent (MCP client) once and returns its JSON reply.
+// `fail` claims, prints JSON, then waits for one stdin line before marking Failed. execFileSync closes stdin
+// unless `input` is set, so fail would exit 1 with "stdin closed before the go-ahead line".
 export function simulatedAgent(args: string[]): Record<string, unknown> {
   const out = execFileSync(pythonPath(), ["-m", "tests.e2e.simulated_agent", ...args], {
     cwd: API_FOLDER,
     encoding: "utf8",
     timeout: 120_000,
+    ...(args[0] === "fail" ? { input: "\n" } : {}),
   });
   return JSON.parse(out.trim().split("\n").pop() ?? "{}") as Record<string, unknown>;
 }
