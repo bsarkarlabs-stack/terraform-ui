@@ -6,7 +6,7 @@ Every project route goes through require_project, so unauthorized access is deci
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
@@ -14,7 +14,10 @@ from sqlalchemy import select
 
 from app.auth.identity import Identity, current_identity, runtime_engine
 from app.auth.rbac import ProjectContext, require_project, visible_target_ids
-from app.db.schema import audit_events, project_memberships, projects, targets
+from app.db.schema import audit_events, project_memberships, projects, stacks, targets
+
+if TYPE_CHECKING:
+    from app.routers.project_admin_api import StackOut
 
 router = APIRouter(prefix="/api/v1/projects", tags=["projects"])
 
@@ -127,6 +130,43 @@ def list_targets(
         )
         for row in rows
         if visible is None or row.id in visible
+    ]
+
+
+@router.get("/{slug}/stacks")
+def list_stacks(
+    request: Request,
+    ctx: ProjectContext = Depends(require_project("read")),
+) -> list[StackOut]:
+    """Read-only stack list for project members (D-031). Limited to this project. Stacks on a restricted target
+    the caller cannot read are omitted, the same way GET /targets hides that target."""
+    # Imported here: project_admin_api already imports ProjectOut and TargetOut from this module.
+    from app.routers.project_admin_api import StackOut
+
+    engine = runtime_engine(request)
+    with engine.connect() as conn:
+        visible = visible_target_ids(conn, ctx, "read")
+        rows = conn.execute(
+            select(
+                stacks.c.target_id,
+                targets.c.key,
+                stacks.c.source_dir,
+                stacks.c.state_key_ref,
+                stacks.c.status,
+            )
+            .join(targets, targets.c.id == stacks.c.target_id)
+            .where(stacks.c.project_id == ctx.project_id, targets.c.project_id == ctx.project_id)
+            .order_by(targets.c.key, stacks.c.source_dir)
+        ).all()
+    return [
+        StackOut(
+            target_key=row.key,
+            source_dir=row.source_dir,
+            state_key_ref=row.state_key_ref,
+            status=row.status,
+        )
+        for row in rows
+        if visible is None or row.target_id in visible
     ]
 
 

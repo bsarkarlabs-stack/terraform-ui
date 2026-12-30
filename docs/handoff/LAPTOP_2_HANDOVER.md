@@ -13,9 +13,9 @@ secrets, tokens, `.env` values, account IDs or long logs here.
 | I02-A | Completed | Database | NOT RUN | de108f25945b249b5e472b0fa74a0cd721623e04 | 2026-12-30 18:48 IST |
 | I01-A | Completed | Lead (Reliability agent not launched; memory under 2 GB) | NOT RUN | 1e291aaafb70a7b3107186a56e776a2669dcca05 | 2026-12-30 18:55 IST |
 | GRD-1 | Completed | Senior | NOT RUN | 4d391f6d02dc27136d9811e1ee127c2e7a1a9180 | 2026-12-30 18:42 IST |
-| K02 | Active | Backend and Frontend | NOT RUN | - | 2026-12-30 18:58 IST |
+| K02 | Completed | Backend and Frontend | NOT RUN | pending this commit | 2026-12-30 19:05 IST |
 | K03 | Pending | - | - | - | - |
-| PERF-01 | Completed | Lead (Reliability agent not launched; memory under 2 GB) | NOT RUN | pending this commit | 2026-12-30 18:58 IST |
+| PERF-01 | Completed | Lead (Reliability agent not launched; memory under 2 GB) | NOT RUN | 19187e2824bef470b6bafedafa6850463c20160f | 2026-12-30 18:58 IST |
 | I02-B | Pending | - | - | - | - |
 | K04 (wave 3, closed) | Pending | - | - | - | - |
 | K05 (wave 3, closed) | Pending | - | - | - | - |
@@ -36,8 +36,40 @@ Changes needed in a restricted file, scope questions, or blockers.
 
 Add the newest entry at the top. Copy this block.
 
-### PERF-01 · 2026-12-30 18:58 IST
+### K02 · 2026-12-30 19:05 IST
 Code commit:            pending this commit
+Based on:               19187e2824bef470b6bafedafa6850463c20160f
+Developer / QA:         Backend and Frontend / NOT RUN (development only)
+What works now:         A target environment must match its AWS account. A mismatch is 400 on field environment, with no row and no audit. Project members can read GET /api/v1/projects/{slug}/stacks. The target form offers only the selected account environment. Duplicate keys, a wrong target and a missing pair are refused on the form.
+Files changed:          api/app/routers/project_admin_api.py, api/app/routers/projects_api.py, api/app/services/stack_admin.py, api/tests/unit/test_stage_k_03_targets_stacks.py, api/tests/db/test_target_stack_admin.py, web/app/environments/page.tsx, web/components/TargetForms.tsx, web/components/TargetForms.test.tsx, web/lib/target-stack-form.ts, web/lib/target-stack-form.test.ts, web/lib/actions/targets.ts, web/lib/actions/targets.test.ts, web/lib/api/stacks.ts, web/e2e/stages/k/stage-k-onboarding-forms.spec.ts, docs/handoff/LAPTOP_2_HANDOVER.md
+Shared files requested: none
+Migration:              none
+Dependency change:      none
+
+| Condition | Test | Command | Passed / Failed / Skipped / xfail | Exit | PASS, FAIL or NOT RUN |
+|---|---|---|---|---|---|
+| T-K-04 and T-K-05 unit | test_stage_k_03 plus neighbour K admin tests | host pytest | 58 passed | 0 | PASS |
+| K02 form rules and actions | target-stack-form, TargetForms, targets actions | vitest | 100 passed | 0 | PASS |
+| Full web unit | npm test | vitest | 599 passed | 0 | PASS |
+| Types | tsc --noEmit | web tsc | clean | 0 | PASS |
+| Lint | ruff changed API files and eslint | host | clean | 0 | PASS |
+| Full API types | mypy app | host mypy | 112 files | 0 | PASS |
+| T-K-06 and live DB | test_target_stack_admin.py | docker pytest | - | - | NOT RUN |
+| GAP-2 / GAP-3 browser | stage-k-onboarding-forms | playwright | - | - | NOT RUN |
+| Docker / formal QA | - | - | - | - | NOT RUN |
+
+Self-test:              58 pytest, 599 vitest
+Independent QA:         NOT RUN
+Desktop browser:        NOT RUN
+Local Docker check:     NOT RUN
+Feature flag:           none
+Security and regression: stack list uses require_project read; other project and unknown project stay 404
+Simulated parts:        unit FakeEngine for T-K-04
+Known defects:          StackIn has no dependency field, so a cyclic dependency cannot be entered on the form. The M8 browser case still selects production, which a uat account no longer lists, so it stays fixme.
+Not run, with reason:   Docker, database pytest, Playwright, browser, formal QA — Laptop 1
+
+### PERF-01 · 2026-12-30 18:58 IST
+Code commit:            19187e2824bef470b6bafedafa6850463c20160f
 Based on:               1e291aaafb70a7b3107186a56e776a2669dcca05
 Developer / QA:         Lead / NOT RUN (development only)
 What works now:         Local scripts measure health response time, concurrent health calls, and a process memory sample. They refuse any host other than 127.0.0.1. The short run is a proof that the scripts work. It is not a release measurement.

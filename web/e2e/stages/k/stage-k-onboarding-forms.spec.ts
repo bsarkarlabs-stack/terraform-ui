@@ -250,7 +250,7 @@ test.describe("K-stage: onboarding wizard, environment and stack forms, AWS refe
   );
 
   test.fixme(
-    "M8: a target whose environment does not match its AWS account is refused [fixme: needs the target environment check on create (M8, GAP-3); not on main]",
+    "M8: a target whose environment does not match its AWS account is refused [fixme: the form now offers only the selected account environment and refuses a mismatch on the environment field; this case still selects production, which a uat account no longer lists]",
     async ({ page, request }) => {
       await expectIdentity(request, "e2e-admin");
       const slug = await createProject(request, "m8");

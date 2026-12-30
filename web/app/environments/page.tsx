@@ -4,12 +4,14 @@ import { EnvironmentTargetForm, StackForm } from "@/components/TargetForms";
 import { EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
 import { getConnections } from "@/lib/api/audit-and-connections";
 import { listTargets } from "@/lib/api/projects";
+import { listStacks } from "@/lib/api/stacks";
 import { resolveProject } from "@/lib/project-session";
 
 type SearchParams = Promise<{ project?: string }>;
 
 // Targets are the environments a project can change (C3-2). They come from the registry. Project admins add
-// environment targets and stacks below the table (GAP-2). Other roles see the table only.
+// environment targets and stacks below the table (GAP-2). Other roles see the tables only, including the read-only
+// stack list (D-031).
 export default function EnvironmentsPage(props: Parameters<typeof EnvironmentsContent>[0]) {
   return (
     <Streamed>
@@ -26,7 +28,7 @@ async function EnvironmentsContent({ searchParams }: { searchParams: SearchParam
   if (resolved.kind === "none") return <EmptyState title="You are not in any project yet">Ask a project admin to add you.</EmptyState>;
 
   const slug = resolved.project.slug;
-  const targets = await listTargets(slug);
+  const [targets, stacks] = await Promise.all([listTargets(slug), listStacks(slug)]);
   if (!targets.ok) {
     if (targets.kind === "not_found" || targets.kind === "forbidden") return <UnknownOrForbidden id={slug} />;
     return <ErrorState title="Environments could not be loaded. Try again in a moment." />;
@@ -71,6 +73,40 @@ async function EnvironmentsContent({ searchParams }: { searchParams: SearchParam
         </TableWrap>
       )}
 
+      <h2>Stacks</h2>
+      {!stacks.ok ? (
+        <ErrorState title="Stacks could not be loaded. Try again in a moment." />
+      ) : stacks.data.length === 0 ? (
+        <EmptyState title="No stacks yet">
+          {canManage ? "Add the first one below." : "A stack appears once a project admin adds one."}
+        </EmptyState>
+      ) : (
+        <TableWrap caption="Stacks">
+          <table>
+            <thead>
+              <tr>
+                <th>Target</th>
+                <th>Source folder</th>
+                <th>State key reference</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {stacks.data.map((stack) => (
+                <tr key={`${stack.target_key}:${stack.source_dir}`}>
+                  <td>{stack.target_key}</td>
+                  <td>
+                    <code>{stack.source_dir}</code>
+                  </td>
+                  <td>{stack.state_key_ref ?? "—"}</td>
+                  <td>{stack.status}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableWrap>
+      )}
+
       {canManage && connections && (
         <section aria-labelledby="add-target">
           <h2 id="add-target">Add an environment target</h2>
@@ -86,7 +122,7 @@ async function EnvironmentsContent({ searchParams }: { searchParams: SearchParam
 
       {canManage && (
         <section aria-labelledby="add-stack">
-          <h2 id="add-stack">Stacks</h2>
+          <h2 id="add-stack">Add a stack</h2>
           <p className="hint">A stack is one Terraform folder in the verified source, for one environment target.</p>
           <div className="panel">
             <StackForm

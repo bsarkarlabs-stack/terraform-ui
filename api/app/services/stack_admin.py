@@ -5,6 +5,7 @@ handles HTTP, the database writes and the audit rows.
   files only (app/discovery/terraform_source.py, no subprocess). An absolute path, a '..' or '.' segment, a backslash,
   a doubled slash and an AWS account ID are refused by syntax before the source is read.
 - A state key reference is a short name, never an ARN, an account ID or a secret. GAP-4 makes it unique per project.
+- A target environment must be the same as its AWS account environment (D-031).
 
 Errors are ConnectionDetailError (field and reason). The value is never echoed, so it cannot reach a log or response.
 """
@@ -61,3 +62,9 @@ def stack_dirs_in_source(read_source: Callable[[], Path | None]) -> frozenset[st
 def require_stack_in_source(source_dir: str, stacks: frozenset[str]) -> None:
     if source_dir not in stacks:
         raise ConnectionDetailError("source_dir", "not a stack folder in the verified Terraform source")
+
+
+def check_target_matches_account_environment(target_environment: str, account_environment: str) -> None:
+    """D-031: a target must use the same environment as its AWS account. The values are not echoed."""
+    if target_environment != account_environment:
+        raise ConnectionDetailError("environment", "must match the AWS account environment")

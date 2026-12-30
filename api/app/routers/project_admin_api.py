@@ -46,6 +46,7 @@ from app.services.requests_db import contains_account_id
 from app.services.stack_admin import (
     check_source_dir,
     check_state_key_ref,
+    check_target_matches_account_environment,
     require_stack_in_source,
     stack_dirs_in_source,
 )
@@ -586,7 +587,8 @@ def add_target(
     ctx: ProjectContext = Depends(require_project("manage_project")),
 ) -> TargetOut:
     """GAP-1: a project administrator creates a target (AWS account + region + environment) in the project named in
-    the path. `key` is unique per project; the account must be an account of the same project (by label)."""
+    the path. `key` is unique per project; the account must be an account of the same project (by label).
+    D-031: the target environment must match the account environment."""
     engine = runtime_engine(request)
     _refuse_account_ids(body)
     _refuse_reference(body.label, "label")
@@ -604,21 +606,25 @@ def add_target(
         raise HTTPException(status_code=400, detail={"field": exc.field, "reason": exc.reason}) from exc
     try:
         with engine.begin() as conn:
-            account_id = conn.execute(
-                select(aws_accounts.c.id).where(
+            account = conn.execute(
+                select(aws_accounts.c.id, aws_accounts.c.environment).where(
                     aws_accounts.c.project_id == ctx.project_id,
                     aws_accounts.c.label == body.aws_account_label,
                 )
-            ).scalar_one_or_none()
-            if account_id is None:
+            ).first()
+            if account is None:
                 raise HTTPException(
                     status_code=400,
                     detail={"field": "aws_account_label", "reason": "No AWS account with this label in the project."},
                 )
+            try:
+                check_target_matches_account_environment(body.environment, account.environment)
+            except ConnectionDetailError as exc:
+                raise HTTPException(status_code=400, detail={"field": exc.field, "reason": exc.reason}) from exc
             conn.execute(
                 targets.insert().values(
                     project_id=ctx.project_id,
-                    aws_account_id=account_id,
+                    aws_account_id=account.id,
                     key=body.key,
                     label=body.label,
                     environment=body.environment,

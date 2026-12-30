@@ -1,28 +1,39 @@
 "use client";
 
-// Environment target and stack forms on the Environments page (GAP-2). Project admins only: the page does not render
+// Environment target and stack forms on the Environments page (GAP-2, K02). Project admins only: the page does not render
 // them for other roles, and the API refuses them anyway. Each form calls a server action that checks the same rules
 // as the API first. The API decides every uniqueness, permission and source check; the form only shows the result.
+// Only an available AWS account whose environment is known can be chosen, and the environment control offers that
+// account's environment alone. A mismatch is also refused on the environment field before submit.
 import { fieldA11y } from "../lib/field-a11y";
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { createStackAction, createTargetAction } from "../lib/actions/targets";
-import { ENVIRONMENT_LABELS, ENVIRONMENTS } from "../lib/target-stack-form";
+import {
+  ENVIRONMENT_LABELS,
+  availableAccountPairs,
+  environmentsForAccount,
+  type AccountPair,
+} from "../lib/target-stack-form";
 import type { TargetOut } from "../lib/api/types";
 import { Notice, useSubmit } from "./FormState";
 import { EmptyState } from "./ui";
 
-export type AccountOption = { label: string; environment: string };
+export type AccountOption = AccountPair;
 export type RepositoryOption = { label: string };
 
-// Empty state: an environment target needs an AWS account reference first.
+// Empty state: an environment target needs an available AWS account reference first.
 export function EnvironmentTargetForm({ slug, accounts }: { slug: string; accounts: AccountOption[] }) {
+  const available = useMemo(() => availableAccountPairs(accounts), [accounts]);
   const [key, setKey] = useState("");
   const [label, setLabel] = useState("");
-  const [awsAccountLabel, setAwsAccountLabel] = useState(accounts[0]?.label ?? "");
-  const [environment, setEnvironment] = useState<string>("uat");
+  const [awsAccountLabel, setAwsAccountLabel] = useState(available[0]?.label ?? "");
+  const [environment, setEnvironment] = useState<string>(available[0]?.environment ?? "");
   const [regionLabel, setRegionLabel] = useState("");
   const [branch, setBranch] = useState("main");
   const { pending, message, success, fields, run } = useSubmit();
+
+  const selected = available.find((account) => account.label === awsAccountLabel);
+  const environmentChoices = environmentsForAccount(selected);
 
   if (accounts.length === 0) {
     return (
@@ -33,6 +44,23 @@ export function EnvironmentTargetForm({ slug, accounts }: { slug: string; accoun
         An environment target uses an AWS account reference. Add one first.
       </EmptyState>
     );
+  }
+
+  if (available.length === 0) {
+    return (
+      <EmptyState
+        title="No available AWS account and environment pair"
+        action={{ href: `/accounts?project=${encodeURIComponent(slug)}`, label: "Open AWS accounts" }}
+      >
+        An environment target needs an active AWS account whose connection has not failed. Add or restore one first.
+      </EmptyState>
+    );
+  }
+
+  function onAccountChange(nextLabel: string) {
+    setAwsAccountLabel(nextLabel);
+    const next = available.find((account) => account.label === nextLabel);
+    setEnvironment(next?.environment ?? "");
   }
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -74,10 +102,10 @@ export function EnvironmentTargetForm({ slug, accounts }: { slug: string; accoun
           <select
             id="et-account"
             value={awsAccountLabel}
-            onChange={(e) => setAwsAccountLabel(e.target.value)}
+            onChange={(e) => onAccountChange(e.target.value)}
             {...fieldA11y("et-account", fields.aws_account_label)}
           >
-            {accounts.map((a) => (
+            {available.map((a) => (
               <option key={a.label} value={a.label}>
                 {a.label}
               </option>
@@ -88,7 +116,7 @@ export function EnvironmentTargetForm({ slug, accounts }: { slug: string; accoun
         <div className="field">
           <label htmlFor="et-env">Environment</label>
           <select id="et-env" {...fieldA11y("et-env", fields.environment)} value={environment} onChange={(e) => setEnvironment(e.target.value)}>
-            {ENVIRONMENTS.map((env) => (
+            {environmentChoices.map((env) => (
               <option key={env} value={env}>
                 {ENVIRONMENT_LABELS[env]}
               </option>
@@ -126,7 +154,7 @@ export function EnvironmentTargetForm({ slug, accounts }: { slug: string; accoun
 }
 
 // Empty state: a stack belongs to one environment target, so a target must exist first. The repository choices are
-// reference names from the project's connections; none is required.
+// reference names from the project's connections; none is required. The state key is the backend mapping name.
 export function StackForm({
   slug,
   targets,
