@@ -34,6 +34,12 @@ SESSION_ID_BYTES = 16
 SECRET_BYTES = 32
 MAX_TOKEN_CHARS = 256
 SESSION_ID_PATTERN = re.compile(r"[0-9a-f]{32}")
+# The MCP client sends its session credential in this HTTP header (E23-1). It is never a tool argument or result.
+SESSION_HEADER = "x-sbe-agent-session"
+# token_urlsafe(32) yields 43 url-safe characters. A shorter secret is not a 256-bit one.
+CREDENTIAL_PATTERN = re.compile(
+    f"{CREDENTIAL_PREFIX}[0-9a-f]{{{SESSION_ID_BYTES * 2}}}\\.[A-Za-z0-9_\\-]{{43,{MAX_TOKEN_CHARS - 75}}}"
+)
 
 
 class DenyReason(StrEnum):
@@ -119,6 +125,11 @@ def token_digest(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def new_credential() -> str:
+    """A fresh credential. The trusted client makes it and keeps it; the platform stores only its digest."""
+    return f"{CREDENTIAL_PREFIX}{secrets.token_hex(SESSION_ID_BYTES)}.{secrets.token_urlsafe(SECRET_BYTES)}"
+
+
 def _parse_session_id(token: str) -> str:
     if not token or len(token) > MAX_TOKEN_CHARS or not token.startswith(CREDENTIAL_PREFIX):
         raise AgentSessionDenied(DenyReason.MALFORMED)
@@ -149,8 +160,8 @@ class AgentSessionAuth:
         if ttl <= timedelta(0):
             raise ValueError("ttl must be positive.")
         now = self._now()
-        session_id = secrets.token_hex(SESSION_ID_BYTES)
-        token = f"{CREDENTIAL_PREFIX}{session_id}.{secrets.token_urlsafe(SECRET_BYTES)}"
+        token = new_credential()
+        session_id = _parse_session_id(token)
         record = AgentSessionRecord(
             session_id=session_id,
             project_id=project_id,

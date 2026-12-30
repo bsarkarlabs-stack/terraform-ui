@@ -78,9 +78,11 @@ def test_0009_downgrade_does_not_revoke_the_grant_that_0007_gives() -> None:
     assert "GRANT" not in downgrade
 
 
-def test_0009_is_the_single_alembic_head() -> None:
+def test_0009_stays_on_the_single_alembic_head_chain() -> None:
     cfg = Config(str(API_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(MIGRATIONS))
     script = ScriptDirectory.from_config(cfg)
 
-    assert script.get_heads() == [REVISION]
+    heads = script.get_heads()
+    assert len(heads) == 1, heads
+    assert REVISION in {item.revision for item in script.iterate_revisions(heads[0], "base")}

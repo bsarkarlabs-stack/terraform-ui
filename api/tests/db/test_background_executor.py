@@ -14,7 +14,6 @@ import pytest
 from sqlalchemy import Engine, insert, select
 
 from app.db.schema import jobs, request_events, requests
-from app.mcp_server import build_mcp
 from app.services.activity import ActivityLog
 from app.services.background_executor import NotConfigured, StartOutcome, offer_queued_job
 from app.services.request_queue import RequestQueue
@@ -26,6 +25,7 @@ from tests.db.stage_b_support import (
     GOOD_CONFIG,
     TTL,
     Clock,
+    build_agent_mcp,
     call_tool,
     make_project,
     make_source_repo,
@@ -79,7 +79,7 @@ def test_t_e9_02_manual_request_is_not_offered_and_runs_the_e2_flow(app_engine: 
         clock=clock,
         stack_dir=STACK,
     )
-    mcp = build_mcp(queue, ActivityLog(work), app_engine)
+    mcp = build_agent_mcp(queue, ActivityLog(work), app_engine)
     created: dict[str, Any] = call_tool(
         mcp,
         "create_request_from_cursor",
@@ -101,14 +101,13 @@ def test_t_e9_02_manual_request_is_not_offered_and_runs_the_e2_flow(app_engine: 
         assert offer_queued_job(conn, project["id"], uuid.UUID(str(request_id)), NotConfigured()) is None
 
     claimed = call_tool(mcp, "claim_request", request_id=code, holder="cursor-owner")
-    token = claimed["lease_token"]
-    configuration = call_tool(mcp, "get_request_configuration", request_id=code, lease_token=token)
+    configuration = call_tool(mcp, "get_request_configuration", request_id=code)
     assert configuration["configuration"]["cidr_block"] == GOOD_CONFIG["cidr_block"]
 
     (work / claimed["workspace"] / STACK / "main.tf").write_text(
         BASE_TF.replace("10.10.3.0/24", "10.10.4.0/24"), encoding="utf-8"
     )
-    submitted = call_tool(mcp, "submit_code_diff", request_id=code, lease_token=token)
+    submitted = call_tool(mcp, "submit_code_diff", request_id=code)
     assert submitted["state"] == "CodeReady"
     assert submitted["changed_files"] == [f"{STACK}/main.tf"]
 

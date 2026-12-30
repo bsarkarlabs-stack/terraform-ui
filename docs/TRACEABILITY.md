@@ -13,9 +13,9 @@ Only docs/EVIDENCE.md entries with a revision may be cited. Regenerate or edit r
 | R05 Reproduce reported unit, event and stale branch failures and map each to a current task | 18 | Kavya | Meera | - | T-R05 | not started | - | GAP-17 GAP-18 GAP-19 GAP-24 |
 | R06 Verify agents and skill resolution, assign one writer per path and establish the 20-minute alignment check | 18 | Aarav | Naina | - | T-R06 | not started | - | GAP-06 GAP-11 GAP-31 |
 | A01 Review dashboard, project navigation, inventory, catalog, settings, requests, code and plan screens | 4 | Neha | Ritu | web/app/ | T-A01 | review | - | - |
-| A02 Restore complete EC2, subnet and security-group form paths and typed review screen | 4 | Ananya | Ritu | web/components/ResourceRequestForm.tsx | T-A02 | incorrect: no SG, no submit | - | - |
-| A03 Verify desktop, mobile, keyboard navigation and target changes in all critical forms | 4 | Isha | Ritu | web/ | T-A03 | no evidence | - | - |
-| B01 Review the full Alembic graph, restricted runtime grants and fresh installation | 17.1-17.12 | Arjun | Aman | api/app/ | T-B01 | review | - | GAP-07 GAP-12 |
+| A02 Restore complete EC2, subnet and security-group form paths and typed review screen | 4 | Ananya | Ritu | web/components/ResourceRequestForm.tsx | T-A02 | failed verification | FAIL working- ritu-saxena: browser findings, web fixes not re-verified | - |
+| A03 Verify desktop, mobile, keyboard navigation and target changes in all critical forms | 4 | Isha | Ritu | web/ | T-A03 | failed verification | FAIL working- ritu-saxena: browser findings, web fixes not re-verified | - |
+| B01 Review the full Alembic graph, restricted runtime grants and fresh installation | 17.1-17.12 | Arjun | Aman | api/app/ | T-B01 | provisional pass | PASS working- aman-singh: trigger fix, verified before the freeze; rerun on df700b45 due | GAP-07 GAP-12 |
 | B02 Enforce local-only identity, project and target roles and default-deny behavior | 17.1-17.12 | Sana | Aman | api/app/ | T-B02 | review | - | GAP-20 |
 | B03 Unify portal and Cursor requests, provenance, normalization and idempotent writes | 17.1-17.12 | Rohan | Aman | api/app/ | T-B03 | review | - | - |
 | B04 Enforce atomic claim, job, attempt, lease, audit, state version and monotonic epoch | 17.1-17.12 | Arjun | Aman | api/app/ | T-B04 | review | - | GAP-33 |
@@ -35,11 +35,11 @@ Only docs/EVIDENCE.md entries with a revision may be cited. Regenerate or edit r
 | E02 Prove dashboard-to-Cursor and Cursor-to-dashboard request and context flow | 6, 17.5 | Priya | Zoya | api/app/mcp_server.py | T-E02 | review | - | - |
 | E03 Bind disposable workspace to the verified base, session and diff reference | 6, 17.5 | Kabir | Zoya | api/app/services/workspace.py | T-E03 | incorrect: stack not bound | - | GAP-18 GAP-25 GAP-26 |
 | E04 Cover simulated agent loss, heartbeat and manual versus reserved background behavior | 6, 17.5 | Tanvi | Aman | api/app/services/request_queue.py | T-E04 | review | - | GAP-08 GAP-33 |
-| F01 Check changed paths, type, size, stacks, roots, dependencies and forbidden content before init | 17.14 | Karan | Zoya | api/app/domain/iac_static_checks.py | T-F01 | partial: not wired | - | GAP-05 GAP-22 GAP-25 |
-| F02 Build isolated validator with offline provider mirror, approved local modules and immutable lock inputs | 17.14 | Omkar | Zoya | validator/ | T-F02 | in progress | - | GAP-09 GAP-22 GAP-28 |
-| F03 Run check-only formatting, pinned TFLint, Trivy and backend-disabled offline init and validate | 17.14 | Karan | Zoya | - | T-F03 | missing | - | GAP-05 GAP-09 GAP-16 GAP-22 |
+| F01 Check changed paths, type, size, stacks, roots, dependencies and forbidden content before init | 17.14 | Karan | Zoya | api/app/domain/iac_static_checks.py | T-F01 | provisional pass | PASS working- zoya-mirza: tree changed during testing | GAP-05 GAP-22 GAP-25 |
+| F02 Build isolated validator with offline provider mirror, approved local modules and immutable lock inputs | 17.14 | Omkar | Zoya | validator/ | T-F02 | failed verification | FAIL working- zoya-mirza: no worker wall limit | GAP-09 GAP-22 GAP-28 |
+| F03 Run check-only formatting, pinned TFLint, Trivy and backend-disabled offline init and validate | 17.14 | Karan | Zoya | - | T-F03 | failed verification | FAIL working- zoya-mirza: false passed | GAP-05 GAP-09 GAP-16 GAP-22 |
 | F04 Unify T-F10-01 response shape and bounded correction feedback to Cursor | 17.14 | Kabir | Zoya | api/app/domain/validation_feedback.py | T-F04 | partial: not wired | - | GAP-09 |
-| F05 Implement local Git promotion, base verification, advisory locking and recovery | 17.14 | Karan | Zoya | api/app/domain/branch_naming.py | T-F05 | missing | - | GAP-09 GAP-18 |
+| F05 Implement local Git promotion, base verification, advisory locking and recovery | 17.14 | Karan | Zoya | api/app/domain/branch_naming.py | T-F05 | failed verification | FAIL working- zoya-mirza: stale result promotes | GAP-09 GAP-18 |
 | F06 Integrate progress, validation report, corrected submission and local branch panel | 17.14 | Neha | Ritu | web/components/ValidationProgress.tsx | T-F06 | partial: not wired | - | GAP-09 |
 | I01 Review image digests, dependency locks, non-root execution, headers and CSP | 11, 17.10 | Omkar | Zoya | docker-compose.yml | T-I01 | incorrect: root users | - | GAP-13 GAP-14 GAP-28 |
 | I02 Reconcile RLS decision, role grants, audit immutability and target scope | 11, 17.10 | Arjun | Aman | api/migrations/ | T-I02 | partial: RLS undecided | - | GAP-12 |
@@ -65,5 +65,5 @@ Only docs/EVIDENCE.md entries with a revision may be cited. Regenerate or edit r
 | Z04 Test a fresh checkout of the published revision and issue the final evidence report | 18 | Vikram | Meera | - | T-Z04 | not started | - | GAP-37 |
 | N01 Session credential transport and per-call session verification (E23-1) | 6.1, 17.5 | Priya | Zoya | api/app/mcp_server.py | T-N01: token not a tool argument; stale session denied | open | - | GAP-08 |
 | N02 Benign fixture source script for the local stack | 17.3 | Nikhil | Aman | scripts/ | T-N02: fresh stack gets a readable fixture source | open | - | GAP-26 |
-| N03 Optional read-only registry MCP (HashiCorp), off by default | 6.2, 15 | Kabir | Zoya | - | T-N03: core runs without it; registry toolset only, fixtures, no network in tests | open | - | - |
-| N04 GitHub and Bitbucket source adapters, tested on local Git | 2, 7.2 | Kabir | Aman | - | T-N04: both adapters against local bare repos; no real remote | open | - | - |
+| N03 Optional read-only registry MCP (HashiCorp), off by default | 6.2, 15 | Kabir | Zoya | - | T-N03: core runs without it; registry toolset only, fixtures, no network in tests | accepted | PASS 7baa3dd zoya-mirza: 44 passed 3 xfailed on git archive | - |
+| N04 GitHub and Bitbucket source adapters, tested on local Git | 2, 7.2 | Kabir | Aman | - | T-N04: both adapters against local bare repos; no real remote | accepted | PASS 9d6be53 aman-singh: local repositories only | - |

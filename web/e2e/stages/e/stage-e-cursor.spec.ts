@@ -103,7 +103,7 @@ test.describe("E-stage: Cursor agent connection, workflow and live status", { ta
     expect(submitted.state).toBe("CodeReady");
 
     await page.goto(`/requests/${code}?project=${PROJECT}`);
-    await expect(page.locator(PROGRESS_CURRENT)).toHaveText("CodeReady");
+    await expect(page.locator(PROGRESS_CURRENT)).toHaveText("Code ready");
 
     await page.goto(`/requests/${code}/diff?project=${PROJECT}`);
     // The simulated agent changes two files: the new marker file and main.tf (api/tests/e2e/client.py marker_files).
@@ -149,7 +149,7 @@ test.describe("E-stage: Cursor agent connection, workflow and live status", { ta
         (window as unknown as { stageMarker?: string }).stageMarker = "kept";
       });
       simulatedAgent(["submit-diff", code]);
-      await expect(page.locator(PROGRESS_CURRENT)).toHaveText("CodeReady", { timeout: 10_000 });
+      await expect(page.locator(PROGRESS_CURRENT)).toHaveText("Code ready", { timeout: 10_000 });
       await expect(page.getByRole("link", { name: "Open the code diff" })).toBeVisible();
       expect(await page.evaluate(() => (window as unknown as { stageMarker?: string }).stageMarker)).toBe("kept");
     },

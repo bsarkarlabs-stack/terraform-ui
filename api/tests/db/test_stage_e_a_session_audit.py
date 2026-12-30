@@ -1,8 +1,8 @@
 """Stage E, first half (E.1 and E.9) on real PostgreSQL 16: agent registration and its credential, the audit row of a
 denied MCP call, the execution mode on the rows of one request, and the background executor that does not start.
 
-- E1-1 and T-E1-03 are gaps today (xfail): register_agent returns no session credential, and the session row keeps no
-  credential digest. The registration itself (agent, session, enrollment used) works and is checked below.
+- E1-1 and T-E1-03: the client's session credential comes in a header, is never returned, and the session row keeps
+  only its digest.
 - E1-3: a denied MCP call writes an `mcp.refused` audit row with outcome denied and no token in it.
 - E9-1 and T-E9-01: execution mode is recorded on jobs, sessions and request events; a background job the executor
   does not start stays queued with the reason NotConfigured.
@@ -21,15 +21,16 @@ from sqlalchemy import Engine, insert, select
 
 from app.auth.identity import Identity
 from app.db.schema import agent_sessions, audit_events, jobs, leases, request_events, requests
-from app.mcp_server import build_mcp
 from app.services.activity import ActivityLog
 from app.services.agent_enrollment import create_enrollment
+from app.services.agent_session_auth import CREDENTIAL_PREFIX
 from app.services.background_executor import NOT_CONFIGURED, NotConfigured, StartOutcome, offer_queued_job
 from app.services.requests_db import create_request, dashboard_actor
 from tests.db.helpers import new_request, uid
 from tests.db.stage_b_support import (
     GOOD_CONFIG,
     Clock,
+    build_agent_mcp,
     call_tool,
     make_project,
     make_source_repo,
@@ -42,7 +43,7 @@ from tests.db.stage_b_support import (
 def _mcp(engine: Engine, tmp_path: Path, slugs: list[str]) -> FastMCP:
     source = make_source_repo(tmp_path)
     queue = queue_for(engine, tmp_path / "work", source, frozenset(slugs), Clock())
-    return build_mcp(queue, ActivityLog(tmp_path / "work"), engine)
+    return build_agent_mcp(queue, ActivityLog(tmp_path / "work"), engine)
 
 
 def _enrollment_code(engine: Engine, project: dict[str, Any], user: dict[str, Any]) -> str:
@@ -53,10 +54,8 @@ def _enrollment_code(engine: Engine, project: dict[str, Any], user: dict[str, An
     return code.code
 
 
-@pytest.mark.xfail(strict=True, reason="E.1 not implemented")
-def test_e1_1_register_agent_returns_a_session_credential_once(app_engine: Engine, tmp_path: Path) -> None:
-    """E1-1 (gap): register_agent should return a session credential, shown once. Today the tool returns the
-    session id, the agent name and the expiry only, so no credential can be used on the next call."""
+def test_e1_1_register_agent_never_returns_the_session_credential(app_engine: Engine, tmp_path: Path) -> None:
+    """E1-1 with E23-1: the output is model-visible, so it holds no credential."""
     project = make_project(app_engine)
     admin = make_user(app_engine, project, "admin")
     mcp = _mcp(app_engine, tmp_path, [project["slug"]])
@@ -69,7 +68,8 @@ def test_e1_1_register_agent_returns_a_session_credential_once(app_engine: Engin
         enrollment_code=_enrollment_code(app_engine, project, admin),
     )
 
-    assert isinstance(registered.get("credential"), str) and registered["credential"]
+    assert set(registered) == {"session_id", "project_slug", "agent_name", "expires_at"}
+    assert CREDENTIAL_PREFIX not in repr(registered)
 
 
 def test_e1_1_register_agent_opens_an_active_manual_ide_session_and_uses_the_code(
@@ -98,10 +98,8 @@ def test_e1_1_register_agent_opens_an_active_manual_ide_session_and_uses_the_cod
         call_tool(mcp, "register_agent", project_slug=project["slug"], agent_name=agent_name, enrollment_code=code)
 
 
-@pytest.mark.xfail(strict=True, reason="E.1 not implemented")
 def test_t_e1_03_the_session_credential_is_stored_only_as_a_sha256_digest(app_engine: Engine, tmp_path: Path) -> None:
-    """T-E1-03 (gap): the session row should hold the SHA-256 digest of its credential (64 hex characters). Today the
-    column stays empty, because the MCP registration does not create a credential at all."""
+    """T-E1-03: the session row holds the SHA-256 digest of its credential (64 hex characters), nothing else."""
     project = make_project(app_engine)
     admin = make_user(app_engine, project, "admin")
     mcp = _mcp(app_engine, tmp_path, [project["slug"]])

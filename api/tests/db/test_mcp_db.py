@@ -18,15 +18,16 @@ from sqlalchemy import Engine, select
 
 from app.auth.identity import Identity
 from app.db.schema import audit_events, platform_events, requests
-from app.mcp_server import build_mcp
+from app.mcp_server import NO_HELD_LEASE
 from app.services.activity import ActivityLog
-from app.services.request_queue import RequestQueue
+from app.services.request_queue import NOT_IN_SCOPE, RequestQueue
 from app.services.requests_db import create_request, dashboard_actor
 from tests.db.helpers import uid
 from tests.db.stage_b_support import (
     GOOD_CONFIG,
     Clock,
     audit_actions,
+    build_agent_mcp,
     call_tool,
     make_project,
     make_source_repo,
@@ -34,9 +35,6 @@ from tests.db.stage_b_support import (
     make_user,
     queue_for,
 )
-
-# A deliberately wrong lease token for negative tests. It is a test value, not a credential.
-WRONG_LEASE_TOKEN = "wrong-lease-token-for-tests"  # noqa: S105
 
 
 @pytest.fixture
@@ -46,7 +44,7 @@ def source(tmp_path: Path) -> Path:
 
 def _mcp(app_engine: Engine, tmp_path: Path, source: Path, slugs: list[str], clock: Clock) -> FastMCP:
     queue: RequestQueue = queue_for(app_engine, tmp_path / "work", source, frozenset(slugs), clock)
-    return build_mcp(queue, ActivityLog(tmp_path / "work"), app_engine)
+    return build_agent_mcp(queue, ActivityLog(tmp_path / "work"), app_engine)
 
 
 def _create(mcp: FastMCP, project_slug: str, target_key: str, key: str, **overrides: Any) -> dict[str, Any]:
@@ -164,8 +162,13 @@ def test_t_b5_05_agents_cannot_create_on_restricted_targets_and_the_denial_is_ke
     restricted = make_target(app_engine, project, restricted_to=[(admin, "requester")])
     mcp = _mcp(app_engine, tmp_path, source, [project["slug"]], Clock())
 
-    with pytest.raises(ToolError, match="not open to agents"):
+    # Master 17.6: a restricted target is concealed. It gets the same answer as an unknown one.
+    with pytest.raises(ToolError) as hidden:
         _create(mcp, project["slug"], restricted["key"], "b505-restricted-key")
+    with pytest.raises(ToolError) as unknown:
+        _create(mcp, project["slug"], "no-such-target", "b505-unknown-key")
+    assert str(hidden.value) == str(unknown.value)
+    assert str(hidden.value).endswith(NOT_IN_SCOPE)
     with app_engine.connect() as conn:
         denied = conn.execute(
             select(audit_events.c.id).where(
@@ -207,16 +210,13 @@ def test_t_b5_07_heartbeat_and_progress_need_the_lease_and_never_extend_it(
     created = _create(mcp, project["slug"], target["key"], "b507-progress-key")
 
     claimed = call_tool(mcp, "claim_request", request_id=created["code"], holder="cursor-owner")
-    token = claimed["lease_token"]
 
     clock.advance(timedelta(minutes=5))
-    beat = call_tool(mcp, "heartbeat", request_id=created["code"], lease_token=token)
+    beat = call_tool(mcp, "heartbeat", request_id=created["code"])
     assert beat["state"] == "Claimed"
     assert beat["lease_expires_at"] == claimed["lease_expires_at"]  # a heartbeat never extends the lease
 
-    progress = call_tool(
-        mcp, "report_progress", request_id=created["code"], lease_token=token, message="Editing subnet.tf", percent=40
-    )
+    progress = call_tool(mcp, "report_progress", request_id=created["code"], message="Editing subnet.tf", percent=40)
     assert progress["recorded"] is True
     with app_engine.connect() as conn:
         messages = conn.execute(
@@ -229,25 +229,23 @@ def test_t_b5_07_heartbeat_and_progress_need_the_lease_and_never_extend_it(
             mcp,
             "report_progress",
             request_id=created["code"],
-            lease_token=token,
             message="token " + "AKIA" + "ABCDEFGHIJKLMNOP" + " found",  # built at run time, not key-shaped in source
         )
     with pytest.raises(ToolError, match="characters"):
-        call_tool(mcp, "report_progress", request_id=created["code"], lease_token=token, message="x" * 201)
+        call_tool(mcp, "report_progress", request_id=created["code"], message="x" * 201)
 
 
-def test_t_b5_08_wrong_token_cannot_heartbeat_or_report(app_engine: Engine, tmp_path: Path, source: Path) -> None:
+def test_t_b5_08_another_session_cannot_heartbeat_or_report(app_engine: Engine, tmp_path: Path, source: Path) -> None:
     project = make_project(app_engine)
     target = make_target(app_engine, project)
     mcp = _mcp(app_engine, tmp_path, source, [project["slug"]], Clock())
     created = _create(mcp, project["slug"], target["key"], "b508-token-key")
     call_tool(mcp, "claim_request", request_id=created["code"], holder="cursor-owner")
 
-    wrong = WRONG_LEASE_TOKEN
-    with pytest.raises(ToolError, match="does not match"):
-        call_tool(mcp, "heartbeat", request_id=created["code"], lease_token=wrong)
-    with pytest.raises(ToolError, match="does not match"):
-        call_tool(mcp, "report_progress", request_id=created["code"], lease_token=wrong, message="hello")
+    with pytest.raises(ToolError, match=NO_HELD_LEASE):
+        call_tool(mcp, "heartbeat", agent="other-agent", request_id=created["code"])
+    with pytest.raises(ToolError, match=NO_HELD_LEASE):
+        call_tool(mcp, "report_progress", agent="other-agent", request_id=created["code"], message="hello")
 
 
 def test_t_b5_09_inventory_and_deployment_results_are_not_configured_yet(

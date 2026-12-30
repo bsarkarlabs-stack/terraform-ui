@@ -267,3 +267,19 @@ def test_stage_k_02_extra_fields_cannot_smuggle_a_platform_flag_or_another_proje
     with app_engine.connect() as conn:
         flag = conn.execute(select(users.c.platform_admin).where(users.c.login == newcomer["login"])).scalar_one()
     assert flag is False
+
+
+def test_stage_k_02_a_key_shaped_default_branch_is_refused(app_engine: Engine, tmp_path: Path) -> None:
+    project = make_project(app_engine)
+    admin = make_user(app_engine, project, "admin")
+    client = _client(tmp_path, app_engine, admin["login"])
+    value = "ASIA" + "FAKEFORTESTONLY1"
+
+    response = client.post(
+        f"/api/v1/projects/{project['slug']}/repositories",
+        json={"label": "infra", "repo_ref": "owner/infra", "default_branch": value},
+    )
+
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"]["field"] == "default_branch"
+    assert value not in response.text

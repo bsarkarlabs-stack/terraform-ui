@@ -19,6 +19,8 @@ def git_calls(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
 
     def fake_run_git(args: list[str], cwd: Path | None = None) -> str:
         calls.append(args)
+        if args[0] == "clone":
+            Path(args[-1]).mkdir(parents=True)  # the stubbed clone still leaves its folder behind
         return ""
 
     monkeypatch.setattr(workspace, "_run_git", fake_run_git)
@@ -62,7 +64,7 @@ def test_a_local_absolute_path_is_accepted_and_cloned_from_that_path(
     folder = Workspaces(tmp_path / "work", str(source)).create("req-0001")
 
     assert folder == "req-0001"
-    assert len(git_calls) == 1
+    assert [call[0] for call in git_calls] == ["clone", "rev-parse", "rev-parse"]  # one clone, then its base
     clone = git_calls[0]
-    assert clone[0] == "clone"
     assert clone[-2] == str(source)
+    assert not Path(clone[-1]).is_relative_to(tmp_path / "work")  # cloned where the agent cannot write

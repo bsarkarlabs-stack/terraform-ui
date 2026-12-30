@@ -441,7 +441,9 @@ def test_c5_01_diff_returns_the_latest_revision_with_secret_lines_removed(app_en
     assert body["truncated"] is False
 
 
-def test_c5_02_no_revision_and_unsafe_paths_and_hidden_targets_are_handled(app_engine: Engine, tmp_path: Path) -> None:
+def test_c5_02_no_revision_and_unsafe_paths_and_hidden_targets_are_handled(
+    app_engine: Engine, owner_engine: Engine, tmp_path: Path
+) -> None:
     project = make_project(app_engine)
     requester = make_user(app_engine, project, "requester")
     client = _client(tmp_path, app_engine, requester["login"])
@@ -453,7 +455,7 @@ def test_c5_02_no_revision_and_unsafe_paths_and_hidden_targets_are_handled(app_e
 
     # A revision whose file name points outside the diffs folder is refused.
     escape_code, _ = _request_with_revision(app_engine, tmp_path, project, requester, "x")
-    with app_engine.begin() as conn:
+    with owner_engine.begin() as conn:  # the runtime role cannot update a revision
         escape_request_id = conn.execute(select(requests.c.id).where(requests.c.code == escape_code)).scalar_one()
         conn.execute(
             update(code_revisions)
@@ -465,18 +467,25 @@ def test_c5_02_no_revision_and_unsafe_paths_and_hidden_targets_are_handled(app_e
     # A request on a target restricted to someone else is hidden from this requester.
     other = make_user(app_engine, project, "requester")
     restricted = make_target(app_engine, project, restricted_to=[(other, "requester")])
-    hidden = client.post(
-        base,
-        json={
-            "target_key": restricted["key"],
-            "operation": "create",
-            "resource_type": "aws_subnet",
-            "summary": "Hidden target request",
-            "configuration": {},
-        },
-        headers={"Idempotency-Key": f"hidden-key-{uuid.uuid4().hex}"},
-    )
-    assert hidden.status_code == 403
+
+    def post_to(target_key: str) -> Any:
+        return client.post(
+            base,
+            json={
+                "target_key": target_key,
+                "operation": "create",
+                "resource_type": "aws_subnet",
+                "summary": "Hidden target request",
+                "configuration": {},
+            },
+            headers={"Idempotency-Key": f"hidden-key-{uuid.uuid4().hex}"},
+        )
+
+    # Master 17.6: a hidden target answers exactly like an unknown one (404), so its existence is not disclosed.
+    hidden = post_to(restricted["key"])
+    unknown = post_to("no-such-target")
+    assert hidden.status_code == unknown.status_code == 404
+    assert hidden.json() == unknown.json() == {"detail": "not found"}
 
 
 # --- C.7: audit filters -------------------------------------------------------------------------

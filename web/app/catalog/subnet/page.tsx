@@ -1,9 +1,11 @@
 import { Streamed } from "@/components/Streamed";
 import { UnknownOrForbidden } from "@/components/ApiStates";
+import { ChoiceGate } from "@/components/ChoiceGate";
 import { SubnetForm } from "@/components/SubnetForm";
 import { EmptyState, ErrorState, PageHeader } from "@/components/ui";
 import { listVpcs } from "@/lib/api/subnets";
 import { listTargets } from "@/lib/api/projects";
+import { pickNetworkTarget } from "@/lib/network-target";
 import { resolveProject } from "@/lib/project-session";
 
 type SearchParams = Promise<{ project?: string; target?: string }>;
@@ -30,11 +32,11 @@ async function SubnetFormContent({ searchParams }: { searchParams: SearchParams 
     if (targets.kind === "not_found" || targets.kind === "forbidden") return <UnknownOrForbidden id={slug} />;
     return <ErrorState title="Targets could not be loaded. Try again in a moment." />;
   }
-  const target = targets.data.find((t) => t.key === targetParam) ?? targets.data[0];
-  if (!target) {
+  const [first, ...rest] = targets.data;
+  if (!first) {
     return <EmptyState title="No targets yet">A subnet is checked against a target. Add an AWS account first.</EmptyState>;
   }
-  const vpcs = await listVpcs(slug, target.key);
+  const { target, vpcs, unknownRequested } = await pickNetworkTarget([first, ...rest], targetParam, (key) => listVpcs(slug, key));
   if (!vpcs.ok) {
     if (vpcs.kind === "not_found") return <UnknownOrForbidden id={slug} />;
     return <ErrorState title="VPCs could not be loaded. Try again in a moment." />;
@@ -44,9 +46,27 @@ async function SubnetFormContent({ searchParams }: { searchParams: SearchParams 
     <>
       <PageHeader
         title="Private subnet in existing VPC"
-        subtitle="Fill in the form. The platform checks the values and previews the Terraform files. Nothing is created here."
+        subtitle="Fill in the form, review it and submit the request. The platform checks the values and previews the Terraform files."
       />
-      <SubnetForm slug={slug} targets={targets.data} target={target} vpcs={vpcs.data} />
+      {unknownRequested && <p className="notice warn" role="alert">That target is not in this project. Showing {target.label}.</p>}
+      <ChoiceGate
+        key={target.key}
+        action="/catalog/subnet"
+        formLabel="Choose target"
+        submitLabel="Show VPCs for this target"
+        hidden={{ project: slug }}
+        choices={[
+          {
+            name: "target",
+            id: "target",
+            label: "Target",
+            value: target.key,
+            options: targets.data.map((t) => ({ value: t.key, label: `${t.label} (${t.environment})` })),
+          },
+        ]}
+      >
+        <SubnetForm key={`${slug}:${target.key}`} slug={slug} target={target} vpcs={vpcs.data} />
+      </ChoiceGate>
     </>
   );
 }

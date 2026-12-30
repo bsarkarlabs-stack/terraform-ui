@@ -1,6 +1,7 @@
 // Subnet VPC lookup and validation, inside one project (C9-1). Server-only. The API checks the rules and the
 // target's visibility; this file only calls it.
 import { apiGet, apiPost, segment, type ApiFailure, type ApiResult } from "./client";
+import type { RequestOut } from "./types";
 
 export type SubnetFacts = { name: string; cidr: string };
 
@@ -40,4 +41,15 @@ export async function validateSubnetRequest(slug: string, body: SubnetValidateIn
   if (result.ok) return result;
   const refused = validationFromFailure(result);
   return refused ? { ok: true, data: refused } : result;
+}
+
+// Validates again and creates the request, through the same request service as POST /requests.
+export function createSubnetRequest(
+  slug: string,
+  body: SubnetValidateIn & { summary: string },
+  idempotencyKey: string,
+): Promise<ApiResult<RequestOut>> {
+  return apiPost<RequestOut>(`/api/v1/projects/${segment(slug)}/subnets/requests`, body, {
+    "Idempotency-Key": idempotencyKey,
+  });
 }

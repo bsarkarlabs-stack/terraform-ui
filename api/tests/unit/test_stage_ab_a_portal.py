@@ -77,6 +77,8 @@ class FakeConn:
         if getattr(statement, "is_insert", False):
             self.inserts.append((statement.table.name, dict(statement.compile().params)))
             return FakeResult(uuid.uuid4())  # an INSERT ... RETURNING id
+        if "FROM inventory_items" in str(statement):
+            return FakeResult([])  # no inventory: the mock VPC fixture stands in, and its rules still run
         if not self.script:
             raise AssertionError(f"unscripted query: {str(statement)[:200]}")
         return FakeResult(self.script.pop(0))
@@ -150,8 +152,10 @@ def with_role(app: FastAPI, role: str) -> None:
 
 
 def admin_client(conn: FakeConn) -> TestClient:
-    """Admin role skips the target-membership query, so the only SELECT is the target lookup."""
-    app = make_app(conn)
+    """Admin role skips the target-membership query, so the only SELECT is the target lookup.
+
+    APP_ENV=local, where the mock VPC fixture applies (GAP-27)."""
+    app = make_app(conn, settings(app_env="local"))
     as_identity(app)
     with_role(app, "admin")
     return TestClient(app)

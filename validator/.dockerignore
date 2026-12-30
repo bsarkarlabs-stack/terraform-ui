@@ -1,0 +1,6 @@
+*
+!Dockerfile
+!check.sh
+!terraform.lock.hcl
+!empty.conf
+!worker.sh

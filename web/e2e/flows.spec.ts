@@ -23,21 +23,15 @@ async function firstVerifiedVpc(request: APIRequestContext): Promise<string | nu
 // Fills the subnet form with the verified VPC. With no verified VPC it asserts the empty state and returns false, so
 // the caller skips the steps that need a VPC. Nothing is typed in place of the VPC.
 async function fillSubnetForm(page: Page, request: APIRequestContext, summary: string): Promise<boolean> {
-  // The target is named: the VPC selector is per target.
-  await page.goto(`/requests/new?project=${PROJECT}&target=${TARGET}&type=aws_subnet`);
+  // A new subnet has its own form (F1). The target is named: the VPCs are per target.
+  await page.goto(`/catalog/subnet?project=${PROJECT}&target=${TARGET}`);
   await page.getByLabel("Summary (required)").fill(summary);
-  // The VPC comes from the inventory selector (D.10-3): the verified VPC is chosen, never typed.
-  const vpc = page.locator("select#field-vpc_id");
   const verifiedVpc = await firstVerifiedVpc(request);
-  if (verifiedVpc === null) {
-    await expect(vpc).toBeDisabled();
-    await expect(vpc.locator("option").first()).toHaveText("No values in the inventory for this target yet");
-    return false;
-  }
-  await expect(vpc).toBeEnabled();
-  await vpc.selectOption(verifiedVpc);
-  await page.locator("#field-cidr_block").fill(`10.${Math.floor(Math.random() * 200) + 20}.4.0/24`);
-  await page.locator("#field-availability_zone").fill("mock-az-a");
+  if (verifiedVpc === null) return false;
+  await page.getByLabel("VPC").selectOption(verifiedVpc);
+  await page.getByLabel("CIDR block").fill(`10.${Math.floor(Math.random() * 200) + 20}.4.0/24`);
+  await expect(page.getByText("The platform accepts these values.")).toBeVisible();
+  await page.getByRole("button", { name: "Review request" }).click();
   return true;
 }
 
@@ -68,7 +62,7 @@ test("T-C3: submit a request from New change; it is in the list within 2 s, with
   test.skip(!(await fillSubnetForm(page, request, summary)), NO_VPC_REASON);
   // The 2 s budget starts at submit, not at the fresh page load of the list.
   const submittedAt = Date.now();
-  await page.getByRole("button", { name: "Create change request" }).click();
+  await page.getByRole("button", { name: "Submit request" }).click();
   await page.waitForURL(/\/requests\/req-/);
 
   await page.goto(`/requests?project=${PROJECT}`);
@@ -81,23 +75,23 @@ test("T-C3: a target with no VPC in its inventory offers none; the selector is d
   page,
 }) => {
   // client-staging has no inventory items in the seed, so no VPC is eligible for it.
-  await page.goto(`/requests/new?project=${PROJECT}&target=client-staging&type=aws_subnet`);
-  const vpc = page.locator("select#field-vpc_id");
+  await page.goto(`/requests/new?project=${PROJECT}&target=client-staging&type=aws_instance`);
+  const vpc = page.locator("select#field-subnet_id");
   await expect(vpc).toBeVisible();
   await expect(vpc).toBeDisabled();
   await expect(vpc.locator("option").first()).toHaveText("No values in the inventory for this target yet");
-  await expect(page.locator("input#field-vpc_id")).toHaveCount(0);
+  await expect(page.locator("input#field-subnet_id")).toHaveCount(0);
 });
 
 test("T-C6: a double click sends one request, not two", async ({ page, request }) => {
   const summary = newSubnetSummary("double");
   test.skip(!(await fillSubnetForm(page, request, summary)), NO_VPC_REASON);
-  // Each submit is one browser POST to the form's server action on /requests/new. Count them, not only the rows.
+  // Each submit is one browser POST to the form's server action on /catalog/subnet. Count them, not only the rows.
   const submits: string[] = [];
   page.on("request", (req) => {
-    if (req.method() === "POST" && new URL(req.url()).pathname === "/requests/new") submits.push(req.url());
+    if (req.method() === "POST" && new URL(req.url()).pathname === "/catalog/subnet") submits.push(req.url());
   });
-  await page.getByRole("button", { name: "Create change request" }).dblclick();
+  await page.getByRole("button", { name: "Submit request" }).dblclick();
   await page.waitForURL(/\/requests\/req-/);
   expect(submits, "a double click must send exactly one POST").toHaveLength(1);
 
@@ -107,11 +101,10 @@ test("T-C6: a double click sends one request, not two", async ({ page, request }
 
 test("C4-5: a modify request needs a typed reference of the right type, and a typed reference alone is refused (D7-1)", async ({
   page,
-  request,
 }) => {
-  const summary = newSubnetSummary("modify");
-  test.skip(!(await fillSubnetForm(page, request, summary)), NO_VPC_REASON);
+  await page.goto(`/requests/new?project=${PROJECT}&target=${TARGET}&type=aws_subnet`);
   await page.getByLabel("Modify an existing resource").check();
+  await page.getByLabel("Summary (required)").fill(newSubnetSummary("modify"));
 
   // A typed reference alone is never enough (D.7). The form refuses it before the API is called, whatever its type.
   await page.getByLabel("Typed reference (Stage C fallback, unverified)").fill("aws_instance.web");

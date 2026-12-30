@@ -4,7 +4,11 @@ The tools only call the RequestQueue service and the persistent services, which 
 - Project scope: every tool that touches a project or request checks the agent's allowed projects first
   (SBE_MCP_PROJECTS). A request outside scope and an unknown id give the same message.
 - Audit: a refused call is written to the activity file, and, when a database is configured, to audit_events.
-- Stateless and bearer-protected. The lease token is the only proof of a claim, and it is never logged.
+- Stateless and bearer-protected. Each agent also has its own session credential (E23-1), made by the client and sent
+  in the x-sbe-agent-session header. register_agent stores its digest. Every mutating tool, and every read that needs
+  a claim, verifies it: known, not revoked, not expired, same project, same agent name.
+- The lease token never leaves this process. It is held here for the session that claimed, so it is never a tool
+  argument or result. A restart drops it: the lease then expires and the request is claimed again.
 
 Fail closed: if SBE_MCP_TOKEN is not set, every request to the MCP endpoint gets 401.
 Actual Cursor connection and enrollment are configured in Stage E. The tools here are tested through the MCP
@@ -15,22 +19,27 @@ from __future__ import annotations
 
 import functools
 import hmac
+import logging
 import re
+import threading
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, MutableMapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, select, update
+from sqlalchemy.exc import IntegrityError
 
 from app.db.inventory import RESOURCE_TYPES
-from app.db.schema import projects, requests, target_memberships, targets
+from app.db.schema import agent_sessions, agents, projects, requests, target_memberships, targets
 from app.domain.agent_source import DEFAULT_SOURCE, SOURCE_HEADER, mcp_source
-from app.domain.leases import LeaseError
+from app.domain.leases import LeaseError, digest
 from app.domain.request_state import RequestState
 from app.integrations.interfaces import (
     NotConfiguredDeploymentResult,
@@ -40,12 +49,15 @@ from app.registry.catalog import CatalogError, pinned_catalog
 from app.services import cursor_context
 from app.services.activity import ActivityLog
 from app.services.agent_enrollment import EnrollmentError, record_refusal, register_session
+from app.services.agent_session_auth import CREDENTIAL_PATTERN, SESSION_HEADER
+from app.services.agent_sessions import AgentAuthError, verify_session
 from app.services.audit import record as audit_record
 from app.services.inventory import read_inventory_for_agent
 from app.services.mcp_arg_guard import SessionCredentialInArgsError, refuse_session_credential_in_args
 from app.services.project_context import ProjectNotFound, project_context
 from app.services.request_queue import HOLDER_PATTERN, NOT_IN_SCOPE, RequestQueue, ScopeError
 from app.services.requests_db import create_request, cursor_actor, get_request
+from app.services.validation import ValidationInput
 from app.services.workspace import WorkspaceError
 from app.store.requests import RequestRecord
 
@@ -55,9 +67,60 @@ Receive = Callable[[], Awaitable[Message]]
 Send = Callable[[Message], Awaitable[None]]
 ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
 
+logger = logging.getLogger("sbe.mcp")
+
 SERVER_NAME = "sbe-infrastructure"
 MCP_MOUNT_PATH = "/mcp"
 IDEMPOTENCY_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
+
+
+SESSION_REQUIRED = f"An agent session credential is required in the {SESSION_HEADER} header."
+SESSION_NOT_VALID = "Agent session is not valid."
+NO_HELD_LEASE = "No active lease for this request in this agent session."
+
+
+@dataclass(frozen=True)
+class Caller:
+    """The verified agent session behind one call. `key` is the credential digest, never the credential."""
+
+    key: str
+    project_slug: str | None
+    agent_name: str | None
+
+
+def _presented_credential(ctx: Context | None) -> str | None:  # type: ignore[type-arg]
+    return _header(ctx, SESSION_HEADER)
+
+
+def _authenticate(engine: Engine | None, credential: str | None) -> Caller:
+    """Check the session on every call. Fails closed: without a database there is no session, so nothing passes."""
+    if not credential or not CREDENTIAL_PATTERN.fullmatch(credential):
+        raise AgentAuthError(SESSION_REQUIRED)
+    if engine is None:
+        raise AgentAuthError(SESSION_NOT_VALID)
+    key = digest(credential)
+    with engine.connect() as conn:
+        row = conn.execute(
+            select(agent_sessions.c.project_id, projects.c.slug, agents.c.name)
+            .select_from(
+                agent_sessions.join(agents, agents.c.id == agent_sessions.c.agent_id).join(
+                    projects, projects.c.id == agent_sessions.c.project_id
+                )
+            )
+            .where(agent_sessions.c.credential_digest == key, projects.c.status == "active")
+        ).first()
+        if row is None:
+            raise AgentAuthError(SESSION_NOT_VALID)
+        verify_session(conn, row.project_id, credential, datetime.now(UTC))  # revoked and expired are refused here
+    return Caller(key=key, project_slug=row.slug, agent_name=row.name)
+
+
+def _require_own(caller: Caller, project_slug: str | None, holder: str | None) -> None:
+    """The session works for its own project and agent name only. Another project looks like an unknown request."""
+    if caller.project_slug is not None and project_slug != caller.project_slug:
+        raise ScopeError(NOT_IN_SCOPE)
+    if holder is not None and caller.agent_name is not None and holder != caller.agent_name:
+        raise AgentAuthError("holder must be the agent name of this session.")
 
 
 def _summary(record: RequestRecord) -> dict[str, Any]:
@@ -91,6 +154,8 @@ def _reason(exc: BaseException) -> str:
         return "scope"
     if isinstance(exc, LeaseError):
         return "lease"
+    if isinstance(exc, AgentAuthError):
+        return "session"
     if isinstance(exc, NotConfiguredError):
         return "not_configured"
     if isinstance(exc, WorkspaceError):
@@ -151,18 +216,22 @@ def _audit_refusal(engine: Engine | None, tool: str, holder: str | None, exc: Ba
         )
 
 
-def _declared_source(ctx: Context | None) -> str:  # type: ignore[type-arg]
-    """The source the MCP client declared in its HTTP header. No HTTP request (in-process calls): the default."""
+def _header(ctx: Context | None, name: str) -> str | None:  # type: ignore[type-arg]
+    """One HTTP header of the call. None when there is no HTTP request (in-process calls)."""
     if ctx is None:
-        return DEFAULT_SOURCE
+        return None
     try:
         request = ctx.request_context.request
     except ValueError:  # no request context outside an MCP call
-        return DEFAULT_SOURCE
+        return None
     headers = getattr(request, "headers", None)
-    if headers is None:
-        return DEFAULT_SOURCE
-    return mcp_source(headers.get(SOURCE_HEADER))
+    return None if headers is None else headers.get(name)
+
+
+def _declared_source(ctx: Context | None) -> str:  # type: ignore[type-arg]
+    """The source the MCP client declared in its HTTP header. No header: the default."""
+    declared = _header(ctx, SOURCE_HEADER)
+    return DEFAULT_SOURCE if declared is None else mcp_source(declared)
 
 
 def _to_value_error(exc: HTTPException) -> ValueError:
@@ -175,7 +244,9 @@ def build_mcp(
     activity: ActivityLog,
     engine: Engine | None = None,
     session_ttl: timedelta = timedelta(hours=12),
+    validate: Callable[[ValidationInput], object] | None = None,
 ) -> FastMCP:
+    """`validate` is ValidationService.validate (Stage F). It runs after a stored submit, on its own thread."""
     # Stateless, plain JSON replies: the simplest mode for one local client (Cursor).
     # streamable_http_path="/" because the app is mounted at /mcp.
     # DNS-rebinding protection stays on. Only localhost hosts are allowed, because the
@@ -199,6 +270,32 @@ def build_mcp(
         if not queue.allows_project(project_slug):
             raise ScopeError(NOT_IN_SCOPE)
 
+    # request id -> (session key, lease token). Memory only; the store keeps the digest of the token.
+    held: dict[str, tuple[str, str]] = {}
+
+    def authenticate(ctx: Context) -> Caller:  # type: ignore[type-arg]
+        return _authenticate(engine, _presented_credential(ctx))
+
+    def authorize_request(
+        ctx: Context,  # type: ignore[type-arg]
+        request_id: str,
+        permission: str,
+        holder: str | None = None,
+    ) -> Caller:
+        """Session first (its refusal says nothing about the request), then visibility, then ownership."""
+        caller = authenticate(ctx)
+        if _agent_request_refused(queue, engine, request_id, holder or caller.agent_name or "mcp", permission):
+            raise ScopeError(NOT_IN_SCOPE)  # the denial is committed above; unknown, inactive and hidden look the same
+        queue.ensure_in_scope(request_id)
+        _require_own(caller, None if caller.project_slug is None else _request_project(engine, request_id), holder)
+        return caller
+
+    def held_token(caller: Caller, request_id: str) -> str:
+        entry = held.get(request_id)
+        if entry is None or entry[0] != caller.key:
+            raise LeaseError(NO_HELD_LEASE)
+        return entry[1]
+
     @mcp.tool()
     def server_status() -> dict[str, str]:
         """Read-only check that the platform MCP server is reachable. Returns no project or AWS data."""
@@ -206,13 +303,18 @@ def build_mcp(
 
     @mcp.tool()
     @tool_audit("register_agent")
-    def register_agent(project_slug: str, agent_name: str, enrollment_code: str) -> dict[str, Any]:
+    # Bare Context: FastMCP injects the context only when the annotation is a plain class (not Context[...]).
+    def register_agent(ctx: Context, project_slug: str, agent_name: str, enrollment_code: str) -> dict[str, Any]:  # type: ignore[type-arg]
         """Register this agent in one project with an enrollment code from the dashboard (single use, 24 hours).
 
-        The shared MCP token is checked on the HTTP request before any tool runs. Without a valid code for this
-        project no session is created. The session expires after SBE_AGENT_SESSION_HOURS.
+        The shared MCP token is checked on the HTTP request before any tool runs. The client's own session credential
+        comes in the x-sbe-agent-session header and is bound to the new session; it is never returned. Without a
+        valid code for this project no session is created. The session expires after SBE_AGENT_SESSION_HOURS.
         """
         require_project(project_slug)
+        credential = _presented_credential(ctx)
+        if not credential or not CREDENTIAL_PATTERN.fullmatch(credential):
+            raise AgentAuthError(SESSION_REQUIRED)
         if engine is None:
             raise ValueError("Agent registration needs the persistent store.")
         if not HOLDER_PATTERN.fullmatch(agent_name):
@@ -231,6 +333,14 @@ def build_mcp(
                     now=datetime.now(UTC),
                     session_ttl=session_ttl,
                 )
+                # Same transaction: a credential already in use rolls back and leaves the code unused.
+                conn.execute(
+                    update(agent_sessions)
+                    .where(agent_sessions.c.id == registered.session_id)
+                    .values(credential_digest=digest(credential), source=_declared_source(ctx))
+                )
+        except IntegrityError:
+            raise AgentAuthError(SESSION_NOT_VALID) from None
         except EnrollmentError as exc:
             # The refusal is kept in its own transaction; the registration transaction was rolled back.
             with engine.begin() as conn:
@@ -253,52 +363,50 @@ def build_mcp(
     @tool_audit("claim_request")
     # Bare Context: FastMCP injects the context only when the annotation is a plain class (not Context[...]).
     def claim_request(ctx: Context, request_id: str, holder: str) -> dict[str, Any]:  # type: ignore[type-arg]
-        """Claim a request. Returns lease_token (shown once: keep it), the workspace folder name and the lease expiry.
+        """Claim a request. Returns the workspace folder name and the lease expiry. The claim belongs to your session.
 
         A claim that is not renewed before it expires goes back to Pending and its workspace is removed.
         A request can be claimed only a limited number of times, then it is Failed.
         """
-        if _agent_request_refused(queue, engine, request_id, holder, "claim"):
-            raise ScopeError(NOT_IN_SCOPE)  # the denial is committed above; unknown, inactive and hidden look the same
+        caller = authorize_request(ctx, request_id, "claim", holder)
         record, token = queue.claim(request_id, holder, source=_declared_source(ctx))
         if record.lease is None:  # claim() always sets the lease; this keeps the type honest
             raise RuntimeError("Claim did not produce a lease.")
+        held[request_id] = (caller.key, token)
+        binding = _binding(queue, request_id)
         return {
             **_summary(record),
-            "lease_token": token,
+            "base_revision": None if binding is None else binding["base_sha"],
             "lease_expires_at": record.lease.expires_at.isoformat(),
             "workspace": record.workspace,
         }
 
     @mcp.tool()
     @tool_audit("get_request_configuration")
-    def get_request_configuration(request_id: str, lease_token: str) -> dict[str, Any]:
-        """Return the request's configuration (form values only). Needs the active lease token."""
-        if _agent_request_refused(queue, engine, request_id, "mcp", "read"):
-            raise ScopeError(NOT_IN_SCOPE)  # the denial is committed above; unknown, inactive and hidden look the same
-        record = queue.get_configuration(request_id, lease_token)
+    def get_request_configuration(ctx: Context, request_id: str) -> dict[str, Any]:  # type: ignore[type-arg]
+        """Return the request's configuration (form values only). Needs your session's claim."""
+        caller = authorize_request(ctx, request_id, "read")
+        record = queue.get_configuration(request_id, held_token(caller, request_id))
         return {"request_id": record.id, "target_id": record.target_id, "configuration": record.configuration}
 
     @mcp.tool()
     @tool_audit("heartbeat")
-    def heartbeat(request_id: str, lease_token: str) -> dict[str, Any]:
+    def heartbeat(ctx: Context, request_id: str) -> dict[str, Any]:  # type: ignore[type-arg]
         """Tell the platform this agent is still working on the claimed request. It does not extend the lease.
 
         Call it while you work. An idle IDE does not send heartbeats by itself.
         """
-        if _agent_request_refused(queue, engine, request_id, "mcp", "heartbeat"):
-            raise ScopeError(NOT_IN_SCOPE)  # the denial is committed above; unknown, inactive and hidden look the same
-        record = queue.heartbeat(request_id, lease_token)
+        caller = authorize_request(ctx, request_id, "heartbeat")
+        record = queue.heartbeat(request_id, held_token(caller, request_id))
         expires = record.lease.expires_at.isoformat() if record.lease is not None else None
         return {**_summary(record), "lease_expires_at": expires}
 
     @mcp.tool()
     @tool_audit("report_progress")
-    def report_progress(request_id: str, lease_token: str, message: str, percent: int | None = None) -> dict[str, Any]:
+    def report_progress(ctx: Context, request_id: str, message: str, percent: int | None = None) -> dict[str, Any]:  # type: ignore[type-arg]
         """Report a short progress line (1 to 200 characters) shown on the dashboard. Never paste code or secrets."""
-        if _agent_request_refused(queue, engine, request_id, "mcp", "progress"):
-            raise ScopeError(NOT_IN_SCOPE)  # the denial is committed above; unknown, inactive and hidden look the same
-        record = queue.report_progress(request_id, lease_token, message, percent)
+        caller = authorize_request(ctx, request_id, "progress")
+        record = queue.report_progress(request_id, held_token(caller, request_id), message, percent)
         return {**_summary(record), "recorded": True}
 
     @mcp.tool()
@@ -331,6 +439,7 @@ def build_mcp(
     @mcp.tool()
     @tool_audit("create_request_from_cursor")
     def create_request_from_cursor(
+        ctx: Context,  # type: ignore[type-arg]
         project_slug: str,
         holder: str,
         target_key: str,
@@ -346,7 +455,9 @@ def build_mcp(
 
         A modify needs existing_item_id: the inventory item of this project and target that it changes (D.7).
         The same refusal applies as on the dashboard and the REST API."""
+        caller = authenticate(ctx)
         require_project(project_slug)
+        _require_own(caller, project_slug, holder)
         if engine is None:
             raise ValueError("Requests from Cursor need the persistent store.")
         if not HOLDER_PATTERN.fullmatch(holder):
@@ -437,25 +548,27 @@ def build_mcp(
     @mcp.tool()
     @tool_audit("update_request_status")
     def update_request_status(
+        ctx: Context,  # type: ignore[type-arg]
         request_id: str,
-        lease_token: str,
         target_state: Literal["Pending", "Failed"],
     ) -> dict[str, Any]:
         """Release the request back to Pending, or mark it Failed. Either way the workspace is removed."""
-        if _agent_request_refused(queue, engine, request_id, "mcp", "status"):
-            raise ScopeError(NOT_IN_SCOPE)  # the denial is committed above; unknown, inactive and hidden look the same
-        record = queue.update_status(request_id, lease_token, RequestState(target_state))
+        caller = authorize_request(ctx, request_id, "status")
+        record = queue.update_status(request_id, held_token(caller, request_id), RequestState(target_state))
+        held.pop(request_id, None)
         return _summary(record)
 
     @mcp.tool()
     @tool_audit("submit_code_diff")
-    def submit_code_diff(request_id: str, lease_token: str) -> dict[str, Any]:
+    def submit_code_diff(ctx: Context, request_id: str) -> dict[str, Any]:  # type: ignore[type-arg]
         """Submit the changes made in the workspace. The platform reads the diff itself. Nothing is committed."""
-        if _agent_request_refused(queue, engine, request_id, "mcp", "submit"):
-            raise ScopeError(NOT_IN_SCOPE)  # the denial is committed above; unknown, inactive and hidden look the same
-        record = queue.submit_code_diff(request_id, lease_token)
+        caller = authorize_request(ctx, request_id, "submit")
+        record = queue.submit_code_diff(request_id, held_token(caller, request_id))
+        held.pop(request_id, None)
+        validation = _start_validation(validate, queue, record)
         return {
             **_summary(record),
+            "validation": validation,
             "changed_files": list(record.changed_files),
             "diff_ref": record.diff_ref,
         }
@@ -475,17 +588,21 @@ def build_mcp(
 
     @mcp.tool()
     @tool_audit("get_request_stack_directory")
-    def get_request_stack_directory(request_id: str, lease_token: str) -> dict[str, Any]:
+    def get_request_stack_directory(ctx: Context, request_id: str) -> dict[str, Any]:  # type: ignore[type-arg]
         """Read-only (E.4): the stack directory of a request you have claimed. Change only files under it."""
-        if _agent_request_refused(queue, engine, request_id, "mcp", "read"):
-            raise ScopeError(NOT_IN_SCOPE)  # the denial is committed above; unknown, inactive and hidden look the same
-        queue.get_configuration(request_id, lease_token)  # scope and active lease are checked here
+        caller = authorize_request(ctx, request_id, "read")
+        queue.get_configuration(request_id, held_token(caller, request_id))  # the active lease is checked here
         if engine is None:
             raise ValueError("Stack context needs the persistent store.")
         try:
-            return cursor_context.request_stack(engine, request_id)
+            found = cursor_context.request_stack(engine, request_id)
         except cursor_context.ContextNotFound as exc:
             raise ScopeError(NOT_IN_SCOPE) from exc
+        binding = _binding(queue, request_id)
+        # A request with no stack of its own is bound to its target's stack: report the folder the submit is held to.
+        if found["stack_directory"] is None and binding is not None and binding["stack_dir"] != ".":
+            found["stack_directory"] = binding["stack_dir"]
+        return found
 
     return mcp
 
@@ -518,6 +635,59 @@ def _active_project_id(conn: Any, project_slug: str) -> uuid.UUID | None:
         select(projects.c.id).where(projects.c.slug == project_slug, projects.c.status == "active")
     ).scalar_one_or_none()
     return None if found is None else uuid.UUID(str(found))
+
+
+def _binding(queue: RequestQueue, request_id: str) -> dict[str, str | None] | None:
+    """The workspace binding of the last claim (E03): base, stack directory and diff reference."""
+    try:
+        return queue._workspaces.binding(request_id)  # noqa: SLF001 - no public getter on the queue yet
+    except WorkspaceError:
+        return None
+
+
+def _start_validation(
+    validate: Callable[[ValidationInput], object] | None, queue: RequestQueue, record: RequestRecord
+) -> str:
+    """Hand a stored submission to validation. "queued" or "not_run"; never a pass. The submit stands either way."""
+    workspaces = queue._workspaces  # noqa: SLF001 - no public getter yet
+    source = workspaces._source  # noqa: SLF001
+    binding = _binding(queue, record.id)
+    if validate is None or binding is None or not source or not record.diff_ref or not record.diff_sha256:
+        return "not_run"
+    try:
+        request = ValidationInput(
+            request_id=record.id,
+            source_repo=Path(source),
+            base_branch=str(binding["base_branch"]),
+            base_sha=str(binding["base_sha"]),
+            patch=(workspaces.root / record.diff_ref).read_bytes().decode("utf-8"),
+            diff_sha256=record.diff_sha256,
+            stack_dir=binding["stack_dir"] or ".",
+        )
+    except Exception as exc:  # the diff is already stored: a handoff failure is "not_run", not a failed submit
+        logger.warning("validation of %s was not started: %s", record.id, type(exc).__name__)
+        return "not_run"
+
+    def run() -> None:
+        try:
+            validate(request)
+        except Exception as exc:  # the type only: the text may hold paths or source
+            logger.warning("validation of %s stopped: %s", request.request_id, type(exc).__name__)
+
+    threading.Thread(target=run, name=f"validate-{record.id}", daemon=True).start()
+    return "queued"
+
+
+def _request_project(engine: Engine | None, request_id: str) -> str | None:
+    if engine is None:
+        return None
+    with engine.connect() as conn:
+        found: str | None = conn.execute(
+            select(projects.c.slug)
+            .select_from(requests.join(projects, projects.c.id == requests.c.project_id))
+            .where(requests.c.code == request_id)
+        ).scalar_one_or_none()
+    return found
 
 
 def _in_queue_scope(queue: RequestQueue, request_id: str) -> bool:

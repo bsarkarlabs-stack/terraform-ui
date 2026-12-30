@@ -1,23 +1,25 @@
 "use client";
 
 // The subnet form (C9-1). Each change is checked by the platform API through a server action. The tfvars preview
-// is shown only when the API says the values are valid. Nothing is created here; a change request is made from
-// the New change page.
-import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
-import { checkSubnetAction, type SubnetCheck } from "@/app/catalog/subnet/actions";
+// is shown only when the API says the values are valid. After a review step the request is created by the API,
+// which checks the values again. The page gives this form a key per target, so a target change drops every choice.
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { checkSubnetAction, submitSubnetAction, type SubnetCheck } from "@/app/catalog/subnet/actions";
+import { fieldA11y } from "../lib/field-a11y";
+import { ReviewSummary } from "@/components/ReviewSummary";
+import { useReviewedSubmit } from "@/components/use-reviewed-submit";
+import { summaryError } from "@/lib/network-submit";
 import { buildSubnetTfvars, SUBNET_MAIN_TF_PREVIEW } from "@/lib/subnet-hcl";
 import type { VpcOut } from "@/lib/api/subnets";
 import type { TargetOut } from "@/lib/api/types";
 
 type Props = {
   slug: string;
-  targets: TargetOut[];
   target: TargetOut;
   vpcs: VpcOut[];
 };
 
-export function SubnetForm({ slug, targets, target, vpcs }: Props) {
+export function SubnetForm({ slug, target, vpcs }: Props) {
   const first = vpcs[0];
   const [vpcId, setVpcId] = useState(first?.id ?? "");
   const [subnetName, setSubnetName] = useState("pt-test-private-a");
@@ -34,6 +36,10 @@ export function SubnetForm({ slug, targets, target, vpcs }: Props) {
     [target.key, vpcId, subnetName, cidr, az, routeTableId],
   );
   const valuesKey = JSON.stringify(values);
+  const [summary, setSummary] = useState("");
+  const [tried, setTried] = useState(false);
+  const request = useReviewedSubmit(JSON.stringify([values, summary]));
+  const reviewButton = useRef<HTMLButtonElement>(null);
   const check = answer?.key === valuesKey ? answer.result : null;
 
   // Ask the API on every change. A stale answer is ignored, so only the latest check is shown.
@@ -60,101 +66,127 @@ export function SubnetForm({ slug, targets, target, vpcs }: Props) {
     setCidr(found ? suggestCidr(found.cidr) : "");
   }
 
-  const errors = check?.status === "invalid" ? check.errors : {};
+  const errors: Record<string, string> = { ...(check?.status === "invalid" ? check.errors : {}), ...request.fields };
   const valid = check?.status === "valid";
+  const summaryProblem = tried ? (summaryError(summary) ?? errors.summary) : errors.summary;
   const tfvars = valid
     ? buildSubnetTfvars({ vpcId, subnetName, cidr, az, routeTableId }, target.region_label)
     : null;
-  const enc = encodeURIComponent(slug);
+
+  function onReview(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setTried(true);
+    if (valid && !summaryError(summary)) request.review();
+  }
+
+  function onBack() {
+    request.close();
+    reviewButton.current?.focus();
+  }
 
   return (
     <>
       <div className="panel">
-        <form method="get" action="/catalog/subnet" aria-label="Choose target" style={{ marginBottom: 16 }}>
-          <input type="hidden" name="project" value={slug} />
-          <div className="field" style={{ maxWidth: 360 }}>
-            <label htmlFor="target">Target</label>
-            <select id="target" name="target" defaultValue={target.key}>
-              {targets.map((t) => (
-                <option key={t.key} value={t.key}>
-                  {t.label} ({t.environment})
-                </option>
-              ))}
-            </select>
-          </div>
-          <p>
-            <button className="btn secondary" type="submit">
-              Show VPCs for this target
-            </button>
-          </p>
-        </form>
-
         {vpcs.length === 0 ? (
           <div className="notice">No VPC is registered for this target, so a subnet cannot be checked here.</div>
         ) : (
-          <div className="form-grid">
+          <form id="subnet-form" className="form-grid" aria-label="Subnet request" onSubmit={onReview} noValidate>
             <div className="field">
               <label htmlFor="vpc">VPC</label>
-              <select id="vpc" value={vpcId} aria-invalid={errors.vpc_id ? true : undefined} onChange={(e) => chooseVpc(e.target.value)}>
+              <select id="vpc" value={vpcId} {...fieldA11y("vpc", errors.vpc_id)} onChange={(e) => chooseVpc(e.target.value)}>
                 {vpcs.map((v) => (
                   <option key={v.id} value={v.id}>
                     {v.name} ({v.cidr})
                   </option>
                 ))}
               </select>
-              {errors.vpc_id && <div className="error">{errors.vpc_id}</div>}
+              {errors.vpc_id && <div id="vpc-error" className="error">{errors.vpc_id}</div>}
             </div>
 
             <div className="field">
               <label htmlFor="name">Subnet name</label>
-              <input id="name" value={subnetName} aria-invalid={errors.subnet_name ? true : undefined} onChange={(e) => setSubnetName(e.target.value)} />
-              {errors.subnet_name && <div className="error">{errors.subnet_name}</div>}
+              <input id="name" value={subnetName} {...fieldA11y("name", errors.subnet_name)} onChange={(e) => setSubnetName(e.target.value)} />
+              {errors.subnet_name && <div id="name-error" className="error">{errors.subnet_name}</div>}
             </div>
 
             <div className="field">
               <label htmlFor="cidr">CIDR block</label>
-              <input id="cidr" value={cidr} aria-invalid={errors.cidr ? true : undefined} onChange={(e) => setCidr(e.target.value)} />
-              <div className="hint">Between /16 and /28, inside the VPC range, no overlap with existing subnets.</div>
-              {errors.cidr && <div className="error">{errors.cidr}</div>}
+              <input id="cidr" value={cidr} {...fieldA11y("cidr", errors.cidr, "cidr-hint")} onChange={(e) => setCidr(e.target.value)} />
+              <div id="cidr-hint" className="hint">Between /16 and /28, inside the VPC range, no overlap with existing subnets.</div>
+              {errors.cidr && <div id="cidr-error" className="error">{errors.cidr}</div>}
             </div>
 
             <div className="field">
               <label htmlFor="az">Availability zone</label>
-              <select id="az" value={az} aria-invalid={errors.az ? true : undefined} onChange={(e) => setAz(e.target.value)}>
+              <select id="az" value={az} {...fieldA11y("az", errors.az)} onChange={(e) => setAz(e.target.value)}>
                 {(vpc?.azs ?? []).map((a) => (
                   <option key={a} value={a}>
                     {a}
                   </option>
                 ))}
               </select>
-              {errors.az && <div className="error">{errors.az}</div>}
+              {errors.az && <div id="az-error" className="error">{errors.az}</div>}
             </div>
 
             <div className="field">
               <label htmlFor="rt">Route table</label>
-              <select id="rt" value={routeTableId} aria-invalid={errors.route_table_id ? true : undefined} onChange={(e) => setRouteTableId(e.target.value)}>
+              <select id="rt" value={routeTableId} {...fieldA11y("rt", errors.route_table_id)} onChange={(e) => setRouteTableId(e.target.value)}>
                 {(vpc?.route_tables ?? []).map((rt) => (
                   <option key={rt} value={rt}>
                     {rt}
                   </option>
                 ))}
               </select>
-              {errors.route_table_id && <div className="error">{errors.route_table_id}</div>}
+              {errors.route_table_id && <div id="rt-error" className="error">{errors.route_table_id}</div>}
             </div>
-          </div>
+
+            <div className="field">
+              <label htmlFor="summary">Summary (required)</label>
+              <input
+                id="summary"
+                value={summary}
+                maxLength={200}
+                {...fieldA11y("summary", summaryProblem)}
+                onChange={(e) => setSummary(e.target.value)}
+              />
+              {summaryProblem && (
+                <div id="summary-error" className="error">
+                  {summaryProblem}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <button className="btn primary" type="submit" ref={reviewButton}>
+                Review request
+              </button>
+              <span className="hint" role="status" style={{ marginLeft: 12 }}>
+                {valid ? "The platform accepts these values." : check?.status === "invalid" ? "Fix the fields above." : "Checking…"}
+              </span>
+            </div>
+          </form>
         )}
 
         {check?.status === "unavailable" && <div className="notice warn" role="alert">{check.message}</div>}
-
-        <div style={{ marginTop: 16 }}>
-          <Link className="btn primary" href={`/requests/new?project=${enc}&target=${encodeURIComponent(target.key)}&type=aws_subnet`}>
-            Continue to a change request
-          </Link>
-          <span className="hint" style={{ marginLeft: 12 }}>
-            {valid ? "The platform accepts these values." : check?.status === "invalid" ? "Fix the fields above." : "Checking…"}
-          </span>
-        </div>
+        {request.message && <div className="notice warn" role="alert">{request.message}</div>}
       </div>
+
+      {request.reviewing && valid && (
+        <ReviewSummary
+          rows={[
+            { label: "Target", value: `${target.label} (${target.environment})` },
+            { label: "VPC", value: vpc ? `${vpc.name} (${vpc.id}, ${vpc.cidr})` : vpcId },
+            { label: "Subnet name", value: subnetName },
+            { label: "CIDR block", value: cidr },
+            { label: "Availability zone", value: az },
+            { label: "Route table", value: routeTableId },
+            { label: "Summary", value: summary.trim() },
+          ]}
+          pending={request.pending}
+          onBack={onBack}
+          onSubmit={() => request.submit((key) => submitSubnetAction(slug, values, summary, key))}
+        />
+      )}
 
       <h2>Preview: terraform.tfvars</h2>
       {tfvars ? (

@@ -11,6 +11,11 @@ class RequestState(StrEnum):
     CODE_READY = "CodeReady"
     NEEDS_CORRECTION = "NeedsCorrection"
     VALIDATED = "Validated"
+    CODE_COMMITTED = "CodeCommitted"
+    PLANNING = "Planning"
+    AWAITING_APPROVAL = "AwaitingApproval"
+    APPLYING = "Applying"
+    VERIFYING = "Verifying"
     COMPLETED = "Completed"
     FAILED = "Failed"
     REJECTED = "Rejected"
@@ -20,12 +25,18 @@ class TransitionError(ValueError):
     """Raised for a state change that the rules do not allow. The message is safe to show."""
 
 
+# Master section 10. Independent approval is the only way into Applying, and verification the only way into Completed.
 _ALLOWED: dict[RequestState, frozenset[RequestState]] = {
     RequestState.PENDING: frozenset({RequestState.CLAIMED, RequestState.REJECTED}),
     RequestState.CLAIMED: frozenset({RequestState.CODE_READY, RequestState.PENDING, RequestState.FAILED}),
     RequestState.CODE_READY: frozenset({RequestState.VALIDATED, RequestState.NEEDS_CORRECTION}),
     RequestState.NEEDS_CORRECTION: frozenset({RequestState.CLAIMED, RequestState.REJECTED}),
-    RequestState.VALIDATED: frozenset({RequestState.COMPLETED, RequestState.FAILED}),
+    RequestState.VALIDATED: frozenset({RequestState.CODE_COMMITTED}),
+    RequestState.CODE_COMMITTED: frozenset({RequestState.PLANNING}),
+    RequestState.PLANNING: frozenset({RequestState.AWAITING_APPROVAL, RequestState.FAILED}),
+    RequestState.AWAITING_APPROVAL: frozenset({RequestState.APPLYING, RequestState.PLANNING, RequestState.REJECTED}),
+    RequestState.APPLYING: frozenset({RequestState.VERIFYING, RequestState.FAILED}),
+    RequestState.VERIFYING: frozenset({RequestState.COMPLETED, RequestState.FAILED}),
     RequestState.FAILED: frozenset({RequestState.PENDING}),
     RequestState.COMPLETED: frozenset(),
     RequestState.REJECTED: frozenset(),

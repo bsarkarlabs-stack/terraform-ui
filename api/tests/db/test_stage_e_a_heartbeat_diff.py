@@ -24,7 +24,6 @@ from sqlalchemy import Engine, func, select
 
 from app.auth.identity import Identity
 from app.db.schema import agent_sessions, audit_events, code_revisions, jobs, leases, platform_events, requests
-from app.mcp_server import build_mcp
 from app.routers.events_api import fetch_events_snapshot
 from app.services.activity import ActivityLog
 from app.services.request_queue import RequestQueue
@@ -33,6 +32,7 @@ from tests.db.helpers import admin_context, uid
 from tests.db.stage_b_support import (
     GOOD_CONFIG,
     Clock,
+    build_agent_mcp,
     call_tool,
     make_project,
     make_source_repo,
@@ -62,7 +62,7 @@ def _setup(engine: Engine, tmp_path: Path, clock: Clock) -> tuple[dict[str, Any]
     source = make_source_repo(tmp_path)
     work = tmp_path / "work"
     queue = queue_for(engine, work, source, frozenset({project["slug"]}), clock)
-    mcp = build_mcp(queue, ActivityLog(work), engine)
+    mcp = build_agent_mcp(queue, ActivityLog(work), engine)
     return {"id": project["id"], "slug": project["slug"], "request_id": request_id, "code": code}, mcp, queue, work
 
 
@@ -73,15 +73,14 @@ def test_e7_1_and_t_e7_01_heartbeat_keeps_the_session_active_and_progress_is_one
     sweep does not mark it. A progress line is stored as request.progress, with a payload under 2048 bytes."""
     clock = Clock()
     project, mcp, queue, _ = _setup(app_engine, tmp_path, clock)
-    claimed = call_tool(mcp, "claim_request", request_id=project["code"], holder="cursor-owner")
+    call_tool(mcp, "claim_request", request_id=project["code"], holder="cursor-owner")
 
     clock.advance(timedelta(minutes=1))
-    call_tool(mcp, "heartbeat", request_id=project["code"], lease_token=claimed["lease_token"])
+    call_tool(mcp, "heartbeat", request_id=project["code"])
     call_tool(
         mcp,
         "report_progress",
         request_id=project["code"],
-        lease_token=claimed["lease_token"],
         message="Editing subnet.tf",
         percent=50,
     )
@@ -104,7 +103,14 @@ def test_e7_1_and_t_e7_01_heartbeat_keeps_the_session_active_and_progress_is_one
         )
     assert session.status == "active"
     assert session.last_heartbeat_at == clock.now  # the heartbeat time, not the claim time
-    assert queue.sweep_all()["lost_sessions"] == 0
+    queue.sweep_all()  # the database is shared, so the sweep's total counts other tests' sessions too
+    with app_engine.connect() as conn:
+        swept = conn.execute(
+            select(agent_sessions.c.status)
+            .join(leases, leases.c.agent_session_id == agent_sessions.c.id)
+            .where(leases.c.request_id == project["request_id"])
+        ).scalar_one()
+    assert swept == "active"
     assert len(progress) == 1 and progress[0]["message"] == "Editing subnet.tf"
     assert len(json.dumps(progress[0])) < 2048
 
@@ -150,10 +156,10 @@ def test_e8_1_and_t_e8_01_submitted_diff_has_a_revision_row_and_a_file(app_engin
     patch, and the patch file under work/_diffs/."""
     clock = Clock()
     project, mcp, _, work = _setup(app_engine, tmp_path, clock)
-    claimed = call_tool(mcp, "claim_request", request_id=project["code"], holder="cursor-owner")
+    call_tool(mcp, "claim_request", request_id=project["code"], holder="cursor-owner")
     (work / project["code"] / "subnet.tf").write_text(f"# change {uid()}\n", encoding="utf-8")
 
-    call_tool(mcp, "submit_code_diff", request_id=project["code"], lease_token=claimed["lease_token"])
+    call_tool(mcp, "submit_code_diff", request_id=project["code"])
 
     patch_file = work / "_diffs" / f"{project['code']}.patch"
     patch = patch_file.read_text(encoding="utf-8")
@@ -174,7 +180,7 @@ def test_e8_2_and_t_e8_02_the_diff_event_is_in_the_snapshot_the_live_stream_read
     event seen before the submit. The live stream reads the same snapshot."""
     clock = Clock()
     project, mcp, _, work = _setup(app_engine, tmp_path, clock)
-    claimed = call_tool(mcp, "claim_request", request_id=project["code"], holder="cursor-owner")
+    call_tool(mcp, "claim_request", request_id=project["code"], holder="cursor-owner")
     with app_engine.connect() as conn:
         seen_before = conn.execute(
             select(func.coalesce(func.max(platform_events.c.id), 0)).where(
@@ -183,7 +189,7 @@ def test_e8_2_and_t_e8_02_the_diff_event_is_in_the_snapshot_the_live_stream_read
         ).scalar_one()
     (work / project["code"] / "subnet.tf").write_text("# live update\n", encoding="utf-8")
 
-    call_tool(mcp, "submit_code_diff", request_id=project["code"], lease_token=claimed["lease_token"])
+    call_tool(mcp, "submit_code_diff", request_id=project["code"])
 
     snapshot = fetch_events_snapshot(app_engine, admin_context(app_engine, project["id"]), int(seen_before))
     assert snapshot.allowed is True
@@ -201,11 +207,11 @@ def test_t_e8_03_the_patch_text_is_absent_from_platform_events_and_audit_events(
     the project."""
     clock = Clock()
     project, mcp, _, work = _setup(app_engine, tmp_path, clock)
-    claimed = call_tool(mcp, "claim_request", request_id=project["code"], holder="cursor-owner")
+    call_tool(mcp, "claim_request", request_id=project["code"], holder="cursor-owner")
     marker = f"e8-03-marker-{uid()}"
     (work / project["code"] / "subnet.tf").write_text(f"# {marker}\n", encoding="utf-8")
 
-    call_tool(mcp, "submit_code_diff", request_id=project["code"], lease_token=claimed["lease_token"])
+    call_tool(mcp, "submit_code_diff", request_id=project["code"])
 
     assert marker in (work / "_diffs" / f"{project['code']}.patch").read_text(encoding="utf-8")
     with app_engine.connect() as conn:

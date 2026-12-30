@@ -167,8 +167,11 @@ def test_t_b2_15_target_of_another_project_is_not_visible(app_engine: Engine, tm
     own = make_project(app_engine)
     other = make_project(app_engine)
     requester = make_user(app_engine, own, "requester")
-    make_target(app_engine, other)  # a target in the other project, same kind of key
+    foreign = make_target(app_engine, other)  # a real target that exists only in the other project
     client = _client(tmp_path, app_engine, requester["login"])
-    # The request names a target that exists only in the other project: it is unknown here (400), not leaked.
-    response = _post(client, own["slug"], "target-not-in-this-project", "b215-key-unknown")
-    assert response.status_code == 400
+    # Master 17.6: a foreign target gets the same 404 and body as a key that exists nowhere, so nothing is leaked.
+    response = _post(client, own["slug"], foreign["key"], "b215-key-foreign")
+    unknown = _post(client, own["slug"], "target-not-in-this-project", "b215-key-unknown")
+    assert response.status_code == unknown.status_code == 404
+    assert response.json() == unknown.json() == {"detail": "not found"}
+    assert client.get(f"/api/v1/projects/{own['slug']}/requests").json() == []

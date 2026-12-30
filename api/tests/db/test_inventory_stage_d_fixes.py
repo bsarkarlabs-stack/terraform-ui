@@ -97,25 +97,25 @@ def test_B7_an_aws_only_item_that_disappears_is_no_longer_deployed(app_engine: E
     execute_run(
         app_engine,
         first_run,
-        collect=lambda read_role, region: _subnets(["subnet-0000kept", "subnet-0000gone"]),
+        collect=lambda read_role, region: _subnets(["subnet-0123456789abc0a", "subnet-0123456789abc0b"]),
         source=lambda: None,
         catalog_collect=_no_catalog,
     )
-    assert _item(app_engine, target, "subnet-0000gone").deployment_status == "deployed"
+    assert _item(app_engine, target, "subnet-0123456789abc0b").deployment_status == "deployed"
 
     second_run = _new_run(app_engine, project, target)
     execute_run(
         app_engine,
         second_run,
-        collect=lambda read_role, region: _subnets(["subnet-0000kept"]),
+        collect=lambda read_role, region: _subnets(["subnet-0123456789abc0a"]),
         source=lambda: None,
         catalog_collect=_no_catalog,
     )
 
-    gone = _item(app_engine, target, "subnet-0000gone")
+    gone = _item(app_engine, target, "subnet-0123456789abc0b")
     assert gone.deployment_status == "not_deployed"
     assert gone.observed_run_id == first_run  # the last run that saw it stays visible
-    assert _item(app_engine, target, "subnet-0000kept").deployment_status == "deployed"
+    assert _item(app_engine, target, "subnet-0123456789abc0a").deployment_status == "deployed"
 
 
 def test_B7_a_partial_scan_of_the_type_changes_no_row(app_engine: Engine) -> None:
@@ -125,7 +125,7 @@ def test_B7_a_partial_scan_of_the_type_changes_no_row(app_engine: Engine) -> Non
     execute_run(
         app_engine,
         first_run,
-        collect=lambda read_role, region: _subnets(["subnet-0000stays"]),
+        collect=lambda read_role, region: _subnets(["subnet-0123456789abc0c"]),
         source=lambda: None,
         catalog_collect=_no_catalog,
     )
@@ -139,7 +139,7 @@ def test_B7_a_partial_scan_of_the_type_changes_no_row(app_engine: Engine) -> Non
         catalog_collect=_no_catalog,
     )
 
-    assert _item(app_engine, target, "subnet-0000stays").deployment_status == "deployed"
+    assert _item(app_engine, target, "subnet-0123456789abc0c").deployment_status == "deployed"
 
 
 # --- B12 -----------------------------------------------------------------------------------------------------------
@@ -153,7 +153,7 @@ def test_B12_the_run_finish_is_audited_in_the_same_transaction(app_engine: Engin
     execute_run(
         app_engine,
         run_id,
-        collect=lambda read_role, region: _subnets(["subnet-0000audit"]),
+        collect=lambda read_role, region: _subnets(["subnet-0123456789abc0d"]),
         source=lambda: None,
         catalog_collect=_no_catalog,
     )
@@ -220,11 +220,12 @@ def test_R6_a_finished_run_is_never_swept(app_engine: Engine) -> None:
     execute_run(
         app_engine,
         run_id,
-        collect=lambda read_role, region: _subnets(["subnet-0000done"]),
+        collect=lambda read_role, region: _subnets(["subnet-0123456789abc0e"]),
         source=lambda: None,
         catalog_collect=_no_catalog,
     )
     before = _run_status(app_engine, run_id)
+    assert before.status == "succeeded"
 
     swept = sweep_stale_runs(app_engine, NOW, 60)
 

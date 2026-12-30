@@ -13,7 +13,7 @@ from __future__ import annotations
 
 PROVIDER_VERSION = "5.100.0"
 
-ENABLED: frozenset[str] = frozenset({"aws_subnet", "aws_instance", "aws_eks_cluster"})
+ENABLED: frozenset[str] = frozenset({"aws_subnet", "aws_instance", "aws_security_group", "aws_eks_cluster"})
 
 BLOCKED_PREFIXES: tuple[str, ...] = (
     "aws_iam_",  # identity: design decision
@@ -26,5 +26,6 @@ FORM_FIELDS: dict[str, tuple[str, ...]] = {
     # A subnet request needs its CIDR and zone; the provider marks them optional, so they are listed here.
     "aws_subnet": ("cidr_block", "availability_zone"),
     "aws_instance": ("ami", "instance_type", "subnet_id"),
+    "aws_security_group": ("name", "description", "vpc_id"),
     "aws_eks_cluster": ("name", "role_arn", "version"),
 }

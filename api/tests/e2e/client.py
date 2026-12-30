@@ -54,11 +54,14 @@ def new_key(prefix: str) -> str:
 
 def subnet_configuration() -> dict[str, str]:
     """A valid aws_subnet configuration with a CIDR that is unlikely to repeat (no two open requests may match)."""
-    third = uuid.uuid4().int % 200 + 20
+    n = uuid.uuid4().int
     return {
         "vpc_id": "vpc-mock-01",
-        "cidr_block": f"10.{third}.{uuid.uuid4().int % 250}.0/24",
+        "subnet_name": f"e2e-{uuid.uuid4().hex[:12]}",
+        # Inside the mock VPC (10.10.0.0/16) and clear of its two existing /24 subnets.
+        "cidr_block": f"10.10.{n % 250 + 3}.{n // 250 % 16 * 16}/28",
         "availability_zone": "mock-az-a",
+        "route_table_id": "rtb-mock-private",
     }
 
 

@@ -31,7 +31,7 @@ def test_list_enabled_returns_only_enabled_types() -> None:
     assert response.status_code == 200
     body = response.json()
     types = {item["resource_type"] for item in body["items"]}
-    assert types == {"aws_subnet", "aws_instance", "aws_eks_cluster"}
+    assert types == {"aws_subnet", "aws_instance", "aws_security_group", "aws_eks_cluster"}
     assert all(item["state"] == "enabled" for item in body["items"])
     assert body["provider_version"] == "5.100.0"
 

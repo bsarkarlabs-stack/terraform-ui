@@ -95,7 +95,7 @@ test.describe("F-stage: validation, isolated workspace and local request branch"
       await expectIdentity(request, "e2e-admin");
       const code = await createDashboardRequest(request, newSummary("f11-1"));
       await page.goto(`/requests/${code}?project=${PROJECT}`);
-      await expect(page.locator(PROGRESS_CURRENT)).toHaveText("NeedsCorrection", { timeout: 300_000 });
+      await expect(page.locator(PROGRESS_CURRENT)).toHaveText("Needs correction", { timeout: 300_000 });
       await expect(page.getByText("base_moved")).toBeVisible();
     },
   );
@@ -146,7 +146,7 @@ test.describe("F-stage: validation, isolated workspace and local request branch"
       simulatedAgent(["submit-diff", code]);
       await page.goto(`/requests/${code}?project=${PROJECT}`);
       await expect(page.getByText("interrupted")).toBeVisible({ timeout: 120_000 });
-      await expect(page.locator(PROGRESS_CURRENT)).toHaveText("CodeReady");
+      await expect(page.locator(PROGRESS_CURRENT)).toHaveText("Code ready");
     },
   );
 

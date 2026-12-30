@@ -6,6 +6,7 @@ Rules enforced here:
 - The target must be an active target of the same project (composite foreign key as the last line of defence).
 - Idempotency: same key and same input returns the same request (200); same key with different input is 409.
 - An identical open request for the same target is 409 (partial unique index).
+- Subnet and security-group rules apply to every origin (services/resource_rules.py).
 - Configuration may not contain secret-looking names or values, and is capped in size. Secrets are referenced
   by name only, never stored.
 - Two origins: the dashboard (a signed-in user) and Cursor (an agent registered in the project).
@@ -43,6 +44,7 @@ from app.domain.secret_check import contains_secret
 from app.registry.catalog_policy import BLOCKED_PREFIXES, ENABLED
 from app.services.audit import record
 from app.services.inventory import record_modify_reference, resolve_modify_item
+from app.services.resource_rules import check_resource_rules
 
 SCOPE = "request.create"
 MAX_CONFIG_BYTES = 16384
@@ -273,6 +275,17 @@ def create_request(
     existing = _stored_idempotency(conn, project_id, idempotency_key)
     if existing is not None:
         return _replay_or_refuse(conn, existing, digest)
+    # Master 13.2 and 17.1: the same resource rules for every origin, before anything is written. After the replay
+    # lookup, so a stored request is still replayed when the inventory has changed since.
+    check_resource_rules(
+        conn,
+        project_id=project_id,
+        target_id=target_uuid,
+        target_key=target_key,
+        operation=operation,
+        resource_type=resource_type,
+        configuration=configuration,
+    )
 
     code = f"req-{uuid.uuid4().hex[:8]}"
     try:

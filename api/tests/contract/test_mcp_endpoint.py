@@ -102,5 +102,9 @@ def test_exposed_tools_are_exactly_the_reviewed_set(monkeypatch: pytest.MonkeyPa
             "create_request_from_cursor",
             "get_aws_inventory",
             "get_deployment_result",
+            # E.4, read-only and scoped (master 6.1, 6.2 context family): submit accepts changes only under the
+            # request's stack directory, so the agent has to be able to read it.
+            "get_project_stack_context",
+            "get_request_stack_directory",
         ]
     )

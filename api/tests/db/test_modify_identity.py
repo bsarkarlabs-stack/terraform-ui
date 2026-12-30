@@ -18,10 +18,9 @@ from sqlalchemy import Engine, func, select
 
 from app.db.inventory import request_inventory_refs
 from app.db.schema import jobs, requests
-from app.mcp_server import build_mcp
 from app.services.activity import ActivityLog
 from tests.db.helpers import uid
-from tests.db.stage_b_support import Clock, call_tool, make_source_repo, make_target, queue_for
+from tests.db.stage_b_support import Clock, build_agent_mcp, call_tool, make_source_repo, make_target, queue_for
 from tests.db.test_inventory_modify import _item
 from tests.db.test_inventory_modify_api import _target
 from tests.db.test_requests_api import GOOD_BODY, _client, _headers, _project
@@ -198,7 +197,7 @@ def test_case5_invalid_item_id_is_refused_and_writes_nothing(tmp_path: Path, app
 def _mcp(engine: Engine, tmp_path: Path, slugs: list[str]) -> Any:
     clock = Clock()
     queue = queue_for(engine, tmp_path / "work", make_source_repo(tmp_path), frozenset(slugs), clock)
-    return build_mcp(queue, ActivityLog(tmp_path / "work"), engine)
+    return build_agent_mcp(queue, ActivityLog(tmp_path / "work"), engine)
 
 
 def _cursor(mcp: Any, project: dict[str, Any], item_id: str | None, configuration: dict[str, Any], key: str) -> Any:

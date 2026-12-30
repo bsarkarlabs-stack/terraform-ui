@@ -1,14 +1,8 @@
 """E23 session binding (Stage E, decisions.md item 18): a lease token is never a tool argument or tool output.
 
 The owner rule (29 Dec 2026): lease tokens are sensitive credentials and never enter model-visible content.
-Tool arguments, tool outputs, chat context, logs and audit rows are all model-visible or model-adjacent.
-
-Current state, measured on this branch:
-- claim_request returns lease_token in its output, and five tools take lease_token as an argument.
-  T-E23-01 and T-E23-02 (claim output part) fail for that reason. They are strict xfail until the session
-  credential transport exists (E23-1). When the fix lands, a strict xfail that passes is reported as XPASS,
-  so the marker must then be removed.
-- The activity log and the outputs of the other tools already hold no token. Those guards pass today.
+The MCP process holds each lease token for the session that claimed (E23-1). The session check itself is stubbed here;
+tests/db/test_mcp_session_credential.py covers it on PostgreSQL.
 """
 
 from __future__ import annotations
@@ -26,10 +20,11 @@ from app.main import create_app
 from app.services.request_queue import RequestQueue
 from app.settings import McpSettings
 from tests.contract.test_mcp_tools import HEADERS, LOCAL_BASE, MCP_URL, TOKEN, _call
+from tests.mcp_agent_support import StubSession, stub_session  # noqa: F401 - fixture
+
+pytestmark = pytest.mark.usefixtures("stub_session")
 
 CREDENTIAL_ARGUMENTS = frozenset({"lease_token", "session_token", "credential", "token", "secret"})
-CLAIM_OUTPUT_XFAIL = "E23-1 open: claim_request still returns lease_token in its output (mcp_server.py claim)"
-ARGUMENT_XFAIL = "E23-1 open: lease_token is still a tool argument (heartbeat, report_progress and three more)"
 
 
 def _git(cwd: Path, *args: str) -> None:
@@ -89,7 +84,6 @@ def _tools(client: TestClient) -> list[dict[str, Any]]:
     return tools
 
 
-@pytest.mark.xfail(strict=True, reason=ARGUMENT_XFAIL)
 def test_t_e23_01_a_credential_is_refused_as_a_tool_argument(tmp_path: Path, source_repo: Path) -> None:
     """T-E23-01: no tool accepts a credential as an argument. The schema is the contract the model sees."""
     with TestClient(create_app(_settings(tmp_path, source_repo)), base_url=LOCAL_BASE) as client:
@@ -103,7 +97,6 @@ def test_t_e23_01_a_credential_is_refused_as_a_tool_argument(tmp_path: Path, sou
     assert offending == []
 
 
-@pytest.mark.xfail(strict=True, reason=CLAIM_OUTPUT_XFAIL)
 def test_t_e23_02_credential_absent_from_claim_output_and_activity_log(
     tmp_path: Path, source_repo: Path, captured_tokens: list[str]
 ) -> None:
@@ -120,15 +113,13 @@ def test_t_e23_02_credential_absent_from_claim_output_and_activity_log(
 def test_e23_activity_log_never_holds_a_lease_token(
     tmp_path: Path, source_repo: Path, captured_tokens: list[str]
 ) -> None:
-    """Guard (passes today): every logged line of a claim, heartbeat and release is token-free."""
+    """Every logged line of a claim, heartbeat and release is token-free."""
     work = tmp_path / "work"
     with TestClient(create_app(_settings(tmp_path, source_repo)), base_url=LOCAL_BASE) as client:
         _call(client, "claim_request", {"request_id": "req-0101", "holder": "agent-a"})
         (token,) = captured_tokens
-        _call(client, "heartbeat", {"request_id": "req-0101", "lease_token": token})
-        _call(
-            client, "update_request_status", {"request_id": "req-0101", "lease_token": token, "target_state": "Pending"}
-        )
+        _call(client, "heartbeat", {"request_id": "req-0101"})
+        _call(client, "update_request_status", {"request_id": "req-0101", "target_state": "Pending"})
     text = (work / "_activity.log").read_text(encoding="utf-8")
     assert "heartbeat | req-0101" in text
     assert token not in text
@@ -138,7 +129,7 @@ def test_e23_activity_log_never_holds_a_lease_token(
 def test_e23_no_other_tool_output_contains_a_lease_token(
     tmp_path: Path, source_repo: Path, captured_tokens: list[str]
 ) -> None:
-    """Guard (passes today): after the claim, no tool result, success or refusal, carries the issued token."""
+    """After the claim, no tool result, success or refusal, carries the issued token."""
     outputs: list[str] = []
     with TestClient(create_app(_settings(tmp_path, source_repo)), base_url=LOCAL_BASE) as client:
         _, claimed = _call(client, "claim_request", {"request_id": "req-0101", "holder": "agent-a"})
@@ -146,14 +137,13 @@ def test_e23_no_other_tool_output_contains_a_lease_token(
         calls: list[tuple[str, dict[str, Any]]] = [
             ("server_status", {}),
             ("list_pending_requests", {}),
-            ("get_request_configuration", {"request_id": "req-0101", "lease_token": token}),
-            ("get_request_configuration", {"request_id": "req-0101", "lease_token": "wrong"}),
-            ("heartbeat", {"request_id": "req-0101", "lease_token": token}),
-            ("report_progress", {"request_id": "req-0101", "lease_token": token, "message": "Editing subnet.tf"}),
+            ("get_request_configuration", {"request_id": "req-0101"}),
+            ("heartbeat", {"request_id": "req-0101"}),
+            ("report_progress", {"request_id": "req-0101", "message": "Editing subnet.tf"}),
             ("get_terraform_schema", {"resource_type": "aws_instance"}),
             ("get_deployment_result", {"request_id": "req-0101"}),
             ("get_aws_inventory", {"project_slug": "proj-demo", "target_key": "prod-east"}),
-            ("submit_code_diff", {"request_id": "req-0101", "lease_token": token}),
+            ("submit_code_diff", {"request_id": "req-0101"}),
         ]
         for name, arguments in calls:
             _, result = _call(client, name, arguments)

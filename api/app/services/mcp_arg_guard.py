@@ -2,8 +2,7 @@
 
 A session credential must never be a tool argument or part of model-visible content. This module is the
 pure check that a tool call's arguments do not carry one. The MCP tool-audit wrapper (mcp_server.py) calls it for
-every tool call before the tool runs. This is the argument side only; the transport of the session credential
-itself (E23-1) is a separate, still open decision.
+every tool call before the tool runs. The credential travels only in an HTTP header (agent_session_auth.SESSION_HEADER).
 
 Rules this module enforces:
 - Every string value and every mapping key in the arguments is checked, at any depth, through nested mappings and
@@ -18,20 +17,10 @@ Rules this module enforces:
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 from typing import Final
 
-from app.services.agent_session_auth import CREDENTIAL_PREFIX, SESSION_ID_BYTES
-
-# 32 hex characters, the session id that agent_session_auth writes as token_hex(SESSION_ID_BYTES).
-_SESSION_ID_CHARS: Final[int] = SESSION_ID_BYTES * 2
-# token_urlsafe(32) yields 43 url-safe characters. A shorter secret cannot come from issue().
-_MIN_SECRET_CHARS: Final[int] = 43
-
-_CREDENTIAL_PATTERN: Final[re.Pattern[str]] = re.compile(
-    f"{re.escape(CREDENTIAL_PREFIX)}[0-9a-f]{{{_SESSION_ID_CHARS}}}\\.[A-Za-z0-9_\\-]{{{_MIN_SECRET_CHARS},}}"
-)
+from app.services.agent_session_auth import CREDENTIAL_PATTERN
 
 _REFUSAL_MESSAGE: Final[str] = "Session credential refused in tool arguments."
 
@@ -76,5 +65,5 @@ def refuse_session_credential_in_args(args: Mapping[str, object]) -> None:
     Returns None when no string value matches. The raised error holds no part of the matched text.
     """
     for value in _string_values(args):
-        if _CREDENTIAL_PATTERN.search(value) is not None:
+        if CREDENTIAL_PATTERN.search(value) is not None:
             raise SessionCredentialInArgsError()

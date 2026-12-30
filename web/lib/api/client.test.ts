@@ -145,11 +145,15 @@ describe("path segments (traversal)", () => {
 
 describe("resource functions", () => {
   it("encodes the project slug so it cannot change the route", async () => {
-    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(respond(404, { detail: "nope" }));
-    const result = await getProject("../admin");
-    expect(result).toEqual({ ok: false, kind: "not_found", detail: "nope" });
-    expect(String(spy.mock.calls[0][0])).toContain("/api/v1/projects/..%2Fadmin");
-    expect(segment("a/b c")).toBe("a%2Fb%20c");
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(respond(200, {}));
+    // A value that could leave its prefix is refused before any call, even encoded.
+    for (const value of ["../admin", "a/b", "a\\b", "%2e%2e", ".", ""]) {
+      expect(() => getProject(value), value).toThrow("Unsafe path segment");
+    }
+    expect(spy).not.toHaveBeenCalled();
+    await getProject("a b?c#d");
+    expect(String(spy.mock.calls[0][0])).toContain("/api/v1/projects/a%20b%3Fc%23d");
+    expect(segment("a b")).toBe("a%20b");
   });
 
   it("sends a normal slug to the project route", async () => {

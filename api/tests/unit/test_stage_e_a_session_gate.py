@@ -73,7 +73,7 @@ def test_t_e1_01_the_correct_token_reaches_the_tool_list(tmp_path: Path) -> None
     assert {"list_pending_requests", "claim_request", "submit_code_diff"} <= names
 
 
-@pytest.mark.xfail(strict=True, reason="E.1 not implemented")
+@pytest.mark.xfail(strict=True, reason="read-only list tools still need the shared bearer token only")
 def test_t_e1_02_every_tool_needs_a_session_credential_not_only_the_shared_token(tmp_path: Path) -> None:
     """T-E1-02 (gap, E1-2). Each agent should also present a valid session credential, and the credential of
     project A must be refused on project B (audited). Today the shared bearer token alone is enough: the tools take

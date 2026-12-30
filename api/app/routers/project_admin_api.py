@@ -172,7 +172,18 @@ def _refuse_role_ref(value: str, field: str) -> None:
         ) from exc
 
 
-@router.post("", response_model=ProjectOut, status_code=201)
+@router.post(
+    "",
+    response_model=ProjectOut,
+    status_code=201,
+    # The body is read raw (see below), so the published request schema is declared here (C0-2).
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {"application/json": {"schema": ProjectCreateIn.model_json_schema()}},
+        }
+    },
+)
 def create_project(
     request: Request,
     raw: Any = Body(...),
@@ -499,6 +510,7 @@ def add_repository(
     except ConnectionDetailError as exc:
         raise HTTPException(status_code=400, detail={"field": exc.field, "reason": exc.reason}) from exc
     _refuse_reference(body.repo_ref, "repo_ref")
+    _refuse_secret(body.default_branch, "default_branch")
     try:
         with engine.begin() as conn:
             conn.execute(
@@ -546,6 +558,7 @@ def add_target(
             status_code=400,
             detail={"field": "region_label", "reason": "must look like an AWS region name"},
         ) from exc
+    _refuse_secret(body.branch, "branch")
     try:
         check_default_branch(body.branch)
     except ConnectionDetailError as exc:

@@ -92,7 +92,13 @@ def _project_with_request(engine: Engine) -> dict[str, Any]:
             operation="create",
             resource_type="aws_subnet",
             summary="Store test",
-            configuration={"vpc_id": "vpc-mock-01", "cidr_block": "10.10.3.0/24"},
+            configuration={
+                "vpc_id": "vpc-mock-01",
+                "subnet_name": "app-private-a",
+                "cidr_block": "10.10.3.0/24",
+                "availability_zone": "mock-az-a",
+                "route_table_id": "rtb-mock-private",
+            },
         )
     return {"slug": slug, "project_id": project_id, "target_id": target_id, "code": code, "request_id": request_id}
 

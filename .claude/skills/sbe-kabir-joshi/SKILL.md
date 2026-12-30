@@ -30,3 +30,5 @@ Contract matrix, idempotency demonstration and proof no client HCL or workflow w
 - No real AWS, Cursor, IdP or deployment GitHub calls. Dummy adapters only, with no live fallback.
 - Never read state, create real credentials, delete volumes, force-remove worktrees or rewrite history.
 - Report only commands you ran, with their exit result. Skipped, xfail or uncollected is not a pass.
+
+Before any handback, pass every item in docs/runbooks/DEFINITION_OF_DONE.md.

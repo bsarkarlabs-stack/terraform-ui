@@ -31,15 +31,23 @@ from mcp.server.fastmcp.exceptions import ToolError
 from sqlalchemy import Engine, select, text
 
 from app.db.schema import agent_sessions, leases
-from app.mcp_server import build_mcp
 from app.services.activity import ActivityLog
 from app.services.agent_enrollment import create_enrollment, revoke_session
 from app.services.request_queue import RequestQueue
 from tests.db.conftest import app_engine, owner_engine  # noqa: F401  (PostgreSQL fixtures, see `engine`)
-from tests.db.stage_b_support import Clock, call_tool, make_project, make_source_repo, make_target, make_user, queue_for
+from tests.db.stage_b_support import (
+    Clock,
+    build_agent_mcp,
+    call_tool,
+    make_project,
+    make_source_repo,
+    make_target,
+    make_user,
+    queue_for,
+)
 
 NEEDS_POSTGRES = "needs PostgreSQL (owner run)"
-REFUSAL = "No active lease|Lease has expired"
+REFUSAL = "No active lease|Lease has expired|revoked"
 SESSION_TTL = timedelta(hours=12)
 
 pytestmark = pytest.mark.skipif(
@@ -56,7 +64,6 @@ class Scenario:
     mcp: FastMCP
     registration_session: uuid.UUID  # the session the admin revokes from the dashboard
     code: str  # the claimed request
-    token: str  # its lease token (shown once by claim_request)
     claim_session: Any  # the agent_sessions row of the claim (a different row from the registration session)
 
 
@@ -75,7 +82,7 @@ def source(tmp_path: Path) -> Path:
 
 def _mcp(engine: Engine, tmp_path: Path, source: Path, slug: str, clock: Clock) -> FastMCP:
     queue: RequestQueue = queue_for(engine, tmp_path / "work", source, frozenset([slug]), clock)
-    return build_mcp(queue, ActivityLog(tmp_path / "work"), engine, session_ttl=SESSION_TTL)
+    return build_agent_mcp(queue, ActivityLog(tmp_path / "work"), engine, session_ttl=SESSION_TTL)
 
 
 def _scenario(engine: Engine, tmp_path: Path, source: Path) -> Scenario:
@@ -109,7 +116,7 @@ def _scenario(engine: Engine, tmp_path: Path, source: Path) -> Scenario:
         configuration={"vpc_id": "vpc-mock-01", "cidr_block": "10.10.4.0/24", "availability_zone": "mock-az-a"},
         idempotency_key=f"m1-{project['slug']}",
     )
-    claimed = call_tool(mcp, "claim_request", request_id=created["code"], holder="cursor-owner")
+    call_tool(mcp, "claim_request", request_id=created["code"], holder="cursor-owner")
     claim_session = _open_lease(engine, created["code"]).agent_session_id
     return Scenario(
         project=project,
@@ -118,7 +125,6 @@ def _scenario(engine: Engine, tmp_path: Path, source: Path) -> Scenario:
         mcp=mcp,
         registration_session=uuid.UUID(str(registered["session_id"])),
         code=str(created["code"]),
-        token=str(claimed["lease_token"]),
         claim_session=claim_session,
     )
 
@@ -181,7 +187,7 @@ def test_t_m1_02_heartbeat_after_revoke_is_refused_and_does_not_revive_the_sessi
 
     # A refusal: a ToolError with the lease message. A server error would be another exception type and fails here.
     with pytest.raises(ToolError, match=REFUSAL):
-        call_tool(scenario.mcp, "heartbeat", request_id=scenario.code, lease_token=scenario.token)
+        call_tool(scenario.mcp, "heartbeat", request_id=scenario.code)
 
     after = _session(engine, scenario.claim_session)
     assert after.status == "closed"
@@ -199,11 +205,10 @@ def test_t_m1_03_progress_and_submit_after_revoke_are_refused(engine: Engine, tm
             scenario.mcp,
             "report_progress",
             request_id=scenario.code,
-            lease_token=scenario.token,
             message="still working",
         )
     with pytest.raises(ToolError, match=REFUSAL):
-        call_tool(scenario.mcp, "submit_code_diff", request_id=scenario.code, lease_token=scenario.token)
+        call_tool(scenario.mcp, "submit_code_diff", request_id=scenario.code)
 
     # The refused calls wrote nothing: the request did not move to CodeReady and the claim session stays closed.
     assert _request_state(engine, scenario.code) != "CodeReady"

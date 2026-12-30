@@ -3,7 +3,8 @@
 // Project create (C2-3) and settings (C2-4) forms. Both call server actions, which call the API. The API decides
 // who may do what, and its refusal is shown as a fixed message.
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { cloneElement, useState, type FormEvent } from "react";
+import { fieldA11y } from "../lib/field-a11y";
 import { createProjectAction, updateProjectAction } from "@/app/projects/actions";
 import { Alert } from "@/components/ui";
 import { withProject } from "@/lib/onboarding";
@@ -21,13 +22,17 @@ function Field({
   label: string;
   error?: string;
   hint?: string;
-  children: React.ReactNode;
+  children: React.ReactElement;
 }) {
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>
-      {children}
-      {hint && !error && <div className="hint">{hint}</div>}
+      {cloneElement(children, fieldA11y(id, error, hint && !error ? `${id}-hint` : undefined))}
+      {hint && !error && (
+        <div className="hint" id={`${id}-hint`}>
+          {hint}
+        </div>
+      )}
       {error && (
         <div className="error" id={`${id}-error`}>
           {error}
@@ -75,7 +80,7 @@ export function ProjectCreateForm({ continueTo }: { continueTo?: string }) {
     <form aria-label="Create project form" onSubmit={onSubmit} noValidate>
       <div className="form-grid">
         <Field id="pc-name" label="Project name" error={errors.name}>
-          <input id="pc-name" value={name} onChange={(e) => setName(e.target.value)} aria-invalid={!!errors.name} />
+          <input id="pc-name" value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
         <Field
           id="pc-slug"
@@ -83,7 +88,7 @@ export function ProjectCreateForm({ continueTo }: { continueTo?: string }) {
           error={errors.slug}
           hint="Lowercase letters, digits and dashes. It cannot be changed later."
         >
-          <input id="pc-slug" value={slug} onChange={(e) => setSlug(e.target.value)} aria-invalid={!!errors.slug} />
+          <input id="pc-slug" value={slug} onChange={(e) => setSlug(e.target.value)} />
         </Field>
         <div className="field wide">
           <Field id="pc-description" label="Description" error={errors.description}>
@@ -91,7 +96,6 @@ export function ProjectCreateForm({ continueTo }: { continueTo?: string }) {
               id="pc-description"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              aria-invalid={!!errors.description}
             />
           </Field>
         </div>
@@ -151,14 +155,13 @@ export function ProjectSettingsForm({
     <form aria-label="Project settings form" onSubmit={onSubmit} noValidate>
       <div className="form-grid">
         <Field id="ps-name" label="Project name" error={errors.name}>
-          <input id="ps-name" value={name} onChange={(e) => setName(e.target.value)} aria-invalid={!!errors.name} />
+          <input id="ps-name" value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
         <Field id="ps-policy" label="Policy label" error={errors.policy_label} hint="Names the approval policy set for this project.">
           <input
             id="ps-policy"
             value={policyLabel}
             onChange={(e) => setPolicyLabel(e.target.value)}
-            aria-invalid={!!errors.policy_label}
           />
         </Field>
         <div className="field wide">
@@ -167,7 +170,6 @@ export function ProjectSettingsForm({
               id="ps-description"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              aria-invalid={!!errors.description}
             />
           </Field>
         </div>

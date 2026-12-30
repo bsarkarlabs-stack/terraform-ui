@@ -24,13 +24,13 @@ from sqlalchemy import Engine, insert, select, update
 
 from app.db.inventory import discovery_runs, inventory_items
 from app.db.schema import audit_events, targets
-from app.mcp_server import build_mcp
 from app.services.activity import ActivityLog
 from app.services.inventory import AGENT_ITEM_FIELDS
 from app.services.request_queue import NOT_IN_SCOPE, RequestQueue
 from tests.db.helpers import uid
 from tests.db.stage_b_support import (
     Clock,
+    build_agent_mcp,
     call_tool,
     make_project,
     make_source_repo,
@@ -47,7 +47,7 @@ def source(tmp_path: Path) -> Path:
 
 def _mcp(app_engine: Engine, tmp_path: Path, source: Path, slugs: list[str]) -> FastMCP:
     queue: RequestQueue = queue_for(app_engine, tmp_path / "work", source, frozenset(slugs), Clock())
-    return build_mcp(queue, ActivityLog(tmp_path / "work"), app_engine)
+    return build_agent_mcp(queue, ActivityLog(tmp_path / "work"), app_engine)
 
 
 def _item(engine: Engine, project: dict[str, Any], target: dict[str, Any], resource_type: str, **overrides: Any) -> str:

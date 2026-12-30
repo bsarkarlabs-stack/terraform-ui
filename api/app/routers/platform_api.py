@@ -6,17 +6,26 @@ Connections show references only: an AWS account label and its connection status
 
 from __future__ import annotations
 
+import uuid
 from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import and_, func, not_, select
+from sqlalchemy import Connection, and_, func, not_, select
 
 from app.auth.identity import runtime_engine
-from app.auth.rbac import ProjectContext, require_project
+from app.auth.rbac import ProjectContext, require_project, visible_target_ids
 from app.config import AppSettings
-from app.db.schema import agent_sessions, agents, aws_accounts, repository_connections
+from app.db.schema import (
+    agent_sessions,
+    agents,
+    aws_accounts,
+    job_attempts,
+    leases,
+    repository_connections,
+    requests,
+)
 
 router = APIRouter(prefix="/api/v1/projects/{slug}", tags=["platform"])
 
@@ -33,6 +42,9 @@ class AgentOut(BaseModel):
     session_id: str  # the session's id (not a credential)
     status_label: str  # active, disconnected or ended: what the page shows
     source: str  # dashboard, cursor_manual or simulated_agent: set at registration, never from the name (A9, C9-4)
+    busy: bool  # the session holds an unreleased, unexpired lease
+    active_request_code: str | None  # null when idle, or when the request's target is hidden from the caller
+    last_attempt_failed: bool  # the session's most recent job attempt ended with status failed
 
 
 class AwsAccountOut(BaseModel):
@@ -61,6 +73,34 @@ def _status_label(session_status: str, fresh: bool) -> str:
     if session_status == "active" and fresh:
         return "active"
     return "disconnected"  # lost, or active with a heartbeat older than the timeout
+
+
+def _session_work(
+    conn: Connection, ctx: ProjectContext, session_ids: list[uuid.UUID]
+) -> tuple[dict[uuid.UUID, str | None], set[uuid.UUID]]:
+    """For these sessions: the busy ones with the request code the caller may see, and the ones whose most recent
+    job attempt failed. Lease tokens are never read."""
+    visible = visible_target_ids(conn, ctx, "read")
+    busy: dict[uuid.UUID, str | None] = {}
+    for row in conn.execute(
+        select(leases.c.agent_session_id, requests.c.code, requests.c.target_id)
+        .select_from(leases.join(requests, requests.c.id == leases.c.request_id))
+        .where(
+            leases.c.agent_session_id.in_(session_ids),
+            leases.c.released_at.is_(None),
+            leases.c.expires_at > func.now(),
+            requests.c.project_id == ctx.project_id,
+        )
+        .order_by(leases.c.expires_at)
+    ):
+        busy[row.agent_session_id] = row.code if visible is None or row.target_id in visible else None
+    latest = conn.execute(
+        select(job_attempts.c.agent_session_id, job_attempts.c.status)
+        .where(job_attempts.c.agent_session_id.in_(session_ids), job_attempts.c.project_id == ctx.project_id)
+        .distinct(job_attempts.c.agent_session_id)
+        .order_by(job_attempts.c.agent_session_id, job_attempts.c.started_at.desc(), job_attempts.c.attempt_no.desc())
+    )
+    return busy, {row.agent_session_id for row in latest if row.status == "failed"}
 
 
 def _session_page(
@@ -97,6 +137,7 @@ def _session_page(
             .limit(page_size)
             .offset((page - 1) * page_size)
         ).all()
+        busy, failed = _session_work(conn, ctx, [row.session_id for row in rows])
     response.headers["X-Total-Count"] = str(total)
     out: list[dict[str, Any]] = []
     for row in rows:
@@ -111,6 +152,9 @@ def _session_page(
                 "status_label": _status_label(row.session_status, fresh),
                 "last_heartbeat_at": row.last_heartbeat_at.isoformat(),
                 "heartbeat_fresh": bool(fresh),
+                "busy": row.session_id in busy,
+                "active_request_code": busy.get(row.session_id),
+                "last_attempt_failed": row.session_id in failed,
             }
         )
     return out

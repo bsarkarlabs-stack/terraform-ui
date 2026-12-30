@@ -138,15 +138,16 @@ class RequestQueue:
         try:
             folder = self._workspaces.create(record.id)
         except Exception:
-            # Compensate: the lease is released and the request goes back to Pending; the clone is absent.
-            self._store.put(saved.with_changes(state=RequestState.PENDING, lease=None, workspace=None))
+            # Compensate: the lease is released and the request returns to its state before the claim (Pending or
+            # NeedsCorrection); the clone is absent.
+            self._store.put(saved.with_changes(state=record.state, lease=None, workspace=None))
             raise
         try:
             final = self._store.put(saved.with_changes(workspace=folder))
         except Exception:
             # The clone exists but the claim was not recorded with it. Remove it and give the request back.
             self._discard_workspace(record.id)
-            self._store.put(saved.with_changes(state=RequestState.PENDING, lease=None, workspace=None))
+            self._store.put(saved.with_changes(state=record.state, lease=None, workspace=None))
             raise
         return final, token
 
@@ -188,10 +189,13 @@ class RequestQueue:
         next_state = transition(record.state, RequestState.CODE_READY)
         files, patch = self._workspaces.collect_diff(record.id)
         self._check_submission(files, patch)  # refused before anything is stored; the lease and state stay as they were
+        # Collecting the diff takes time. The lease may have expired, or another process may have recovered and
+        # reclaimed the request: refuse before save_diff, so a stale worker never overwrites the stored patch.
+        require_active(self._scoped(request_id).lease, token, self._clock())
         diff_ref = self._workspaces.save_diff(record.id, patch)
         diff_sha = hashlib.sha256(patch.encode("utf-8")).hexdigest()
         updated = record.with_changes(state=next_state, diff_ref=diff_ref, changed_files=files, diff_sha256=diff_sha)
-        saved = self._store.put(updated)
+        saved = self._put_as_agent(updated)
         # The submit closes the lease. The diff is stored, so the clone is no longer needed (E5-1).
         self._discard_workspace(record.id)
         return saved
@@ -209,7 +213,7 @@ class RequestQueue:
         next_state = transition(record.state, target)
         updated = record.with_changes(state=next_state, lease=None, workspace=None)
         # Store first: if the store refuses the change, the lease holder keeps its clone (T-2.4, E5-1).
-        saved = self._store.put(updated)
+        saved = self._put_as_agent(updated)
         self._discard_workspace(record.id)  # released or failed: the clone is never kept
         return saved
 
@@ -283,6 +287,13 @@ class RequestQueue:
                 f"Submission refused: the diff is larger than {MAX_DIFF_BYTES} bytes. "
                 "Split the change into smaller submissions. Nothing was stored."
             )
+
+    def _put_as_agent(self, record: RequestRecord) -> RequestRecord:
+        """A write made for a lease holder. A lost compare-and-set means the request moved on: the agent is stale."""
+        try:
+            return self._store.put(record)
+        except StoreConflict as exc:
+            raise LeaseError("Request changed while the agent was working. Claim it again.") from exc
 
     def _scoped(self, request_id: str) -> RequestRecord:
         record = self._store.get(request_id)

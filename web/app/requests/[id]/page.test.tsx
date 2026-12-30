@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 const state: { leaseHolder: string | null } = { leaseHolder: null };
 // The project's agents list (GET /agents), paged. A holder whose session is lost must not show Busy.
-const agentsState: { items: Array<Record<string, unknown>> } = { items: [] };
+const agentsState: { items: Array<Record<string, unknown>>; requestState: string } = { items: [], requestState: "Claimed" };
 
 vi.mock("next/navigation", () => ({
   notFound: () => {
@@ -28,6 +28,15 @@ vi.mock("@/components/ui", () => ({
   TableWrap: () => null,
 }));
 
+vi.mock("@/lib/request-view", async () => await import("../../../lib/request-view"));
+vi.mock("@/lib/validation-report", async () => await import("../../../lib/validation-report"));
+// The real panel needs the real ui parts, which this file replaces; only the source it receives is checked here.
+vi.mock("@/components/ValidationProgress", () => ({
+  ValidationProgress: ({ source }: { source: { kind: string } }) => <p>validation:{source.kind}</p>,
+}));
+const reportState: { result: Record<string, unknown> } = { result: { ok: false, kind: "unavailable" } };
+vi.mock("@/lib/api/validation", () => ({ getValidationReport: async () => reportState.result }));
+
 vi.mock("@/lib/project-session", () => ({
   resolveProject: async () => ({ kind: "ok", project: { slug: "alpha" } }),
 }));
@@ -41,7 +50,7 @@ vi.mock("@/lib/api/requests", () => ({
     ok: true,
     data: {
       code: "req-0303",
-      state: "Claimed",
+      state: agentsState.requestState,
       origin: "cursor",
       operation: "create",
       resource_type: "subnet",
@@ -119,5 +128,54 @@ describe("request detail lease holder (E.2, E.3)", () => {
     expect(html).toContain("No agent holds this request right now.");
     expect(html).not.toContain("Busy");
     expect(html).not.toContain("Claimed by the agent");
+  });
+});
+
+describe("request detail lifecycle states (C01)", () => {
+  async function render(requestState: string): Promise<string> {
+    agentsState.requestState = requestState;
+    const element = await RequestDetailPage({
+      params: Promise.resolve({ id: "req-0303" }),
+      searchParams: Promise.resolve({ project: "alpha" }),
+    });
+    agentsState.requestState = "Claimed";
+    return renderToStaticMarkup(element);
+  }
+
+  it.each([
+    ["CodeCommitted", "Code committed"],
+    ["Planning", "Planning"],
+    ["AwaitingApproval", "Awaiting approval"],
+    ["Applying", "Applying"],
+    ["Verifying", "Verifying"],
+  ])("marks %s as the current step of the main path, once", async (requestState, label) => {
+    const html = await render(requestState);
+    expect(html).toContain(`<li class="current" aria-current="step">${label}</li>`);
+    expect(html.match(/aria-current="step"/g)).toHaveLength(1);
+    expect(html).toContain('role="status"');
+  });
+
+  it("shows NeedsCorrection off the main path with the next steps", async () => {
+    const html = await render("NeedsCorrection");
+    expect(html).toContain('<li class="current" aria-current="step">Needs correction</li>');
+    expect(html).toContain("claim it again");
+  });
+});
+
+describe("request detail validation panel (F06)", () => {
+  it("shows the panel's error state when the report cannot be loaded, and keeps the page", async () => {
+    const html = await render("cursor-alpha");
+    expect(html).toContain("validation:error");
+    expect(html).toContain("Claimed by the agent");
+  });
+
+  it("passes the loaded report to the panel", async () => {
+    reportState.result = {
+      ok: true,
+      data: { code: "req-0303", latest_revision: null, max_attempts: 3, failed_attempts: 0, runs: [], commit: null },
+    };
+    const html = await render(null);
+    reportState.result = { ok: false, kind: "unavailable" };
+    expect(html).toContain("validation:empty");
   });
 });

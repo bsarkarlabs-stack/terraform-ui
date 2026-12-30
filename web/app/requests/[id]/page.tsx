@@ -5,17 +5,18 @@ import { AgentLeaseHolder } from "@/components/agent-lease-holder";
 import { RequestSubnav } from "@/components/RequestSubnav";
 import { StateBadge } from "@/components/StateBadge";
 import { DefinitionList, EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
+import { ValidationProgress } from "@/components/ValidationProgress";
 import { listAgents } from "@/lib/api/audit-and-connections";
 import { getRequest } from "@/lib/api/requests";
+import { getValidationReport } from "@/lib/api/validation";
 import { resolveProject } from "@/lib/project-session";
+import { PROGRESS_PATH, stateLabel, stateNote } from "@/lib/request-view";
+import { validationSource } from "@/lib/validation-report";
 
 type Params = Promise<{ id: string }>;
 
 export const instant = false; // blocking: notFound() gives a real 404 status
 type SearchParams = Promise<{ project?: string }>;
-
-// The main path of a request. Failure states are shown only when they are the current state.
-const PROGRESS_PATH = ["Pending", "Claimed", "CodeReady", "Validated", "Completed"] as const;
 
 function configValue(value: unknown): string {
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
@@ -38,7 +39,11 @@ export default async function RequestDetailPage({ params, searchParams }: { para
   }
 
   const slug = resolved.project.slug;
-  const [found, agentList] = await Promise.all([getRequest(slug, id), listAgents(slug)]);
+  const [found, agentList, report] = await Promise.all([
+    getRequest(slug, id),
+    listAgents(slug),
+    getValidationReport(slug, id),
+  ]);
   if (!found.ok) {
     if (found.kind === "not_found") notFound();
     if (found.kind === "forbidden") return <UnknownOrForbidden id={slug} />;
@@ -47,6 +52,7 @@ export default async function RequestDetailPage({ params, searchParams }: { para
   const request = found.data;
   const listHref = `/requests?project=${encodeURIComponent(slug)}`;
   const onPath = (PROGRESS_PATH as readonly string[]).includes(request.state);
+  const note = stateNote(request.state);
   const configEntries = Object.entries(request.configuration);
   // The claiming agent's connection, from the first page of the agents list (25 per page). A holder not on that page
   // is shown by name only, with no status badge.
@@ -67,16 +73,17 @@ export default async function RequestDetailPage({ params, searchParams }: { para
       <h2>Progress</h2>
       <ol className="timeline" aria-label="Request progress">
         {PROGRESS_PATH.map((s) => (
-          <li key={s} className={s === request.state ? "current" : undefined}>
-            {s}
+          <li key={s} className={s === request.state ? "current" : undefined} aria-current={s === request.state ? "step" : undefined}>
+            {stateLabel(s)}
           </li>
         ))}
         {!onPath && (
           <li className="current" aria-current="step">
-            {request.state}
+            {stateLabel(request.state)}
           </li>
         )}
       </ol>
+      {note && <p role="status">{note}</p>}
       <p>
         {request.lease_holder ? (
           <>
@@ -113,10 +120,7 @@ export default async function RequestDetailPage({ params, searchParams }: { para
         (written by the Cursor Agent, not by this portal).
       </p>
 
-      <h2>Checks</h2>
-      <EmptyState title="Checks are not built yet">
-        Validation checks arrive in Stage F, after the Cursor Agent submits a diff.
-      </EmptyState>
+      <ValidationProgress source={report.ok ? validationSource(report.data) : { kind: "error" }} />
 
       <h2>Plan</h2>
       <EmptyState title="No plan yet">A plan arrives in Stage G, after the GitHub plan step.</EmptyState>
@@ -141,8 +145,8 @@ export default async function RequestDetailPage({ params, searchParams }: { para
                 <tr key={`${e.at}-${i}`}>
                   <td>{e.at}</td>
                   <td>{e.actor_id}</td>
-                  <td>{e.from_state ?? "-"}</td>
-                  <td>{e.to_state}</td>
+                  <td>{e.from_state ? stateLabel(e.from_state) : "-"}</td>
+                  <td>{stateLabel(e.to_state)}</td>
                   <td>{e.reason ?? "-"}</td>
                 </tr>
               ))}

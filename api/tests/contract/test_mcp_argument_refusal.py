@@ -57,7 +57,7 @@ def test_a_refused_call_is_logged_without_the_credential(tmp_path: Path) -> None
     work = tmp_path / "work"
     with TestClient(create_app(_settings(tmp_path, None)), base_url=LOCAL_BASE) as client:
         # The credential is in request_id here: the log must not take it from there.
-        _call(client, "get_request_configuration", {"request_id": CREDENTIAL, "lease_token": "not-a-token"})
+        _call(client, "get_request_configuration", {"request_id": CREDENTIAL})
         _call(client, "get_terraform_schema", {"resource_type": CREDENTIAL})
     log = (work / "_activity.log").read_text(encoding="utf-8")
     assert "refused" in log

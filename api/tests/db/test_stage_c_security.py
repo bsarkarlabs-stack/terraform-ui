@@ -17,12 +17,12 @@ import pytest
 from mcp.server.fastmcp.exceptions import ToolError
 from sqlalchemy import Engine
 
-from app.mcp_server import build_mcp
 from app.routers.requests_api import DIFF_LIMIT_BYTES
 from app.services.activity import ActivityLog
 from tests.db.stage_b_support import (
     GOOD_CONFIG,
     Clock,
+    build_agent_mcp,
     call_tool,
     make_project,
     make_source_repo,
@@ -132,7 +132,7 @@ def test_t_c17_mcp_tools_refuse_data_outside_the_agent_scope(app_engine: Engine,
     other = _other_project_with_request(app_engine, tmp_path)
     (tmp_path / "source").mkdir(exist_ok=True)
     source = make_source_repo(tmp_path / "source")
-    mcp = build_mcp(
+    mcp = build_agent_mcp(
         queue_for(app_engine, tmp_path / "work", source, frozenset([mine["slug"]]), Clock()),
         ActivityLog(tmp_path / "work"),
         app_engine,

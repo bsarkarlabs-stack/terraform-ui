@@ -30,6 +30,7 @@ from app.services.activity import ActivityLog
 from app.services.request_queue import NOT_IN_SCOPE, RequestQueue
 from app.services.workspace import Workspaces
 from app.store.requests import InMemoryRequestStore, demo_records
+from tests.mcp_agent_support import StubSession, stub_session  # noqa: F401 - fixture
 
 T0 = datetime(2026, 12, 29, 9, 0, tzinfo=UTC)
 TTL = timedelta(minutes=15)
@@ -77,6 +78,7 @@ class Harness:
     store: InMemoryRequestStore
     clock: Clock
     work: Path
+    session: StubSession
 
     def call(self, name: str, **arguments: Any) -> Any:
         """Call one MCP tool the way Cursor does. A refusal raises ToolError."""
@@ -96,7 +98,7 @@ def _decode(raw: Any) -> Any:
 
 
 @pytest.fixture
-def harness(tmp_path: Path) -> Harness:
+def harness(tmp_path: Path, stub_session: StubSession) -> Harness:  # noqa: F811 - the fixture
     clock = Clock()
     store = InMemoryRequestStore(demo_records())
     work = tmp_path / "work"
@@ -108,10 +110,11 @@ def harness(tmp_path: Path) -> Harness:
         clock=clock,
     )
     mcp = build_mcp(queue, ActivityLog(work), None)
-    return Harness(mcp=mcp, store=store, clock=clock, work=work)
+    return Harness(mcp=mcp, store=store, clock=clock, work=work, session=stub_session)
 
 
 def _claim(h: Harness, request_id: str, holder: str) -> dict[str, Any]:
+    h.session.key = holder
     claimed: dict[str, Any] = h.call("claim_request", request_id=request_id, holder=holder)
     return claimed
 
@@ -124,13 +127,12 @@ def test_t_e2_01_full_flow_reaches_code_ready(harness: Harness) -> None:
 
     claimed = _claim(harness, OWN_REQUEST, "agent-a")
     assert claimed["state"] == "Claimed"
-    token = claimed["lease_token"]
 
-    configuration = harness.call("get_request_configuration", request_id=OWN_REQUEST, lease_token=token)
+    configuration = harness.call("get_request_configuration", request_id=OWN_REQUEST)
     assert configuration["configuration"]["vpc_id"] == "vpc-mock-01"
 
     (harness.work / OWN_REQUEST / "subnet.tf").write_text(MOCK_CHANGE, encoding="utf-8")
-    submitted = harness.call("submit_code_diff", request_id=OWN_REQUEST, lease_token=token)
+    submitted = harness.call("submit_code_diff", request_id=OWN_REQUEST)
     assert submitted["state"] == "CodeReady"
     assert submitted["changed_files"] == ["subnet.tf"]
 
@@ -138,13 +140,14 @@ def test_t_e2_01_full_flow_reaches_code_ready(harness: Harness) -> None:
 def test_t_e2_02_second_claim_is_refused_while_the_first_lease_is_active(harness: Harness) -> None:
     """T-E2-02: a second agent cannot claim a request that another agent holds. The MCP tool refuses it with a tool
     error, and the first holder keeps the lease. (The HTTP 409 status is a REST concern and is not tested here.)"""
-    first = _claim(harness, OWN_REQUEST, "agent-a")
+    _claim(harness, OWN_REQUEST, "agent-a")
 
     with pytest.raises(ToolError, match="cannot be claimed"):
         _claim(harness, OWN_REQUEST, "agent-b")
 
     assert harness.store.get(OWN_REQUEST).lease.holder == "agent-a"  # type: ignore[union-attr]
-    assert harness.call("get_request_configuration", request_id=OWN_REQUEST, lease_token=first["lease_token"])
+    harness.session.key = "agent-a"
+    assert harness.call("get_request_configuration", request_id=OWN_REQUEST)
 
 
 def test_t_e2_03_claim_by_an_agent_outside_the_project_is_refused_like_an_unknown_id(harness: Harness) -> None:
@@ -161,16 +164,14 @@ def test_t_e2_03_claim_by_an_agent_outside_the_project_is_refused_like_an_unknow
 def test_e7_1_progress_and_heartbeat_need_the_lease_and_progress_is_recorded(harness: Harness) -> None:
     """E7-1: report_progress writes one request.progress event with its message. A line over 200 characters is
     refused. The progress text carries no code or secret, only the short message."""
-    token = _claim(harness, OWN_REQUEST, "agent-a")["lease_token"]
+    _claim(harness, OWN_REQUEST, "agent-a")
 
-    reported = harness.call(
-        "report_progress", request_id=OWN_REQUEST, lease_token=token, message="Clone ready, editing stack", percent=40
-    )
+    reported = harness.call("report_progress", request_id=OWN_REQUEST, message="Clone ready, editing stack", percent=40)
     assert reported["recorded"] is True
     assert reported["state"] == "Claimed"
 
     with pytest.raises(ToolError):
-        harness.call("report_progress", request_id=OWN_REQUEST, lease_token=token, message="x" * 201)
+        harness.call("report_progress", request_id=OWN_REQUEST, message="x" * 201)
 
     assert harness.store.events == [
         (OWN_REQUEST, "request.progress", "agent-a", {"message": "Clone ready, editing stack", "percent": 40})
@@ -181,31 +182,30 @@ def test_e7_2_a_heartbeat_never_extends_the_lease(harness: Harness) -> None:
     """E7-2: a heartbeat updates the session only. The lease expiry stays where the claim put it, so once the TTL
     has passed without a renewal, the request is claimable again."""
     claimed = _claim(harness, OWN_REQUEST, "agent-a")
-    token = claimed["lease_token"]
 
     harness.clock.advance(timedelta(minutes=10))
-    beat = harness.call("heartbeat", request_id=OWN_REQUEST, lease_token=token)
+    beat = harness.call("heartbeat", request_id=OWN_REQUEST)
     assert beat["lease_expires_at"] == claimed["lease_expires_at"]
 
     harness.clock.advance(timedelta(minutes=6))  # 16 minutes after the claim: past the 15 minute TTL
     assert [item["request_id"] for item in harness.call("list_pending_requests")] == ["req-0101", "req-0303"]
     with pytest.raises(ToolError):
-        harness.call("heartbeat", request_id=OWN_REQUEST, lease_token=token)
+        harness.call("heartbeat", request_id=OWN_REQUEST)
 
 
 def test_t_e7_03_late_submit_with_the_old_lease_is_refused_after_the_request_was_claimed_again(
     harness: Harness,
 ) -> None:
-    """T-E7-03: agent A's lease expires, agent B claims the request, and A then submits with its old token. The
+    """T-E7-03: agent A's lease expires, agent B claims the request, and A then submits again. The
     submit is refused, the request stays with B, and no diff is stored. The database store also fences the epoch."""
-    old_token = _claim(harness, OWN_REQUEST, "agent-a")["lease_token"]
+    _claim(harness, OWN_REQUEST, "agent-a")
     harness.clock.advance(TTL + timedelta(seconds=1))
 
-    new_token = _claim(harness, OWN_REQUEST, "agent-b")["lease_token"]
-    assert new_token != old_token
+    _claim(harness, OWN_REQUEST, "agent-b")
+    harness.session.key = "agent-a"
 
     with pytest.raises(ToolError):
-        harness.call("submit_code_diff", request_id=OWN_REQUEST, lease_token=old_token)
+        harness.call("submit_code_diff", request_id=OWN_REQUEST)
 
     record = harness.store.get(OWN_REQUEST)
     assert record is not None
@@ -217,10 +217,10 @@ def test_t_e7_03_late_submit_with_the_old_lease_is_refused_after_the_request_was
 def test_t_e8_01_submitted_patch_is_written_with_its_hash_and_not_kept_on_the_record(harness: Harness) -> None:
     """E8-1 (file part) and T-E8-03 (record part): the patch goes to work/_diffs/<request>.patch. The record keeps its
     file name, the changed files and the SHA-256 of the patch, never the patch text."""
-    token = _claim(harness, OWN_REQUEST, "agent-a")["lease_token"]
+    _claim(harness, OWN_REQUEST, "agent-a")
     (harness.work / OWN_REQUEST / "subnet.tf").write_text(MOCK_CHANGE, encoding="utf-8")
 
-    harness.call("submit_code_diff", request_id=OWN_REQUEST, lease_token=token)
+    harness.call("submit_code_diff", request_id=OWN_REQUEST)
 
     patch_file = harness.work / "_diffs" / f"{OWN_REQUEST}.patch"
     patch = patch_file.read_text(encoding="utf-8")

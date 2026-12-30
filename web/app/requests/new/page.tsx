@@ -1,11 +1,14 @@
 import { Streamed } from "@/components/Streamed";
-import { UnknownOrForbidden } from "@/components/ApiStates";
+import { ForbiddenState, UnknownOrForbidden } from "@/components/ApiStates";
+import { ChoiceGate } from "@/components/ChoiceGate";
 import { NewChangeForm } from "@/components/NewChangeForm";
 import { EmptyState, ErrorState, PageHeader } from "@/components/ui";
 import { listInventory, listSelector, type SelectorOption } from "@/lib/api/inventory";
 import { listTargets } from "@/lib/api/projects";
 import { fetchCatalog, fetchResourceForm } from "@/lib/catalog-api";
-import { resolveProject } from "@/lib/project-session";
+import { catalogHref } from "@/lib/catalog-view";
+import { projectQuery, resolveProject } from "@/lib/project-session";
+import { canCreateRequest } from "@/lib/roles";
 import {
   inventoryTypeFor,
   isModifyChoice,
@@ -23,6 +26,8 @@ type SearchParams = Promise<{
   operation?: string;
   item?: string;
 }>;
+
+const OWN_FORM_TYPES: readonly string[] = ["aws_subnet", "aws_security_group"];
 
 // The main flow (C4-7): choose a target and an enabled resource type, fill in the form, and create a request.
 // The API keeps the request, and the Cursor Agent makes the Terraform change from it.
@@ -46,6 +51,8 @@ async function NewChangeContent({ searchParams }: { searchParams: SearchParams }
   }
 
   const slug = resolved.project.slug;
+  // Viewers and auditors can reach this URL directly. They get the forbidden state, not a form that cannot be sent.
+  if (!canCreateRequest(resolved.project.role)) return <ForbiddenState what="create a change request" />;
   const [targets, catalog] = await Promise.all([listTargets(slug), fetchCatalog()]);
   if (!targets.ok) {
     if (targets.kind === "not_found" || targets.kind === "forbidden") return <UnknownOrForbidden id={slug} />;
@@ -82,46 +89,8 @@ async function NewChangeContent({ searchParams }: { searchParams: SearchParams }
   const initialItemId =
     initialOperation === "modify" && item && inventory?.ok && isModifyChoice(inventory.data.items, item) ? item : null;
 
-  return (
+  const content = (
     <>
-      <PageHeader
-        title="New change"
-        subtitle={`Project ${resolved.project.name}. Describe the change here. The Cursor Agent makes the Terraform change, and its diff comes back to this portal.`}
-      />
-
-      {!noTargets && (
-        <form method="get" action="/requests/new" aria-label="Choose target and resource type" className="panel" style={{ marginBottom: 16 }}>
-          <input type="hidden" name="project" value={slug} />
-          <div className="grid-2">
-            <div className="field">
-              <label htmlFor="f-target">Target</label>
-              <select id="f-target" name="target" defaultValue={target?.key ?? ""}>
-                {targets.data.map((t) => (
-                  <option key={t.key} value={t.key}>
-                    {t.label} ({t.environment})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor="f-type">Resource type (enabled)</label>
-              <select id="f-type" name="type" defaultValue={resourceType?.resource_type ?? ""}>
-                {enabledTypes.map((i) => (
-                  <option key={i.resource_type} value={i.resource_type}>
-                    {i.resource_type}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-          <p>
-            <button className="btn secondary" type="submit">
-              Show form
-            </button>
-          </p>
-        </form>
-      )}
-
       {noTargets ? (
         <EmptyState title="No targets yet" action={{ href: `/accounts?project=${encodeURIComponent(slug)}`, label: "Open AWS accounts" }}>
           A change needs a target. A target appears once an AWS account is connected by reference.
@@ -140,6 +109,12 @@ async function NewChangeContent({ searchParams }: { searchParams: SearchParams }
         <section aria-labelledby="change-form">
           <h2 id="change-form">Change details</h2>
           <NewChangeForm
+            key={`${target.key}:${form.data.resource_type}`}
+            dedicatedHref={
+              OWN_FORM_TYPES.includes(form.data.resource_type)
+                ? `${catalogHref(form.data.resource_type, "enabled")}?${projectQuery(slug)}&target=${encodeURIComponent(target.key)}`
+                : undefined
+            }
             slug={slug}
             targetKey={target.key}
             targetLabel={`${target.label} (${target.environment})`}
@@ -150,6 +125,45 @@ async function NewChangeContent({ searchParams }: { searchParams: SearchParams }
             initialItemId={initialItemId}
           />
         </section>
+      )}
+    </>
+  );
+
+  return (
+    <>
+      <PageHeader
+        title="New change"
+        subtitle={`Project ${resolved.project.name}. Describe the change here. The Cursor Agent makes the Terraform change, and its diff comes back to this portal.`}
+      />
+
+      {noTargets ? (
+        content
+      ) : (
+        <ChoiceGate
+          key={`${target?.key}:${resourceType?.resource_type}`}
+          action="/requests/new"
+          formLabel="Choose target and resource type"
+          submitLabel="Show form"
+          hidden={{ project: slug }}
+          choices={[
+            {
+              name: "target",
+              id: "f-target",
+              label: "Target",
+              value: target?.key ?? "",
+              options: targets.data.map((t) => ({ value: t.key, label: `${t.label} (${t.environment})` })),
+            },
+            {
+              name: "type",
+              id: "f-type",
+              label: "Resource type (enabled)",
+              value: resourceType?.resource_type ?? "",
+              options: enabledTypes.map((i) => ({ value: i.resource_type, label: i.resource_type })),
+            },
+          ]}
+        >
+          {content}
+        </ChoiceGate>
       )}
     </>
   );
