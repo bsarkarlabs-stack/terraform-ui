@@ -29,7 +29,8 @@ is not accepted. No full regression has been run on it.
 | D04 | D | 1 | P1 | D02, D03, C02 | Neha or Ananya / QA Ritu | `web/app/inventory/**`, `inventory_api.py`, `services/inventory.py` | Waiting: C02 | Open | M | - |
 | E02 | E | 1 | P1 | E01, D04 | Priya / QA Zoya's role | MCP context and request flow files, after F04 releases them | Waiting: D04, F04 files | Targeted PASS (T-C15) | M | - |
 | E03 | E | 1 | P1 | E02 | Kabir / QA Zoya's role | `workspace.py`, `workspace_binding.py`, tests | Waiting: E02 | Open | S | - |
-| C01, D01-D03, E01, F01-F03 | C-F | 1 | P1 | as in TASKS.md | QA lanes | read-only checks; fixes go to the listed writer | Built | Targeted PASS in part | M | - |
+| F02 (T-F13-01, 03, T-F7-04) | F | 1 | P1 | - | Omkar / QA Ritu | `test_validation_real_validator.py` and the three named tests | Active | FAIL 14:40 | M | - |
+| C01, D01-D03, E01, F01, F03 | C-F | 1 | P1 | as in TASKS.md | QA lanes | read-only checks; fixes go to the listed writer | Built | Targeted PASS in part | M | - |
 | C03, C04 | C | 1 | P1 | C02 | Sana, Meera's role / Ritu, Naina | visibility pages and tests; evidence | Waiting: C02 | Targeted PASS (T-C8, C9, C10) | M | - |
 | D05 | D | 1 | P1 | D04, C04 | Meera's role / Naina | evidence only | Waiting: D04, C04 | Open | S | - |
 | R, A, B verdicts | R-B | 1 | P2 | - | QA lanes | evidence only | Built | Targeted PASS in part | M | - |

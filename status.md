@@ -5,7 +5,7 @@
 - Baseline committed on local `main`: `98e85f1`, work in progress, not accepted, no full regression on it. `origin/main` is still `9d6be53`.
 - Two-laptop model: D-028 to D-033. Work split: `docs/TASK_REGISTER.md`. Tests: `docs/TESTING_BACKLOG.md`. Laptop 2: `docs/LAPTOP_2_DEVELOPMENT_PLAN.md`.
 - `parallel-development` is **not pushed**: GitHub branch rules, webhooks and connected apps could not be viewed from this laptop.
-- Active: E.20 (Tanvi), C02 (Neha), F04 with E.17 and F.10 (Kabir), independent check of 10 rewritten tests (Ritu).
+- Active: E.20 (Tanvi), C02 (Neha), F04 with E.17 and F.10 (Kabir), real validator proofs (Omkar). Ritu 14:40 on 10 rewritten tests: 46 passed, 6 xfailed. T1-05 and T1-07 PASS; F04 and the validator group FAIL because three tests do not prove their behaviour.
 - C-F accepted: 0/19.
 
 ## Earlier record, 14:27

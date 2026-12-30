@@ -31,7 +31,10 @@ Agent time to run or build the test. Run-only figures marked * are measured. S =
 
 | Test ID | Purpose | Priority | Dependency | Execution phase | Execution trigger | Effort | Status | Reason for deferral |
 |---|---|---|---|---|---|---|---|---|
-| T1-05, T1-07, T-F2-01..03, T-F13-01/03/04, T-F7-04, T-F10-01 | Independent check of 10 rewritten tests | P1 | none | Now | Running | S | Running (Ritu) | Not deferred |
+| T1-05, T1-07 | Portal field and non-member rules | P1 | none | C verdict run | Commit of C-F | S | Targeted PASS (Ritu 14:40, 20 passed) | Repeats only on the final C-F commit |
+| T-F2-01..03, T-F13-04 | Failed checks lead to correction, job folder removed | P1 | none | F verdict run | Commit of C-F | S | Targeted PASS with a simulated worker (Ritu 14:40) | Real validator proof is in the next row |
+| T-F13-01, T-F13-03, T-F7-04 | Real proof: no network, real timeout, offline init from the mirror | P1 | validator image | Now | Running | M | QA FAIL 14:40: 01 and F7-04 only read source text, 03 is simulated. Omkar is fixing | Not deferred |
+| T-F10-01, T-F04 | Cursor and dashboard get equal feedback | P1 | F04 code | F | Kabir returns | S | QA FAIL 14:40: the two results are never compared. Added to F04 | Not deferred |
 | T-C4, T-C5, T-C9, T-C16 (API side) | Request flow and identity on the running stack | P1 | rebuilt `sbe-e2e` | C | Next stack rebuild with C02 and E04 | S | Queued | Would run on code that is changing now |
 | Real validator cases (3) | Real offline validator, not simulated | P1 | validator image, F04 | F | F04 returned | S | Queued | F04 is changing the validation path |
 | T-E20-01, 02, 04 | Agent connected, busy, background labels | P1 | E04 code | E | Tanvi returns | S | Being built | Behaviour did not exist |
