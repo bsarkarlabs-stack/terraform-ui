@@ -10,9 +10,9 @@ secrets, tokens, `.env` values, account IDs or long logs here.
 | L2-SETUP | Completed | Lead | NOT RUN (development only) | 6c9f67b | 2026-12-30 18:26 IST |
 | K01 | Completed | Frontend | NOT RUN | 13f026615ff52e33c3c701e8a220769607602e7f | 2026-12-30 18:32 IST |
 | I03-A | Completed | Backend / Lead isolation fix | NOT RUN | f740fd9 | 2026-12-30 18:31 IST |
-| I02-A | Active | Database | NOT RUN | - | 2026-12-30 18:42 IST |
+| I02-A | Completed | Database | NOT RUN | pending this commit | 2026-12-30 18:48 IST |
 | I01-A | Pending | Lead (Reliability agent not launched; memory under 2 GB) | NOT RUN | - | 2026-12-30 18:26 IST |
-| GRD-1 | Completed | Senior | NOT RUN | pending this commit | 2026-12-30 18:42 IST |
+| GRD-1 | Completed | Senior | NOT RUN | 4d391f6d02dc27136d9811e1ee127c2e7a1a9180 | 2026-12-30 18:42 IST |
 | K02 | Pending | - | - | - | - |
 | K03 | Pending | - | - | - | - |
 | PERF-01 | Pending | - | - | - | - |
@@ -36,8 +36,41 @@ Changes needed in a restricted file, scope questions, or blockers.
 
 Add the newest entry at the top. Copy this block.
 
-### GRD-1 · 2026-12-30 18:42 IST
+### I02-A · 2026-12-30 18:48 IST
 Code commit:            pending this commit
+Based on:               4d391f6d02dc27136d9811e1ee127c2e7a1a9180
+Developer / QA:         Database / NOT RUN (development only)
+What works now:         The API refuses an owner role or DDL privilege. Outside local and test it refuses a database URL without verify-full and a CA bundle. Local APP_ENV=local still starts without TLS. make_engine(url) still works with one argument.
+Files changed:          api/app/startup_checks.py, api/app/db/engine.py, api/app/db/tls.py, api/app/ops/__init__.py, api/app/ops/managed_db.py, api/tests/unit/test_stage_i_database.py, docs/handoff/LAPTOP_2_HANDOVER.md
+Shared files requested: none. config.py has no CA setting; startup and engine read SBE_DB_CA_BUNDLE.
+Migration:              none
+Dependency change:      none
+
+| Condition | Test | Command | Passed / Failed / Skipped / xfail | Exit | PASS, FAIL or NOT RUN |
+|---|---|---|---|---|---|
+| T-SI-05 to T-SI-08 host contract | test_stage_i_database.py | host pytest | 10 passed, 1 xfailed (T-SI-09) | 0 | PASS for 05-08; T-SI-09 pending |
+| Local start without TLS | local/test TLS tests | host pytest | passed | 0 | PASS |
+| Neighbour J.3 TLS xfail stays xfail | test_stage_j_managed_db.py | host pytest | 2 xfailed | 0 | xfail is not PASS |
+| Changed API lint | ruff | changed I02 files | clean | 0 | PASS |
+| Full API types | mypy app | host mypy | 112 files | 0 | PASS |
+| Live migration up/down/up | managed PostgreSQL | docker | - | - | NOT RUN |
+| Live restore row counts | restore drill | docker | - | - | NOT RUN |
+| Docker / formal QA | - | - | - | - | NOT RUN |
+
+Self-test:              10 pytest passed, 1 xfailed
+Independent QA:         NOT RUN
+Desktop browser:        NOT RUN
+Local Docker check:     NOT RUN
+Feature flag:           none
+Security and regression: owner and DDL refused; local stack TLS rule unchanged
+Simulated parts:        migration_round_trip and restore_drill are host contracts, not a live database
+Known defects:          T-SI-09 remains xfail; live role inspection is skipped for APP_ENV=local and test so the local stack can start
+Not run, with reason:   Docker, live migration, restore, container pytest, Playwright, browser, formal QA — Laptop 1
+
+RLS recommendation for Laptop 1: Keep application project filters as the primary control. Add PostgreSQL RLS later as a second fence on project-scoped tables, with the runtime role still owning nothing and holding no DDL. Do not enable RLS in this change: schema.py and migrations 0001-0019 stay with Laptop 1, and a live policy test needs Docker. Record the decision in docs/decisions.md before Stage I closes.
+
+### GRD-1 · 2026-12-30 18:42 IST
+Code commit:            4d391f6d02dc27136d9811e1ee127c2e7a1a9180
 Based on:               13f026615ff52e33c3c701e8a220769607602e7f
 Developer / QA:         Senior / NOT RUN (development only)
 What works now:         The repository scan reports no queue, cache, search service or second AI provider. Prohibition comments and docstrings are ignored. A planted celery/redis/rabbitmq/elasticsearch/openai example is still detected.
