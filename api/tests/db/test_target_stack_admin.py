@@ -20,7 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, Table, func, select
 
-from app.db.schema import aws_accounts, stacks, targets
+from app.db.schema import audit_events, aws_accounts, stacks, targets
 from tests.db.stage_b_support import make_project, make_user
 from tests.db.test_stage_c_api import _client
 
@@ -325,3 +325,108 @@ def test_gap3_a_short_role_name_is_accepted(app_engine: Engine, tmp_path: Path) 
 
     assert response.status_code == 201
     assert _count(app_engine, aws_accounts, project["id"]) == 1
+
+
+# --- D-031: target environment must match the AWS account (T-K-04) -----------------------------------------------
+
+
+def _audit_count(engine: Engine, project_id: uuid.UUID, action: str) -> int:
+    with engine.connect() as conn:
+        return int(
+            conn.execute(
+                select(func.count())
+                .select_from(audit_events)
+                .where(audit_events.c.project_id == project_id, audit_events.c.action == action)
+            ).scalar_one()
+        )
+
+
+def test_t_k_04_a_target_environment_that_does_not_match_its_account_is_refused(ctx: _Ctx) -> None:
+    response = ctx.client.post(
+        f"/api/v1/projects/{ctx.project['slug']}/targets",
+        json=_target_body(environment="production"),
+    )
+
+    assert response.status_code == 400
+    assert _refused_field(response) == "environment"
+    assert _count(ctx.engine, targets, ctx.project["id"]) == 0
+    assert _audit_count(ctx.engine, ctx.project["id"], "target.create") == 0
+
+
+# --- D-031: read-only stack list for project members (T-K-05) -----------------------------------------------------
+
+
+def test_t_k_05_a_project_member_can_list_stacks_of_that_project(ctx: _Ctx) -> None:
+    _with_target(ctx)
+    created = ctx.client.post(
+        f"/api/v1/projects/{ctx.project['slug']}/stacks",
+        json=_stack_body(state_key_ref="state-network"),
+    )
+    assert created.status_code == 201, created.text
+
+    response = ctx.client.get(f"/api/v1/projects/{ctx.project['slug']}/stacks")
+
+    assert response.status_code == 200, response.text
+    assert response.json() == [
+        {
+            "target_key": "uat-east",
+            "source_dir": "stacks/network",
+            "state_key_ref": "state-network",
+            "status": "active",
+        }
+    ]
+
+
+def test_t_k_05_listing_stacks_of_another_project_is_not_found(ctx: _Ctx) -> None:
+    other = make_project(ctx.engine)
+
+    response = ctx.client.get(f"/api/v1/projects/{other['slug']}/stacks")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "not found"
+
+
+def test_t_k_05_a_viewer_member_can_list_stacks(
+    app_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = make_project(app_engine)
+    admin = make_user(app_engine, project, "admin")
+    viewer = make_user(app_engine, project, "viewer")
+    _account(app_engine, project["id"])
+    monkeypatch.setenv("SBE_SOURCE_REPO", str(_source(tmp_path)))
+    admin_client = _client(tmp_path, app_engine, admin["login"])
+    assert admin_client.post(f"/api/v1/projects/{project['slug']}/targets", json=_target_body()).status_code == 201
+    assert admin_client.post(f"/api/v1/projects/{project['slug']}/stacks", json=_stack_body()).status_code == 201
+
+    response = _client(tmp_path, app_engine, viewer["login"]).get(f"/api/v1/projects/{project['slug']}/stacks")
+
+    assert response.status_code == 200, response.text
+    assert response.json()[0]["source_dir"] == "stacks/network"
+
+
+def test_t_k_05_listing_stacks_of_an_unknown_project_is_not_found(ctx: _Ctx) -> None:
+    response = ctx.client.get("/api/v1/projects/no-such-project/stacks")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "not found"
+
+
+def test_t_k_06_a_duplicate_state_key_is_allowed_in_another_project(ctx: _Ctx, tmp_path: Path) -> None:
+    _with_target(ctx)
+    path = f"/api/v1/projects/{ctx.project['slug']}/stacks"
+    assert ctx.client.post(path, json=_stack_body(state_key_ref="shared-state")).status_code == 201
+
+    other = make_project(ctx.engine)
+    other_admin = make_user(ctx.engine, other, "admin")
+    _account(ctx.engine, other["id"])
+    other_client = _client(tmp_path, ctx.engine, other_admin["login"])
+    assert other_client.post(f"/api/v1/projects/{other['slug']}/targets", json=_target_body()).status_code == 201
+
+    response = other_client.post(
+        f"/api/v1/projects/{other['slug']}/stacks",
+        json=_stack_body(state_key_ref="shared-state"),
+    )
+
+    assert response.status_code == 201, response.text
+    assert _count(ctx.engine, stacks, other["id"]) == 1
+

@@ -1,12 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { REFERENCE_REFUSAL } from "./reference-rules";
 import {
+  DUPLICATE_STACK,
+  DUPLICATE_STATE_KEY,
+  DUPLICATE_TARGET_KEY,
+  ENVIRONMENT_MISMATCH,
+  MISSING_PAIR,
+  STACK_DEPENDENCY_CYCLE,
+  STACK_DEPENDENCY_FORMAT,
+  WRONG_TARGET,
+  availableAccountPairs,
+  environmentsForAccount,
   isEnvironment,
   isPlainBranch,
   isSourceDir,
   isTargetKey,
   validateEnvironmentTarget,
   validateStack,
+  type AccountPair,
   type StackFormInput,
   type TargetFormInput,
 } from "./target-stack-form";
@@ -28,6 +39,7 @@ const validStack: StackFormInput = {
   sourceDir: "stacks/network",
   repositoryLabel: "",
   stateKeyRef: "",
+  dependsOn: "",
 };
 
 describe("environment target rules (GAP-2)", () => {
@@ -135,5 +147,73 @@ describe("environment choice and branch helpers", () => {
 
   it("accepts a plain branch name", () => {
     expect(isPlainBranch("feature/net-2")).toBe(true);
+  });
+});
+
+const uatAccount: AccountPair = { label: "uat-account", environment: "uat", status: "active", connection_status: "unverified" };
+
+describe("K02 target pairs, duplicates and mismatch", () => {
+  it("offers only the selected account environment, so a uat account does not list production", () => {
+    expect(environmentsForAccount(uatAccount)).toEqual(["uat"]);
+    expect(environmentsForAccount(uatAccount)).not.toContain("production");
+  });
+
+  it("keeps an unverified active account available, and drops a failed or disabled one", () => {
+    expect(availableAccountPairs([uatAccount])).toEqual([uatAccount]);
+    expect(availableAccountPairs([{ ...uatAccount, connection_status: "failed" }])).toEqual([]);
+    expect(availableAccountPairs([{ ...uatAccount, status: "disabled" }])).toEqual([]);
+  });
+
+  it("refuses a missing pair and a uat account with production, on the matching field", () => {
+    expect(
+      validateEnvironmentTarget(validTarget, { accounts: [{ ...uatAccount, connection_status: "failed" }] }),
+    ).toHaveProperty("aws_account_label", MISSING_PAIR);
+    expect(validateEnvironmentTarget({ ...validTarget, environment: "production" }, { accounts: [uatAccount] })).toEqual({
+      environment: ENVIRONMENT_MISMATCH,
+    });
+  });
+
+  it("refuses a duplicate target key before submit", () => {
+    expect(validateEnvironmentTarget(validTarget, { existingKeys: ["uat-network"] })).toEqual({
+      key: DUPLICATE_TARGET_KEY,
+    });
+  });
+
+  it("accepts a matching uat pair", () => {
+    expect(validateEnvironmentTarget(validTarget, { accounts: [uatAccount], existingKeys: [] })).toEqual({});
+  });
+});
+
+describe("K02 stack target, duplicate backend key and dependency cycle", () => {
+  it("refuses a target that is not in the project", () => {
+    expect(validateStack(validStack, { targetKeys: ["other-target"] })).toEqual({ target_key: WRONG_TARGET });
+  });
+
+  it("refuses a duplicate target and folder, and a duplicate state key reference", () => {
+    const existing = [{ target_key: "uat-network", source_dir: "stacks/network", state_key_ref: "uat/network" }];
+    expect(validateStack(validStack, { existingStacks: existing })).toEqual({ source_dir: DUPLICATE_STACK });
+    expect(validateStack({ ...validStack, sourceDir: "stacks/other", stateKeyRef: "uat/network" }, { existingStacks: existing })).toEqual({
+      state_key_ref: DUPLICATE_STATE_KEY,
+    });
+  });
+
+  it("accepts a dependency on another stack", () => {
+    expect(validateStack({ ...validStack, dependsOn: "uat-network:stacks/app" })).toEqual({});
+  });
+
+  it("refuses a badly formed dependency and a self dependency", () => {
+    expect(validateStack({ ...validStack, dependsOn: "stacks/app" })).toEqual({ depends_on: STACK_DEPENDENCY_FORMAT });
+    expect(validateStack({ ...validStack, dependsOn: "uat-network:stacks/network" })).toEqual({
+      depends_on: STACK_DEPENDENCY_CYCLE,
+    });
+  });
+
+  it("refuses a cyclic dependency before submit", () => {
+    const existing = [
+      { target_key: "uat-network", source_dir: "stacks/app", state_key_ref: null, depends_on: "uat-network:stacks/network" },
+    ];
+    expect(
+      validateStack({ ...validStack, dependsOn: "uat-network:stacks/app" }, { existingStacks: existing }),
+    ).toEqual({ depends_on: STACK_DEPENDENCY_CYCLE });
   });
 });

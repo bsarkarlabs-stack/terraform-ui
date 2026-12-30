@@ -8,4 +8,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-ROUTERS: tuple[APIRouter, ...] = ()
+from app.routers.connections_api import router as connections_router
+from app.routers.secrets_api import router as secrets_router
+
+ROUTERS: tuple[APIRouter, ...] = (secrets_router, connections_router)

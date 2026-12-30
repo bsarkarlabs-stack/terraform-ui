@@ -3,7 +3,10 @@ import { UnknownOrForbidden } from "@/components/ApiStates";
 import { AwsAccountForm, RepositoryForm } from "@/components/ManageForms";
 import { EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
 import { getConnections } from "@/lib/api/audit-and-connections";
+import { listConnections } from "@/lib/api/connections";
+import { featureEnabled } from "@/lib/features";
 import { resolveProject } from "@/lib/project-session";
+import { ConnectionTests } from "./ConnectionTests";
 
 type SearchParams = Promise<{ project?: string }>;
 
@@ -30,6 +33,8 @@ async function AccountsContent({ searchParams }: { searchParams: SearchParams })
     return <ErrorState title="Connections could not be loaded. Try again in a moment." />;
   }
   const canManage = resolved.project.role === "admin";
+  const testsOn = await featureEnabled("connection_tests");
+  const savedConnections = testsOn ? await listConnections(slug) : null;
 
   return (
     <>
@@ -110,6 +115,14 @@ async function AccountsContent({ searchParams }: { searchParams: SearchParams })
             <RepositoryForm slug={slug} />
           </div>
         </section>
+      )}
+      {testsOn && canManage && savedConnections && !savedConnections.ok && (
+        <ErrorState title="Connection references could not be loaded. Try again in a moment." />
+      )}
+      {testsOn && canManage && savedConnections?.ok && (
+        <div className="panel">
+          <ConnectionTests slug={slug} initial={savedConnections.data} />
+        </div>
       )}
     </>
   );

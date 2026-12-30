@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { postStack, postTarget } from "../api/targets";
+import { getConnections } from "../api/audit-and-connections";
+import { listTargets } from "../api/projects";
+import { listStacks, postStack } from "../api/stacks";
+import { postTarget } from "../api/targets";
+import { ENVIRONMENT_MISMATCH, WRONG_TARGET } from "../target-stack-form";
 import { REFERENCE_REFUSAL } from "../reference-rules";
 import { createStackAction, createTargetAction } from "./targets";
 import { FIELD_REFUSED_TEXT, REFUSED_VALUES_TEXT } from "./result";
@@ -8,8 +12,10 @@ import { FIELD_REFUSED_TEXT, REFUSED_VALUES_TEXT } from "./result";
 // The bodies follow the GAP-1 contract confirmed on gap/backend-followup (f551fcc).
 vi.mock("../api/targets", () => ({
   postTarget: vi.fn(),
-  postStack: vi.fn(),
 }));
+vi.mock("../api/audit-and-connections", () => ({ getConnections: vi.fn() }));
+vi.mock("../api/projects", () => ({ listTargets: vi.fn() }));
+vi.mock("../api/stacks", () => ({ listStacks: vi.fn(), postStack: vi.fn() }));
 
 const FAKE_ACCOUNT_ID = "1".repeat(12);
 
@@ -38,6 +44,7 @@ const stack = {
   sourceDir: " stacks/network ",
   repositoryLabel: "",
   stateKeyRef: "",
+  dependsOn: "",
 };
 
 const created = { key: "uat-network", label: "UAT network", environment: "uat", region_label: "eu-west-2", status: "active" };
@@ -45,6 +52,18 @@ const created = { key: "uat-network", label: "UAT network", environment: "uat", 
 beforeEach(() => {
   vi.mocked(postTarget).mockReset();
   vi.mocked(postStack).mockReset();
+  vi.mocked(getConnections).mockReset();
+  vi.mocked(listTargets).mockReset();
+  vi.mocked(listStacks).mockReset();
+  vi.mocked(getConnections).mockResolvedValue({
+    ok: true,
+    data: {
+      aws_accounts: [{ label: "uat-account", environment: "uat", connection_status: "unverified", status: "active" }],
+      repositories: [],
+    },
+  });
+  vi.mocked(listTargets).mockResolvedValue({ ok: true, data: [] });
+  vi.mocked(listStacks).mockResolvedValue({ ok: true, data: [] });
 });
 
 describe("createTargetAction (GAP-2, GAP-1 contract)", () => {
@@ -170,9 +189,30 @@ describe("createTargetAction (GAP-2, GAP-1 contract)", () => {
       fields: {},
     });
   });
+
+  it("refuses a uat account with production on the environment field, and does not call the API", async () => {
+    const result = await createTargetAction({ ...target, environment: "production" });
+    expect(result).toEqual({
+      ok: false,
+      message: "Fix the highlighted fields.",
+      fields: { environment: ENVIRONMENT_MISMATCH },
+    });
+    expect(postTarget).not.toHaveBeenCalled();
+  });
+
+  it("refuses a duplicate key from the current target list before any API write", async () => {
+    vi.mocked(listTargets).mockResolvedValue({ ok: true, data: [created] });
+    const result = await createTargetAction({ ...target, key: "uat-network" });
+    expect(result).toMatchObject({ ok: false, fields: { key: expect.any(String) } });
+    expect(postTarget).not.toHaveBeenCalled();
+  });
 });
 
 describe("createStackAction (GAP-2, GAP-1 contract)", () => {
+  beforeEach(() => {
+    vi.mocked(listTargets).mockResolvedValue({ ok: true, data: [created] });
+  });
+
   it("refuses a folder that climbs out of the source before any API call", async () => {
     const result = await createStackAction({ ...stack, sourceDir: "../outside" });
     expect(result).toMatchObject({ ok: false, fields: { source_dir: expect.any(String) } });
@@ -196,6 +236,7 @@ describe("createStackAction (GAP-2, GAP-1 contract)", () => {
       source_dir: "stacks/network",
       repository_label: null,
       state_key_ref: null,
+      depends_on: null,
     });
     expect(vi.mocked(postStack).mock.calls[0][1]).not.toHaveProperty("name");
   });
@@ -211,6 +252,7 @@ describe("createStackAction (GAP-2, GAP-1 contract)", () => {
       source_dir: "stacks/network",
       repository_label: "platform-terraform",
       state_key_ref: "uat/network",
+      depends_on: null,
     });
   });
 
@@ -305,5 +347,58 @@ describe("createStackAction (GAP-2, GAP-1 contract)", () => {
       fields: { target_key: FIELD_REFUSED_TEXT },
     });
     expect(serverLog).toHaveBeenCalledWith(expect.stringContaining(reason));
+  });
+
+  it("refuses a target that is not in the project before any API write", async () => {
+    vi.mocked(listTargets).mockResolvedValue({
+      ok: true,
+      data: [{ key: "other-target", label: "Other", environment: "uat", region_label: "eu-west-2", status: "active" }],
+    });
+    const result = await createStackAction(stack);
+    expect(result).toEqual({
+      ok: false,
+      message: "Fix the highlighted fields.",
+      fields: { target_key: WRONG_TARGET },
+    });
+    expect(postStack).not.toHaveBeenCalled();
+  });
+
+  it("refuses a cyclic dependency before any API write", async () => {
+    vi.mocked(listStacks).mockResolvedValue({
+      ok: true,
+      data: [
+        {
+          target_key: "uat-network",
+          source_dir: "stacks/app",
+          state_key_ref: null,
+          status: "active",
+          depends_on: "uat-network:stacks/network",
+        },
+      ],
+    });
+    const result = await createStackAction({ ...stack, dependsOn: "uat-network:stacks/app" });
+    expect(result).toMatchObject({ ok: false, fields: { depends_on: expect.any(String) } });
+    expect(postStack).not.toHaveBeenCalled();
+  });
+
+  it("sends the dependency name when given", async () => {
+    vi.mocked(postStack).mockResolvedValue({
+      ok: true,
+      data: {
+        target_key: "uat-network",
+        source_dir: "stacks/network",
+        state_key_ref: null,
+        status: "active",
+        depends_on: "uat-network:stacks/app",
+      },
+    });
+    await createStackAction({ ...stack, dependsOn: "uat-network:stacks/app" });
+    expect(postStack).toHaveBeenCalledWith("payments", {
+      target_key: "uat-network",
+      source_dir: "stacks/network",
+      repository_label: null,
+      state_key_ref: null,
+      depends_on: "uat-network:stacks/app",
+    });
   });
 });

@@ -9,8 +9,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /srv/api
 
 # Dependencies first, so the layer is reused when only code changes.
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.lock ./
+RUN pip install --no-cache-dir --require-hashes -r requirements.lock
 
 # git clones the Terraform source for each request (disposable clone, step 5 of the MCP test loop).
 RUN apt-get update \

@@ -15,6 +15,7 @@ Permission rules, all enforced here in FastAPI (the UI only hides buttons):
 from __future__ import annotations
 
 import re
+import threading
 import uuid
 from typing import Any, Literal
 
@@ -26,6 +27,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.auth.identity import Identity, current_identity, runtime_engine
 from app.auth.rbac import ProjectContext, require_project
+from app.db.extensions import stack_dependencies
 from app.db.schema import (
     aws_accounts,
     project_memberships,
@@ -43,10 +45,14 @@ from app.services.audit import record
 from app.services.inventory import configured_source_root
 from app.services.requests_db import contains_account_id
 from app.services.stack_admin import (
+    check_depends_on,
     check_source_dir,
     check_state_key_ref,
+    check_target_matches_account_environment,
+    dependency_creates_cycle,
     require_stack_in_source,
     stack_dirs_in_source,
+    stack_ref,
 )
 
 router = APIRouter(prefix="/api/v1/projects", tags=["project-admin"])
@@ -122,6 +128,7 @@ class StackIn(_Strict):
     source_dir: str = Field(min_length=1, max_length=200)
     repository_label: str | None = Field(default=None, min_length=1, max_length=120)
     state_key_ref: str | None = Field(default=None, min_length=1, max_length=120)
+    depends_on: str | None = Field(default=None, min_length=1, max_length=280)
 
 
 class StackOut(BaseModel):
@@ -129,11 +136,50 @@ class StackOut(BaseModel):
     source_dir: str
     state_key_ref: str | None
     status: str
+    depends_on: str | None = None
 
 
 class ReferenceOut(BaseModel):
     label: str
     status: str
+
+
+class OnboardingDraftIn(_Strict):
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=500)
+    version: int = Field(ge=0)
+
+
+class OnboardingDraftOut(BaseModel):
+    name: str
+    description: str
+    version: int
+    updated_by: str | None = None
+
+
+# Local onboarding drafts (K01). One draft per project, held in this API process so two admins can conflict
+# on the version. A restart clears unsaved drafts; the project row itself is never changed by a draft write.
+_DRAFT_LOCK = threading.Lock()
+_ONBOARDING_DRAFTS: dict[uuid.UUID, dict[str, Any]] = {}
+DRAFT_CONFLICT = "This draft was changed by someone else. Reload and try again."
+
+
+def reset_onboarding_drafts() -> None:
+    """Test helper: drop every in-process draft."""
+    with _DRAFT_LOCK:
+        _ONBOARDING_DRAFTS.clear()
+
+
+def _draft_snapshot(project_id: uuid.UUID, fallback_name: str, fallback_description: str) -> OnboardingDraftOut:
+    stored = _ONBOARDING_DRAFTS.get(project_id)
+    if stored is None:
+        return OnboardingDraftOut(name=fallback_name, description=fallback_description, version=0, updated_by=None)
+    return OnboardingDraftOut(
+        name=str(stored["name"]),
+        description=str(stored["description"]),
+        version=int(stored["version"]),
+        updated_by=str(stored["updated_by"]) if stored.get("updated_by") else None,
+    )
 
 
 def _refuse_secret(value: str, field: str) -> None:
@@ -547,7 +593,8 @@ def add_target(
     ctx: ProjectContext = Depends(require_project("manage_project")),
 ) -> TargetOut:
     """GAP-1: a project administrator creates a target (AWS account + region + environment) in the project named in
-    the path. `key` is unique per project; the account must be an account of the same project (by label)."""
+    the path. `key` is unique per project; the account must be an account of the same project (by label).
+    D-031: the target environment must match the account environment."""
     engine = runtime_engine(request)
     _refuse_account_ids(body)
     _refuse_reference(body.label, "label")
@@ -565,21 +612,25 @@ def add_target(
         raise HTTPException(status_code=400, detail={"field": exc.field, "reason": exc.reason}) from exc
     try:
         with engine.begin() as conn:
-            account_id = conn.execute(
-                select(aws_accounts.c.id).where(
+            account = conn.execute(
+                select(aws_accounts.c.id, aws_accounts.c.environment).where(
                     aws_accounts.c.project_id == ctx.project_id,
                     aws_accounts.c.label == body.aws_account_label,
                 )
-            ).scalar_one_or_none()
-            if account_id is None:
+            ).first()
+            if account is None:
                 raise HTTPException(
                     status_code=400,
                     detail={"field": "aws_account_label", "reason": "No AWS account with this label in the project."},
                 )
+            try:
+                check_target_matches_account_environment(body.environment, account.environment)
+            except ConnectionDetailError as exc:
+                raise HTTPException(status_code=400, detail={"field": exc.field, "reason": exc.reason}) from exc
             conn.execute(
                 targets.insert().values(
                     project_id=ctx.project_id,
-                    aws_account_id=account_id,
+                    aws_account_id=account.id,
                     key=body.key,
                     label=body.label,
                     environment=body.environment,
@@ -628,6 +679,7 @@ def add_stack(
     try:
         source_dir = check_source_dir(body.source_dir)
         state_key = check_state_key_ref(body.state_key_ref) if body.state_key_ref is not None else None
+        depends_on = check_depends_on(body.depends_on) if body.depends_on is not None else None
         require_stack_in_source(source_dir, stack_dirs_in_source(configured_source_root))
     except ConnectionDetailError as exc:
         raise HTTPException(status_code=400, detail={"field": exc.field, "reason": exc.reason}) from exc
@@ -657,8 +709,32 @@ def add_stack(
                         status_code=400,
                         detail={"field": "repository_label", "reason": "No repository with this label in the project."},
                     )
-            conn.execute(
-                stacks.insert().values(
+            new_ref = stack_ref(body.target_key, source_dir)
+            if depends_on is not None:
+                edge_rows = conn.execute(
+                    select(targets.c.key, stacks.c.source_dir, stack_dependencies.c.depends_on_ref)
+                    .select_from(
+                        stacks.join(targets, targets.c.id == stacks.c.target_id).outerjoin(
+                            stack_dependencies,
+                            (stack_dependencies.c.stack_id == stacks.c.id)
+                            & (stack_dependencies.c.project_id == stacks.c.project_id),
+                        )
+                    )
+                    .where(stacks.c.project_id == ctx.project_id, targets.c.project_id == ctx.project_id)
+                ).all()
+                edges = {
+                    stack_ref(row.key, row.source_dir): row.depends_on_ref
+                    for row in edge_rows
+                    if row.depends_on_ref
+                }
+                if dependency_creates_cycle(edges, new_ref, depends_on):
+                    raise HTTPException(
+                        status_code=400,
+                        detail={"field": "depends_on", "reason": "This dependency would create a cycle."},
+                    )
+            stack_id = conn.execute(
+                stacks.insert()
+                .values(
                     project_id=ctx.project_id,
                     target_id=target_id,
                     repository_connection_id=repository_id,
@@ -666,7 +742,16 @@ def add_stack(
                     state_key_ref=state_key,
                     status="active",
                 )
-            )
+                .returning(stacks.c.id)
+            ).scalar_one()
+            if depends_on is not None:
+                conn.execute(
+                    stack_dependencies.insert().values(
+                        project_id=ctx.project_id,
+                        stack_id=stack_id,
+                        depends_on_ref=depends_on,
+                    )
+                )
             record(
                 conn,
                 project_id=ctx.project_id,
@@ -689,4 +774,96 @@ def add_stack(
         source_dir=source_dir,
         state_key_ref=state_key,
         status="active",
+        depends_on=depends_on,
     )
+
+
+def _project_name_row(conn: Connection, project_id: uuid.UUID) -> Row[Any]:
+    return conn.execute(
+        select(projects.c.name, projects.c.description).where(projects.c.id == project_id)
+    ).one()
+
+
+@router.get("/{slug}/onboarding-draft", response_model=OnboardingDraftOut)
+def get_onboarding_draft(
+    request: Request,
+    ctx: ProjectContext = Depends(require_project("read")),
+) -> OnboardingDraftOut:
+    engine = runtime_engine(request)
+    with engine.connect() as conn:
+        row = _project_name_row(conn, ctx.project_id)
+    with _DRAFT_LOCK:
+        return _draft_snapshot(ctx.project_id, row.name, row.description)
+
+
+@router.patch("/{slug}/onboarding-draft", response_model=OnboardingDraftOut)
+def save_onboarding_draft(
+    body: OnboardingDraftIn,
+    request: Request,
+    ctx: ProjectContext = Depends(require_project("manage_project")),
+) -> OnboardingDraftOut:
+    engine = runtime_engine(request)
+    name = body.name.strip()
+    description = body.description.strip()
+    if name == "":
+        raise HTTPException(
+            status_code=400,
+            detail={"field": "name", "reason": "Enter a name of up to 120 characters."},
+        )
+    _refuse_account_ids(body)
+    _refuse_secret(name, "name")
+    _refuse_secret(description, "description")
+    with engine.begin() as conn:
+        with _DRAFT_LOCK:
+            current = _ONBOARDING_DRAFTS.get(ctx.project_id)
+            current_version = int(current["version"]) if current is not None else 0
+            if body.version != current_version:
+                raise HTTPException(status_code=409, detail=DRAFT_CONFLICT)
+            next_version = current_version + 1
+            saved = {
+                "name": name,
+                "description": description,
+                "version": next_version,
+                "updated_by": ctx.identity.login,
+            }
+            _ONBOARDING_DRAFTS[ctx.project_id] = saved
+        record(
+            conn,
+            project_id=ctx.project_id,
+            actor_type="user",
+            actor_id=ctx.identity.login,
+            action="onboarding.draft_save",
+            outcome="allowed",
+            target_type="onboarding_draft",
+            target_id=ctx.slug,
+            detail={"version": next_version},
+        )
+        return OnboardingDraftOut(
+            name=name,
+            description=description,
+            version=next_version,
+            updated_by=ctx.identity.login,
+        )
+
+
+@router.delete("/{slug}/onboarding-draft", status_code=204)
+def cancel_onboarding_draft(
+    request: Request,
+    ctx: ProjectContext = Depends(require_project("manage_project")),
+) -> None:
+    """Safe cancel: drop the draft. The project name and description stay as they are."""
+    engine = runtime_engine(request)
+    with engine.begin() as conn:
+        with _DRAFT_LOCK:
+            _ONBOARDING_DRAFTS.pop(ctx.project_id, None)
+        record(
+            conn,
+            project_id=ctx.project_id,
+            actor_type="user",
+            actor_id=ctx.identity.login,
+            action="onboarding.draft_cancel",
+            outcome="allowed",
+            target_type="onboarding_draft",
+            target_id=ctx.slug,
+            detail={"cancelled": True},
+        )

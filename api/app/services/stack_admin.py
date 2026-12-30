@@ -5,6 +5,7 @@ handles HTTP, the database writes and the audit rows.
   files only (app/discovery/terraform_source.py, no subprocess). An absolute path, a '..' or '.' segment, a backslash,
   a doubled slash and an AWS account ID are refused by syntax before the source is read.
 - A state key reference is a short name, never an ARN, an account ID or a secret. GAP-4 makes it unique per project.
+- A target environment must be the same as its AWS account environment (D-031).
 
 Errors are ConnectionDetailError (field and reason). The value is never echoed, so it cannot reach a log or response.
 """
@@ -21,6 +22,7 @@ from app.discovery.terraform_source import discover_terraform_source
 
 SOURCE_DIR_RE: Final = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_./-]{0,199}")
 STATE_KEY_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}")
+TARGET_KEY_RE: Final = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 ROOT_DIR: Final = "."
 
 
@@ -61,3 +63,42 @@ def stack_dirs_in_source(read_source: Callable[[], Path | None]) -> frozenset[st
 def require_stack_in_source(source_dir: str, stacks: frozenset[str]) -> None:
     if source_dir not in stacks:
         raise ConnectionDetailError("source_dir", "not a stack folder in the verified Terraform source")
+
+
+def check_target_matches_account_environment(target_environment: str, account_environment: str) -> None:
+    """D-031: a target must use the same environment as its AWS account. The values are not echoed."""
+    if target_environment != account_environment:
+        raise ConnectionDetailError("environment", "must match the AWS account environment")
+
+
+def stack_ref(target_key: str, source_dir: str) -> str:
+    """The stable name of one stack in a project: target key, a colon, then the source folder."""
+    return f"{target_key}:{source_dir}"
+
+
+def check_depends_on(depends_on: str) -> str:
+    """A dependency names one stack as target_key:source_dir. The value is not echoed."""
+    if has_account_id(depends_on) or "arn:" in depends_on.lower():
+        raise ConnectionDetailError("depends_on", "use a stack name, not an ID or ARN")
+    target_key, separator, source_dir = depends_on.partition(":")
+    if separator != ":" or TARGET_KEY_RE.fullmatch(target_key) is None:
+        raise ConnectionDetailError("depends_on", "use target-key:source-folder")
+    try:
+        check_source_dir(source_dir)
+    except ConnectionDetailError as exc:
+        raise ConnectionDetailError("depends_on", "use target-key:source-folder") from exc
+    return stack_ref(target_key, source_dir)
+
+
+def dependency_creates_cycle(edges: dict[str, str], stack: str, depends_on: str) -> bool:
+    """True when adding stack -> depends_on closes a loop, including a stack that names itself."""
+    if stack == depends_on:
+        return True
+    seen: set[str] = set()
+    current: str | None = depends_on
+    while current is not None and current not in seen:
+        if current == stack:
+            return True
+        seen.add(current)
+        current = edges.get(current)
+    return False

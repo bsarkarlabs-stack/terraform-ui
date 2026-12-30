@@ -5,6 +5,11 @@ import { EnvironmentTargetForm, StackForm } from "./TargetForms";
 
 // The forms call useRouter (for the background refresh). Static rendering has no app router, so it is stubbed here.
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => undefined }) }));
+// The form module imports the server actions. Those actions load API clients that this static render does not need.
+vi.mock("../lib/actions/targets", () => ({
+  createTargetAction: vi.fn(),
+  createStackAction: vi.fn(),
+}));
 
 const target = { key: "uat-network", label: "UAT network", environment: "uat", region_label: "eu-west-2", status: "active" };
 
@@ -27,7 +32,8 @@ describe("environment target form states (GAP-2)", () => {
     );
     expect(html).toContain('aria-label="Add environment target"');
     expect(html).toMatch(option("uat-account", "uat-account"));
-    expect(html).toMatch(option("production", "Production"));
+    expect(html).toMatch(option("uat", "UAT"));
+    expect(html).not.toMatch(option("production", "Production"));
     expect(html).toContain('for="et-key"');
     expect(html).toContain('for="et-region"');
     expect(html).toContain("Add environment target</button>");
@@ -50,6 +56,30 @@ describe("environment target form states (GAP-2)", () => {
     );
     expect(html).toMatch(option("only-one", "only-one"));
     expect(html).not.toContain('<option value="other-account"');
+  });
+
+  it("does not offer a failed or disabled account, and shows the missing-pair empty state when none remain", () => {
+    const html = renderToStaticMarkup(
+      <EnvironmentTargetForm
+        slug="payments"
+        accounts={[
+          { label: "failed-account", environment: "uat", connection_status: "failed", status: "active" },
+          { label: "disabled-account", environment: "uat", connection_status: "unverified", status: "disabled" },
+        ]}
+      />,
+    );
+    expect(html).toContain("No available AWS account and environment pair");
+    expect(html).not.toContain('aria-label="Add environment target"');
+    expect(html).not.toContain("failed-account");
+  });
+
+  it("with a staging account, the environment control offers Staging and not Production", () => {
+    const html = renderToStaticMarkup(
+      <EnvironmentTargetForm slug="payments" accounts={[{ label: "staging-account", environment: "staging" }]} />,
+    );
+    expect(html).toMatch(option("staging", "Staging"));
+    expect(html).not.toMatch(option("production", "Production"));
+    expect(html).not.toMatch(option("uat", "UAT"));
   });
 });
 
@@ -74,6 +104,7 @@ describe("stack form states (GAP-2)", () => {
     );
     expect(html).not.toContain('for="sk-name"');
     expect(html).toContain('for="sk-repo"');
+    expect(html).toContain('for="sk-depends"');
     expect(html).toMatch(option("", "No repository"));
     expect(html).toMatch(option("platform-terraform", "platform-terraform"));
   });

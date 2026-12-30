@@ -88,6 +88,42 @@ test.describe("K-stage: onboarding wizard, environment and stack forms, AWS refe
     await expect(page.getByRole("link", { name: "Go to step 1" })).toHaveAttribute("href", /step=project/);
   });
 
+  test("K-1 (T-K01): an admin can save and reopen an onboarding draft, and cancel leaves the project", async ({
+    page,
+    request,
+  }) => {
+    await expectIdentity(request, "e2e-admin");
+    const slug = await createProject(request, "k01-draft");
+    await page.goto(`/onboarding?step=members&project=${slug}`);
+    const form = page.getByRole("form", { name: "Onboarding draft" });
+    await form.getByLabel("Draft name", { exact: true }).fill(`Draft ${RUN}`);
+    await form.getByLabel("Draft description", { exact: true }).fill("Saved locally for reopen.");
+    await form.getByRole("button", { name: "Save draft" }).click();
+    await expect(form.getByRole("status")).toHaveText("Draft saved.");
+
+    await page.goto(`/onboarding?step=connect&project=${slug}`);
+    await expect(page.getByRole("form", { name: "Onboarding draft" }).getByLabel("Draft name", { exact: true })).toHaveValue(
+      `Draft ${RUN}`,
+    );
+
+    await page.getByRole("form", { name: "Onboarding draft" }).getByRole("button", { name: "Cancel draft" }).click();
+    await expect(page.getByText("Draft cancelled. The project was not changed.")).toBeVisible();
+    const project = await request.get(`${API_URL}/api/v1/projects/${slug}`);
+    expect(project.status()).toBe(200);
+    expect((await project.json()).name).toBe(`E2E k01-draft ${RUN}`);
+  });
+
+  test("K-1 (T-K01): a missing draft name stays on the form and is not saved", async ({ page, request }) => {
+    await expectIdentity(request, "e2e-admin");
+    const slug = await createProject(request, "k01-required");
+    await page.goto(`/onboarding?step=members&project=${slug}`);
+    const form = page.getByRole("form", { name: "Onboarding draft" });
+    await form.getByLabel("Draft name", { exact: true }).fill("");
+    await form.getByRole("button", { name: "Save draft" }).click();
+    await expect(form.getByRole("alert")).toHaveText("Fix the highlighted fields.");
+    await expect(form.getByLabel("Draft name", { exact: true })).toHaveAttribute("aria-invalid", "true");
+  });
+
   test("GAP-2 empty: a project with no AWS account reference shows the link to add one, and no target form", async ({
     page,
     request,
@@ -214,7 +250,7 @@ test.describe("K-stage: onboarding wizard, environment and stack forms, AWS refe
   );
 
   test.fixme(
-    "M8: a target whose environment does not match its AWS account is refused [fixme: needs the target environment check on create (M8, GAP-3); not on main]",
+    "M8: a target whose environment does not match its AWS account is refused [fixme: the form now offers only the selected account environment and refuses a mismatch on the environment field; this case still selects production, which a uat account no longer lists]",
     async ({ page, request }) => {
       await expectIdentity(request, "e2e-admin");
       const slug = await createProject(request, "m8");

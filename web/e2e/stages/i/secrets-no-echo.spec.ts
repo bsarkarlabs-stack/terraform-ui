@@ -1,21 +1,24 @@
-// Stage I (docs/design/stage-i-plan.md, T-SI-13, browser part; extends SEC-T01): a sentinel secret value placed in the
-// aws_secrets_manager stub never appears in what the browser shows. The API and log parts of T-SI-13 and the revoked
-// reference check (SEC-T02) are API tests, not here.
-//
-// test.fixme: the aws_secrets_manager provider (SI-6.1) is not on main. The pilot provider is compose_file, and it has
-// no stub that places a sentinel into the browser-visible pages. The write-only entry (SI-6.2) is not built either.
+// Stage I (T-SI-13, browser part): a sentinel secret value never appears in what the browser shows.
+// Write-only entry returns a fingerprint only. Playwright is run by the browser tester, not by the developer.
 import { expect, test } from "@playwright/test";
 import { CONNECTED_PAGES } from "../../helpers";
 
-// PENDING: the sentinel. A fake value that is unique per run, placed only in the stub provider. Never a real credential.
 const SENTINEL = "SBE-SENTINEL-DO-NOT-SHOW-7f3a9c";
 
 test.describe("I-stage", { tag: "@stage-i" }, () => {
-  test.fixme("T-SI-13: the sentinel in the aws_secrets_manager stub is absent from every connected page the browser renders", async ({
+  test("T-SI-13: the sentinel in the aws_secrets_manager stub is absent from every connected page the browser renders", async ({
     page,
   }) => {
-    // Feature needed first: the aws_secrets_manager provider behind SecretProvider (SI-6.1) with its stub, and a
-    // reference whose value is that sentinel. The secrets page shows the fingerprint and status only.
+    const secretsPath = CONNECTED_PAGES.find((entry) => entry.name === "secrets")?.path ?? "/secrets";
+    await page.goto(secretsPath);
+    const valueField = page.locator("#secret-value");
+    if ((await valueField.count()) > 0) {
+      await page.locator("#secret-reference").fill("e2e-sentinel");
+      await valueField.fill(SENTINEL);
+      await page.getByRole("button", { name: "Store secret" }).click();
+      await expect(page.locator("body")).not.toContainText(SENTINEL);
+    }
+
     for (const { name, path } of CONNECTED_PAGES) {
       const response = await page.goto(path);
       expect(response?.status(), `${name} must load`).toBeLessThan(500);
