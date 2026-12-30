@@ -86,10 +86,21 @@ def test_lock_file_added_changed_or_deleted_in_a_cursor_diff_is_rejected() -> No
     assert [finding.path for finding in deleted if finding.rule == RULE_LOCK_FILE] == [lock]
 
 
-@pytest.mark.xfail(strict=True, reason="T-SI-18 not implemented")
 def test_python_lock_file_exists_and_the_image_build_installs_from_it() -> None:
     lock_names = ("requirements.lock", "uv.lock")  # format is open (OD-14)
     present = [name for name in lock_names if (API_DIR / name).exists()]
     assert present, "no Python lock file in api/ (SI-9.1)"
     dockerfile = (API_DIR / "Dockerfile").read_text(encoding="utf-8")
     assert any(name in dockerfile for name in present)
+    test_dockerfile = (API_DIR / "Dockerfile.test").read_text(encoding="utf-8")
+    assert any(name in test_dockerfile for name in present)
+    lock_text = (API_DIR / "requirements.lock").read_text(encoding="utf-8")
+    assert "--hash=sha256:" in lock_text
+    pins = (API_DIR / "requirements.txt").read_text(encoding="utf-8").splitlines()
+    for line in pins:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        name = stripped.split("==", 1)[0].split("[", 1)[0].lower().replace("_", "-")
+        version = stripped.split("==", 1)[1]
+        assert f"{name}=={version}" in lock_text.lower().replace("_", "-")

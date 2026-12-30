@@ -10,8 +10,8 @@ secrets, tokens, `.env` values, account IDs or long logs here.
 | L2-SETUP | Completed | Lead | NOT RUN (development only) | 6c9f67b | 2026-12-30 18:26 IST |
 | K01 | Completed | Frontend | NOT RUN | 13f026615ff52e33c3c701e8a220769607602e7f | 2026-12-30 18:32 IST |
 | I03-A | Completed | Backend / Lead isolation fix | NOT RUN | f740fd9 | 2026-12-30 18:31 IST |
-| I02-A | Completed | Database | NOT RUN | pending this commit | 2026-12-30 18:48 IST |
-| I01-A | Pending | Lead (Reliability agent not launched; memory under 2 GB) | NOT RUN | - | 2026-12-30 18:26 IST |
+| I02-A | Completed | Database | NOT RUN | de108f25945b249b5e472b0fa74a0cd721623e04 | 2026-12-30 18:48 IST |
+| I01-A | Completed | Lead (Reliability agent not launched; memory under 2 GB) | NOT RUN | pending this commit | 2026-12-30 18:55 IST |
 | GRD-1 | Completed | Senior | NOT RUN | 4d391f6d02dc27136d9811e1ee127c2e7a1a9180 | 2026-12-30 18:42 IST |
 | K02 | Pending | - | - | - | - |
 | K03 | Pending | - | - | - | - |
@@ -36,8 +36,38 @@ Changes needed in a restricted file, scope questions, or blockers.
 
 Add the newest entry at the top. Copy this block.
 
-### I02-A · 2026-12-30 18:48 IST
+### I01-A · 2026-12-30 18:55 IST
 Code commit:            pending this commit
+Based on:               de108f25945b249b5e472b0fa74a0cd721623e04
+Developer / QA:         Lead / NOT RUN (development only; Reliability agent not launched because free memory was under 2 GB)
+What works now:         api/requirements.lock pins the current runtime versions with SHA256 hashes. The API image and the test image install from that lock. No dependency version was changed.
+Files changed:          api/requirements.lock, api/Dockerfile, api/Dockerfile.test, api/tests/unit/test_stage_i_hardening.py, docs/handoff/LAPTOP_2_HANDOVER.md
+Shared files requested: none
+Migration:              none
+Dependency change:      none. Lock records the versions already installed.
+
+| Condition | Test | Command | Passed / Failed / Skipped / xfail | Exit | PASS, FAIL or NOT RUN |
+|---|---|---|---|---|---|
+| T-SI-16 digest pin | test_every_image_reference_is_pinned_by_digest | host pytest | passed | 0 | PASS |
+| T-SI-17 lock discipline | test_lock_file_added_changed_or_deleted_in_a_cursor_diff_is_rejected | host pytest | passed | 0 | PASS |
+| T-SI-18 Python lock | test_python_lock_file_exists_and_the_image_build_installs_from_it | host pytest | passed | 0 | PASS |
+| T-SI-15 CSP | hardening file | host pytest | 1 xfailed | 0 | xfail is not PASS |
+| Lock parse on host | pip install --dry-run --require-hashes -r requirements.lock | host pip | already satisfied, versions unchanged | 0 | PASS |
+| Image digest, non-root, health | docker build | docker | - | - | NOT RUN |
+| Docker / formal QA | - | - | - | - | NOT RUN |
+
+Self-test:              3 pytest passed, 1 xfailed
+Independent QA:         NOT RUN
+Desktop browser:        NOT RUN
+Local Docker check:     NOT RUN
+Feature flag:           none
+Security and regression: T-SI-16 and T-SI-17 unchanged and passing
+Simulated parts:        none
+Known defects:          host dry-run did not rebuild the image, so hash install inside Linux is unproven here
+Not run, with reason:   Docker image proof, container pytest, Playwright, browser, formal QA — Laptop 1
+
+### I02-A · 2026-12-30 18:48 IST
+Code commit:            de108f25945b249b5e472b0fa74a0cd721623e04
 Based on:               4d391f6d02dc27136d9811e1ee127c2e7a1a9180
 Developer / QA:         Database / NOT RUN (development only)
 What works now:         The API refuses an owner role or DDL privilege. Outside local and test it refuses a database URL without verify-full and a CA bundle. Local APP_ENV=local still starts without TLS. make_engine(url) still works with one argument.
