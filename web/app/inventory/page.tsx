@@ -109,9 +109,12 @@ async function InventoryContent({ searchParams }: { searchParams: SearchParams }
       />
 
       {pending.map((p) => (
-        <Alert key={p.key} tone="warn">
-          <strong>Discovery for {p.label}:</strong> {p.discovery.reason} Until a discovery run succeeds for this target, its
-          inventory is not complete and nothing here is confirmed against AWS.
+        <div key={p.key} style={{ marginBottom: 16 }}>
+          <Alert tone="warn">
+            <strong>Discovery for {p.label}:</strong> {p.discovery.reason} Until a discovery run succeeds for this target, its
+            inventory is not complete and nothing here is confirmed against AWS.
+          </Alert>
+          {/* The start message is its own status. Nesting the button in the warn alert made two nodes match that text. */}
           <DiscoveryRunButton
             key={`${slug}:${p.key}`}
             slug={slug}
@@ -119,7 +122,7 @@ async function InventoryContent({ searchParams }: { searchParams: SearchParams }
             label={p.label}
             disabled={p.refresh.running}
           />
-        </Alert>
+        </div>
       ))}
 
       {/* D04: a target that has data can be refreshed too. A failed refresh keeps the data and says how old it is. */}
@@ -141,12 +144,14 @@ async function InventoryContent({ searchParams }: { searchParams: SearchParams }
             {button}
           </div>
         ) : (
-          <Alert key={p.key} tone="warn">
-            <strong>Refresh for {p.label}:</strong> the last refresh{" "}
-            {p.refresh.outcome === "failed" ? "failed" : "was incomplete"}: {p.refresh.problem}. The last good refresh was{" "}
-            {lastGood}. Items it did not confirm again are marked Stale.
+          <div key={p.key} style={{ marginBottom: 16 }}>
+            <Alert tone="warn">
+              <strong>Refresh for {p.label}:</strong> the last refresh{" "}
+              {p.refresh.outcome === "failed" ? "failed" : "was incomplete"}: {p.refresh.problem}. The last good refresh was{" "}
+              {lastGood}. Items it did not confirm again are marked Stale.
+            </Alert>
             {button}
-          </Alert>
+          </div>
         );
       })}
 

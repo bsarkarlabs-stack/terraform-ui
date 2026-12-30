@@ -103,7 +103,9 @@ async function startRefreshFromPage(page: Page, request: APIRequestContext, slug
   const button = page.getByRole("button", { name: `Run discovery for ${TARGET_LABEL}` });
   await expect(button).toBeEnabled();
   await button.click();
-  await expect(page.getByRole("status").filter({ hasText: "Discovery has started" })).toBeVisible();
+  const started = page.getByRole("status").filter({ hasText: "Discovery has started" });
+  await expect(started).toHaveCount(1);
+  await expect(started).toBeVisible();
   return previousId;
 }
 

@@ -12,6 +12,12 @@ const REQUESTS: Record<string, string[]> = {
   alpha: ["REQ-ALPHA-1"],
   beta: ["REQ-BETA-1"],
 };
+const ITEMS: Record<string, string[]> = {
+  alpha: ["11111111-1111-4111-8111-11111111111a"],
+  beta: ["22222222-2222-4222-8222-22222222222b"],
+};
+const ALPHA_ITEM = ITEMS.alpha[0];
+const BETA_ITEM = ITEMS.beta[0];
 
 type FetchCall = string;
 
@@ -35,6 +41,11 @@ function fakeApi(
       if (requestMatch) {
         const [, slug, code] = requestMatch;
         return REQUESTS[slug]?.includes(code) ? json({ code }) : json({ detail: "Not found" }, 404);
+      }
+      const inventoryMatch = /\/api\/v1\/projects\/([^/]+)\/inventory\/([^/?]+)$/.exec(url);
+      if (inventoryMatch) {
+        const [, slug, itemId] = inventoryMatch;
+        return ITEMS[slug]?.includes(itemId) ? json({ id: itemId }) : json({ detail: "Not found" }, 404);
       }
       const projectMatch = /\/api\/v1\/projects\/([^/?]+)$/.exec(url);
       if (projectMatch) {
@@ -226,6 +237,7 @@ describe("not-found routes render the app's styled not-found page (DEF-07)", () 
     expect(target.pathname.startsWith("/projects")).toBe(false);
     expect(target.pathname.startsWith("/requests")).toBe(false);
     expect(target.pathname.startsWith("/catalog")).toBe(false);
+    expect(target.pathname.startsWith("/inventory")).toBe(false);
   });
 });
 
@@ -249,4 +261,45 @@ describe("proxy malformed percent-encoding on the project and catalog routes", (
       expect(calls).toEqual([]);
     },
   );
+});
+
+// T-D04: a streamed inventory item page would answer HTTP 200 for notFound(). The proxy checks the item first.
+describe("proxy inventory item pages", () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("lets a known item through in the project that owns it", async () => {
+    fakeApi();
+    expect(passedThrough(await visit(`/inventory/${ALPHA_ITEM}?project=alpha`))).toBe(true);
+  });
+
+  it("returns a real 404 when the item belongs to another project", async () => {
+    fakeApi();
+    const response = await visit(`/inventory/${BETA_ITEM}?project=alpha`);
+    expect(notFoundRewrite(response)).toBe(true);
+    expect(response.headers.get("x-middleware-rewrite")).not.toContain(BETA_ITEM);
+  });
+
+  it("returns a real 404 for a malformed item id and does not call the inventory API", async () => {
+    const { calls } = fakeApi();
+    const response = await visit("/inventory/not-a-uuid?project=alpha");
+    expect(notFoundRewrite(response)).toBe(true);
+    expect(calls.some((url) => url.includes("/inventory/"))).toBe(false);
+  });
+
+  it("does not treat the inventory list as an item page", async () => {
+    const { calls } = fakeApi();
+    expect(passedThrough(await visit("/inventory?project=alpha"))).toBe(true);
+    expect(calls).toEqual([]);
+  });
+
+  it("lets the page show its own message when the API cannot be reached", async () => {
+    fakeApi("unreachable");
+    expect(passedThrough(await visit(`/inventory/${ALPHA_ITEM}?project=alpha`))).toBe(true);
+  });
 });

@@ -5,8 +5,11 @@ import { fetchResourceForm } from "./lib/catalog-api";
 
 // Unknown ids and unavailable resource types get a real 404 status before any page streams.
 // A notFound() inside a streamed page would still send HTTP 200 (soft 404), so the check happens here.
-// The API decides: a project or request the caller cannot see gets the same 404 as one that does not exist.
+// The API decides: a project, request or inventory item the caller cannot see gets the same 404 as one that does not exist.
 // If the API is not reachable, the request goes on, and the page shows its own "not reachable" message.
+
+const INVENTORY_ITEM_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const PROJECT_SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 // Returns the API status for a read, or null when the API cannot be reached within the time limit.
 async function apiStatus(path: string): Promise<number | null> {
@@ -97,7 +100,7 @@ export async function proxy(request: NextRequest) {
       return requestNotFound(); // a code with a malformed percent escape cannot be a request
     }
     const projectParam = request.nextUrl.searchParams.get("project");
-    if (projectParam && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(projectParam)) return requestNotFound();
+    if (projectParam && !PROJECT_SLUG.test(projectParam)) return requestNotFound();
     const projectSlug = projectParam ? projectParam : await defaultProjectSlug();
     if (projectSlug) {
       const status = await apiStatus(`/api/v1/projects/${encodeURIComponent(projectSlug)}/requests/${code}`);
@@ -105,9 +108,32 @@ export async function proxy(request: NextRequest) {
     }
   }
 
+  // Inventory item pages: same project rule as a request page. A malformed id, a foreign item and an unknown item
+  // all get the same 404. The list page "/inventory" is not an item and is not checked here.
+  const inventoryMatch = /^\/inventory\/([^/]+)$/.exec(path);
+  if (inventoryMatch) {
+    const itemNotFound = () => notFoundResponse(request);
+    let itemId: string;
+    try {
+      itemId = decodeURIComponent(inventoryMatch[1]);
+    } catch {
+      return itemNotFound();
+    }
+    if (!INVENTORY_ITEM_ID.test(itemId)) return itemNotFound();
+    const projectParam = request.nextUrl.searchParams.get("project");
+    if (projectParam && !PROJECT_SLUG.test(projectParam)) return itemNotFound();
+    const projectSlug = projectParam ? projectParam : await defaultProjectSlug();
+    if (projectSlug) {
+      const status = await apiStatus(
+        `/api/v1/projects/${encodeURIComponent(projectSlug)}/inventory/${encodeURIComponent(itemId)}`,
+      );
+      if (status === 404 || status === 403 || status === 422) return itemNotFound();
+    }
+  }
+
   return NextResponse.next();
 }
 
 export const config = {
-  matcher: ["/catalog/:path*", "/projects/:path*", "/requests/:path*"],
+  matcher: ["/catalog/:path*", "/projects/:path*", "/requests/:path*", "/inventory/:path*"],
 };

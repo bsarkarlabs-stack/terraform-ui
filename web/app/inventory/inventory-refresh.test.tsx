@@ -160,6 +160,10 @@ describe("refresh of a target that already has data", () => {
     expect(rowsOf(html)).toContain("sg-0123456789abcdef0");
     expect(rowsOf(html)).toContain('<span class="badge attention">Stale</span>');
     expect(rowsOf(html)).not.toContain("Current");
+    const warn = html.match(/<div class="alert warn" role="status">[\s\S]*?<\/div>/);
+    expect(warn?.[0]).toBeDefined();
+    expect(warn?.[0]).not.toContain("<button");
+    expect(html).toContain("Refresh inventory for UAT (uat)");
   });
 
   it("does not start a second refresh while one runs, and keeps the earlier failure visible", async () => {
