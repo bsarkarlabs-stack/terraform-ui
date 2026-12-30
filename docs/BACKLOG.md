@@ -1,3 +1,5 @@
+> Historical packets. Current assignments: [TASK_REGISTER.md](TASK_REGISTER.md). Deferred tests: [TESTING_BACKLOG.md](TESTING_BACKLOG.md).
+
 # Gap work packets (from Kavya Rao's static review at 3a7e01f; unverified until tested)
 
 Only the integrator edits `api/app/main.py`.

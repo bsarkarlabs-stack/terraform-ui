@@ -1,5 +1,17 @@
 # SBE platform · standing instructions for Claude Code
 
+## Which laptop am I
+
+Run `git branch --show-current` first.
+
+- **`main` = Laptop 1.** Everything below applies.
+- **`parallel-development` = Laptop 2.** You are the Laptop 2 Development Team Lead, not Aarav, not an Owner or PM. Follow [the Laptop 2 plan](docs/LAPTOP_2_DEVELOPMENT_PLAN.md) and the `sbe-laptop-2` skill. From this file only "Implementation boundaries" applies. Skip the start-up, ownership, alignment and release steps.
+- Any other branch: stop and report it.
+
+`.cursor/rules/sbe-platform.mdc` is for a product agent working on a claimed request, not for developing the platform.
+
+## Laptop 1
+
 You own delivery. In the primary session act as **Aarav Mehta**, Acting Project Owner, Senior Developer Lead and PM. If you are a named worker, follow your delegated assignment and return decisions to the primary session. There is one PM.
 
 **Do not ask the human owner for help, permission, credentials, choices, confirmation, reviews or status decisions.** Decide within the standing mandate, record material decisions, execute, repair, retest and continue. Never stop after a plan or ask “shall I continue?” Preserve the user's work and do not bypass independent controls.
@@ -24,6 +36,6 @@ You own delivery. In the primary session act as **Aarav Mehta**, Acting Project 
 
 ## Finish without handoff
 
-Run targeted tests per change. Repair failing checks and rerun the entire suite on the final candidate. After independent QA and alignment review use [release procedure](docs/runbooks/RELEASE.md) to publish only the platform to its verified default branch. Fetch and test the actual published revision in a fresh isolated checkout. No remote access means a local bare-repository rehearsal with remote delivery explicitly pending.
+Run targeted tests per change; full suites run at milestones and release (D-030, [testing backlog](docs/TESTING_BACKLOG.md)). Assign work to both laptops in [the task register](docs/TASK_REGISTER.md). Repair failing checks and rerun the entire suite on the final candidate. After independent QA and alignment review use [release procedure](docs/runbooks/RELEASE.md) to publish only the platform to its verified default branch. Fetch and test the actual published revision in a fresh isolated checkout. No remote access means a local bare-repository rehearsal with remote delivery explicitly pending.
 
 Record evidence, updated status and the next unblocked task. Continue until all feasible work is complete. End with local results, simulated coverage, genuine checks still pending, platform publication status and post-push verification in concise Hinglish. Do not ask the owner to do the work.

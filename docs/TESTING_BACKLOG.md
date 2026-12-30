@@ -1,0 +1,71 @@
+# Testing backlog
+
+Owner and only writer: Laptop 1. Policy: D-030 in [decisions.md](decisions.md). A deferred test is still mandatory. It
+is not deleted, weakened or counted as a pass, and its phase cannot be accepted until it has run.
+
+## When each kind of test runs
+
+| Test | When |
+|---|---|
+| Developer self-test and affected regression | After every code change |
+| Independent QA of the changed behaviour | When the writer finishes the task |
+| Security pack (below) | With every change that touches the area |
+| Workflow integration tests | During the phase that owns the workflow |
+| Full API suite and full desktop suite | At each milestone: C-F complete, each Laptop 2 integration into `main`, G-H complete, release |
+| Comprehensive security test | Stage I |
+| Complete product E2E | Once, after all approved phases |
+| Performance, load and resource use | Before release |
+| Mobile | Excluded (D-026) |
+
+Unchanged tests are not repeated. A run is repeated only when its code, fixtures, image or environment changed, or when
+it failed.
+
+**Security pack, always kept:** access control, tenant isolation, audit protection, self-approval refusal, Cursor
+session checks, workspace Git isolation, lock-file rule, validator isolation, stale promotion refusal.
+
+## Effort
+
+Agent time to run or build the test. Run-only figures marked * are measured. S = 3-5 min, M = 8-15 min, L = 20-35 min.
+
+## Backlog
+
+| Test ID | Purpose | Priority | Dependency | Execution phase | Execution trigger | Effort | Status | Reason for deferral |
+|---|---|---|---|---|---|---|---|---|
+| T1-05, T1-07, T-F2-01..03, T-F13-01/03/04, T-F7-04, T-F10-01 | Independent check of 10 rewritten tests | P1 | none | Now | Running | S | Running (Ritu) | Not deferred |
+| T-C4, T-C5, T-C9, T-C16 (API side) | Request flow and identity on the running stack | P1 | rebuilt `sbe-e2e` | C | Next stack rebuild with C02 and E04 | S | Queued | Would run on code that is changing now |
+| Real validator cases (3) | Real offline validator, not simulated | P1 | validator image, F04 | F | F04 returned | S | Queued | F04 is changing the validation path |
+| T-E20-01, 02, 04 | Agent connected, busy, background labels | P1 | E04 code | E | Tanvi returns | S | Being built | Behaviour did not exist |
+| T-E17-01..03 | Correction loop on submit | P1 | F04 code | E/F | Kabir returns | S | Being built | Behaviour did not exist |
+| T-F10-02..05 | Retry limit, one run per stack, minimum interval | P1 | F04 code | F | Kabir returns | S | Being built | Behaviour did not exist |
+| T-F4-01, 02 | Second open request on one stack is blocked | P1 | F05 code | F | Karan returns | S | Queued | Behaviour does not exist |
+| T-F12-01 (2 cases), 02, 03 | Validation events, restart recovery, safe log excerpt | P1 | F06 code, migration 0011 | F | F06 writer returns | S | Queued | Behaviour does not exist |
+| T-E agent view specs (5 fixme) | Agent page in the browser | P1 | E04, F06 | E | E04 and F06 in a rebuilt stack | S | Deferred | Needs the new API fields |
+| Stage E Cursor specs | Cursor workflow in the browser | P1 | E02, E03 | E | E03 returned | M | Deferred | Workflow is not complete |
+| Stage F validation specs (12 fixme) | Validation progress and retry in the browser | P1 | F06 | F | F06 returned | M | Deferred | Screen is not complete |
+| GAP-2 mock-server leg | Validation feedback on the real page | P1 | mock server | F | F06 browser run | S | Deferred | Needs its own server setup |
+| T-D02 including eligible-import success | S4 classification, allow and deny | P1 | none | D | D verdict run | S | Queued | Runs with the D verdicts |
+| T-C02, T-C03, T-C04, T-D04, T-D05, T-E01..E04, T-F01..F06 | Task verdicts on a committed revision | P1 | matching code | C-F | Task returned and committed | L | Deferred | Code still changing |
+| Full API suite | Regression | P1 | C-F code complete | Milestone 1 | C-F complete | 8 min* | Deferred | Milestone test |
+| Full desktop suite, separate admin, requester and auditor legs | Regression | P1 | C-F code complete, rebuilt stack | Milestone 1 | C-F complete | 8 min* plus two short legs | Deferred | Milestone test |
+| T-K04, T-K05, T-K09 (stage K numbering), T-K01..T-K05 | Onboarding and mapping | P1 | K code | K | Laptop 2 task returned | M | Deferred to Laptop 2 | Behaviour does not exist |
+| T-SI-15, T-SI-18, T-I01 | Browser security header, Python lock, runtime user | P1 | I01 code | I | Laptop 2 task returned | M | Deferred to Laptop 2 | Behaviour does not exist |
+| T-SI-12, 13, 14, 21, T-I03 | Write-only secrets, leak scan, token rotation | P1 | I03 code | I | Laptop 2 task returned | M | Deferred to Laptop 2 | Behaviour does not exist |
+| T-SI-01..08, T-I02 | Two-process safety, database roles, TLS, restore | P1 | I02 code | I | Laptop 2 task returned | L | Deferred to Laptop 2 | Behaviour does not exist |
+| T-SI-19 | Events held by a long transaction | P2 | event code | I | Laptop 1 change returned | S | Deferred | Behaviour does not exist |
+| T-SI-20 | No unapproved component | P2 | I04-PREP | I | Laptop 2 task returned | S | Deferred to Laptop 2 | Behaviour does not exist |
+| T-I04, comprehensive security test | Whole-platform security review | P1 | I01-I03, F02 | I | I integrated into `main` | L | Deferred | Needs all of Stage I |
+| G cases (41) and `request.completed` | Plan, approval, simulated apply | P1 | G code | G | Matching G task returned | L | Deferred | Phase not started. T5-01 must be rewritten to D-012 before use |
+| T-G01..T-G04, T-H01..T-H03, H-IMP (4) | Deployment controls and pilots | P1 | G, D05 | G, H | Task returned | L | Deferred | Phase not started |
+| T-J6-01, 02, T-J01 | Background executor | P2 | H, J01 | J | J01 returned | S | Deferred | Phase not started |
+| Other J cases (13), T-J02 | Second client, simulated sign-in, offboarding | P2 | K05, H, J02 | J | J02 returned | M | Deferred to Laptop 2 | Phase not started |
+| Full regression after integration | Laptop 2 work together with `main` | P1 | Laptop 2 handover | Integration | Each integration into `main` | 16 min* | Deferred | Milestone test |
+| PERF-1 page and API response time | Speed at normal use | P1 | PERF-01 scripts | Release | All phases integrated | M | Deferred | Results on unfinished code would not hold |
+| PERF-2 load | Concurrent requests, claims, live updates | P1 | PERF-01 scripts | Release | All phases integrated | M | Deferred | Same |
+| PERF-3 resource use | Memory, CPU, connections, growth over time | P1 | PERF-01 scripts | Release | All phases integrated | M | Deferred | Same |
+| T-Z01, T-Z02 with complete product E2E | Release verdict | P1 | every phase accepted | Release | All phases accepted | L | Deferred | Final test |
+| T-Z03, T-Z04 | Publication and fresh-checkout test | P1 | T-Z02, repository settings seen | Release | T-Z02 PASS | L | Deferred | Final step |
+| T-SI-22, T-SI-23 | Independent security sign-off | P1 | genuine reviewer | External | A real sign-off exists | - | External | Cannot be self-signed |
+| T-E-REAL-01..03, E11-1..4 | Real Cursor IDE run | P1 | real Cursor setup | External | Setup available | - | External | Only simulated Cursor here |
+| F5-3, real discovery, T5-10, T-SEC-G2, T-SI-09, real sign-in | Real AWS, GitHub and identity provider | P1 | authorized access | External | Access approved | - | External | No live service in this assignment |
+
+When a row passes, change its status to `PASS <short SHA>` and keep the row.

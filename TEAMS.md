@@ -31,3 +31,18 @@
 The main session is Aarav and dispatches every worker. Batch size follows free memory (usually 1-3).
 If a named agent type is not registered in the running session, launch a general agent told to read
 `.claude/agents/<id>.md` and its skills. Record it as "fallback", never as the registered role.
+
+## Laptop 2 team (D-028)
+
+Works only on `parallel-development`. The main session there is the Development Team Lead and reports to Aarav. It has no
+Owner or PM. The names above are Laptop 1 roles and are not used there.
+
+| Role | Agent ID |
+|---|---|
+| Senior Developer | `l2-senior-developer` |
+| Frontend Developer | `l2-frontend-developer` |
+| Backend Developer | `l2-backend-developer` |
+| Database Developer | `l2-database-developer` |
+| Independent QA Engineer | `l2-qa-engineer` |
+| Browser Tester | `l2-browser-tester` |
+| Reliability Engineer | `l2-reliability-engineer` |

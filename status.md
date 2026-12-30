@@ -1,5 +1,15 @@
 # Current status
 
+**Updated 2026-12-30 14:45 (Laptop 1). This block replaces older statements below about held work, uncommitted work and main-only.**
+
+- Baseline committed on local `main`: `98e85f1`, work in progress, not accepted, no full regression on it. `origin/main` is still `9d6be53`.
+- Two-laptop model: D-028 to D-033. Work split: `docs/TASK_REGISTER.md`. Tests: `docs/TESTING_BACKLOG.md`. Laptop 2: `docs/LAPTOP_2_DEVELOPMENT_PLAN.md`.
+- `parallel-development` is **not pushed**: GitHub branch rules, webhooks and connected apps could not be viewed from this laptop.
+- Active: E.20 (Tanvi), C02 (Neha), F04 with E.17 and F.10 (Kabir), independent check of 10 rewritten tests (Ritu).
+- C-F accepted: 0/19.
+
+## Earlier record, 14:27
+
 Updated 2026-12-30 14:27. Committed on main: 9d6be53 (N04). origin/main = 9d6be53. Evidence: docs/EVIDENCE.md. Matrix: docs/TRACEABILITY.md.
 
 Localhost `sbe-aarav-live` is up on 127.0.0.1:3000 and :8000 and still mounts `./work`. Acceptance stack `sbe-e2e` is up on 127.0.0.1:13000 and :18000 and now mounts `./work-e2e`. D-027: `aws_vpc` form on sbe-e2e is 200. Identity is `e2e-admin` (restored 14:04).

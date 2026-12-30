@@ -1,5 +1,7 @@
 # C-F evidence ledger (authoritative; supersedes counts in status.md and earlier reports)
 
+**14:45:** baseline committed as `98e85f1` (not accepted). C02, D04 and E02 are released (D-029). Current writers and files: [TASK_REGISTER.md](TASK_REGISTER.md); it replaces the write-path list and the "Held" states below.
+
 **Accepted** = independent PASS on a frozen or committed candidate. **Provisional** = independent PASS on a
 moving working tree. Accepted: **0/19**. Base: HEAD 9d6be53; C-F product changes are uncommitted.
 

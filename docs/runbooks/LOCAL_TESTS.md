@@ -1,5 +1,7 @@
 # Local verification
 
+When to run what: D-030 and [the testing backlog](../TESTING_BACKLOG.md). Laptop 2 commands: [its plan](../LAPTOP_2_DEVELOPMENT_PLAN.md), section 5.
+
 Start Docker Desktop if `docker version` shows no server, then wait until it does.
 `.env` is git-ignored; copy `.env.example` and set random local values. Never print them.
 

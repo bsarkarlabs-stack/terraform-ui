@@ -1,5 +1,7 @@
 # Independent test plan
 
+Timing of each test follows D-030 and `docs/TESTING_BACKLOG.md`. Later timing never removes a case.
+
 Match each ID to a discovered suite and concrete assertion on the current revision. Cases below define behavior, independent of old filenames. Verify collection and actual execution. A targeted test is necessary during repairs. Run the full suite again before publication and on a fresh checkout after publication.
 
 | Mode | Meaning | Evidence required |
