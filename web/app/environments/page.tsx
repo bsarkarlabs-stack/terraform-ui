@@ -129,6 +129,7 @@ async function EnvironmentsContent({ searchParams }: { searchParams: SearchParam
               slug={slug}
               targets={targets.data}
               repositories={connections?.ok ? connections.data.repositories : []}
+              stacks={stacks.ok ? stacks.data : []}
             />
           </div>
         </section>

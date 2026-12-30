@@ -146,6 +146,8 @@ def list_stacks(
     engine = runtime_engine(request)
     with engine.connect() as conn:
         visible = visible_target_ids(conn, ctx, "read")
+        from app.db.extensions import stack_dependencies
+
         rows = conn.execute(
             select(
                 stacks.c.target_id,
@@ -153,8 +155,14 @@ def list_stacks(
                 stacks.c.source_dir,
                 stacks.c.state_key_ref,
                 stacks.c.status,
+                stack_dependencies.c.depends_on_ref,
             )
             .join(targets, targets.c.id == stacks.c.target_id)
+            .outerjoin(
+                stack_dependencies,
+                (stack_dependencies.c.stack_id == stacks.c.id)
+                & (stack_dependencies.c.project_id == stacks.c.project_id),
+            )
             .where(stacks.c.project_id == ctx.project_id, targets.c.project_id == ctx.project_id)
             .order_by(targets.c.key, stacks.c.source_dir)
         ).all()
@@ -164,6 +172,7 @@ def list_stacks(
             source_dir=row.source_dir,
             state_key_ref=row.state_key_ref,
             status=row.status,
+            depends_on=row.depends_on_ref,
         )
         for row in rows
         if visible is None or row.target_id in visible

@@ -6,7 +6,8 @@ import {
   DUPLICATE_TARGET_KEY,
   ENVIRONMENT_MISMATCH,
   MISSING_PAIR,
-  STACK_DEPENDENCY_GAP,
+  STACK_DEPENDENCY_CYCLE,
+  STACK_DEPENDENCY_FORMAT,
   WRONG_TARGET,
   availableAccountPairs,
   environmentsForAccount,
@@ -38,6 +39,7 @@ const validStack: StackFormInput = {
   sourceDir: "stacks/network",
   repositoryLabel: "",
   stateKeyRef: "",
+  dependsOn: "",
 };
 
 describe("environment target rules (GAP-2)", () => {
@@ -182,7 +184,7 @@ describe("K02 target pairs, duplicates and mismatch", () => {
   });
 });
 
-describe("K02 stack target, duplicate backend key and dependency gap", () => {
+describe("K02 stack target, duplicate backend key and dependency cycle", () => {
   it("refuses a target that is not in the project", () => {
     expect(validateStack(validStack, { targetKeys: ["other-target"] })).toEqual({ target_key: WRONG_TARGET });
   });
@@ -195,9 +197,23 @@ describe("K02 stack target, duplicate backend key and dependency gap", () => {
     });
   });
 
-  it("has no dependency field, so a cycle cannot be entered on this form", () => {
-    expect(Object.keys(validStack)).not.toContain("dependsOn");
-    expect(Object.keys(validStack)).not.toContain("depends_on");
-    expect(STACK_DEPENDENCY_GAP).toMatch(/no dependency field/);
+  it("accepts a dependency on another stack", () => {
+    expect(validateStack({ ...validStack, dependsOn: "uat-network:stacks/app" })).toEqual({});
+  });
+
+  it("refuses a badly formed dependency and a self dependency", () => {
+    expect(validateStack({ ...validStack, dependsOn: "stacks/app" })).toEqual({ depends_on: STACK_DEPENDENCY_FORMAT });
+    expect(validateStack({ ...validStack, dependsOn: "uat-network:stacks/network" })).toEqual({
+      depends_on: STACK_DEPENDENCY_CYCLE,
+    });
+  });
+
+  it("refuses a cyclic dependency before submit", () => {
+    const existing = [
+      { target_key: "uat-network", source_dir: "stacks/app", state_key_ref: null, depends_on: "uat-network:stacks/network" },
+    ];
+    expect(
+      validateStack({ ...validStack, dependsOn: "uat-network:stacks/app" }, { existingStacks: existing }),
+    ).toEqual({ depends_on: STACK_DEPENDENCY_CYCLE });
   });
 });

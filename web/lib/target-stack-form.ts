@@ -55,12 +55,14 @@ export type StackFormInput = {
   sourceDir: string;
   repositoryLabel: string;
   stateKeyRef: string;
+  dependsOn: string;
 };
 
 export type ExistingStack = {
   target_key: string;
   source_dir: string;
   state_key_ref: string | null;
+  depends_on?: string | null;
 };
 
 export type TargetFormContext = {
@@ -81,9 +83,8 @@ export const WRONG_TARGET = "Choose an environment target of this project.";
 export const DUPLICATE_STACK =
   "A stack for this environment target and folder already exists in this project.";
 export const DUPLICATE_STATE_KEY = "A stack with this state key reference already exists in this project.";
-// StackIn has no depends_on (or equivalent) field, so a cycle cannot be entered on this form. Recorded as a gap.
-export const STACK_DEPENDENCY_GAP =
-  "The stack form has no dependency field. A cyclic dependency cannot be entered here.";
+export const STACK_DEPENDENCY_CYCLE = "This dependency would create a cycle.";
+export const STACK_DEPENDENCY_FORMAT = "Use target-key:source-folder, such as uat-network:stacks/network.";
 
 export function isEnvironment(value: string): value is Environment {
   return (ENVIRONMENTS as readonly string[]).includes(value);
@@ -189,5 +190,47 @@ export function validateStack(input: StackFormInput, context: StackFormContext =
       fields.state_key_ref = DUPLICATE_STATE_KEY;
     }
   }
+  const dependsOn = input.dependsOn.trim();
+  if (dependsOn !== "") {
+    const parsed = parseDependsOn(dependsOn);
+    if (!parsed) fields.depends_on = STACK_DEPENDENCY_FORMAT;
+    else {
+      const selfRef = stackRef(targetKey, sourceDir);
+      if (parsed === selfRef) fields.depends_on = STACK_DEPENDENCY_CYCLE;
+      else if (context.existingStacks && dependencyCreatesCycle(context.existingStacks, selfRef, parsed)) {
+        fields.depends_on = STACK_DEPENDENCY_CYCLE;
+      }
+    }
+  }
   return fields;
+}
+
+export function stackRef(targetKey: string, sourceDir: string): string {
+  return `${targetKey}:${sourceDir}`;
+}
+
+export function parseDependsOn(value: string): string | null {
+  const trimmed = value.trim();
+  const split = trimmed.indexOf(":");
+  if (split <= 0) return null;
+  const targetKey = trimmed.slice(0, split);
+  const sourceDir = trimmed.slice(split + 1);
+  if (!isTargetKey(targetKey) || !isSourceDir(sourceDir)) return null;
+  return stackRef(targetKey, sourceDir);
+}
+
+export function dependencyCreatesCycle(existing: ExistingStack[], stack: string, dependsOn: string): boolean {
+  if (stack === dependsOn) return true;
+  const edges = new Map<string, string>();
+  for (const row of existing) {
+    if (row.depends_on) edges.set(stackRef(row.target_key, row.source_dir), row.depends_on);
+  }
+  const seen = new Set<string>();
+  let current: string | undefined = dependsOn;
+  while (current && !seen.has(current)) {
+    if (current === stack) return true;
+    seen.add(current);
+    current = edges.get(current);
+  }
+  return false;
 }

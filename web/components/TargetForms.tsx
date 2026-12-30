@@ -159,15 +159,18 @@ export function StackForm({
   slug,
   targets,
   repositories = [],
+  stacks = [],
 }: {
   slug: string;
   targets: TargetOut[];
   repositories?: RepositoryOption[];
+  stacks?: { target_key: string; source_dir: string }[];
 }) {
   const [targetKey, setTargetKey] = useState(targets[0]?.key ?? "");
   const [sourceDir, setSourceDir] = useState("");
   const [repositoryLabel, setRepositoryLabel] = useState("");
   const [stateKeyRef, setStateKeyRef] = useState("");
+  const [dependsOn, setDependsOn] = useState("");
   const { pending, message, success, fields, run } = useSubmit();
 
   if (targets.length === 0) {
@@ -179,12 +182,13 @@ export function StackForm({
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void run(
-      () => createStackAction({ slug, targetKey, sourceDir, repositoryLabel, stateKeyRef }),
+      () => createStackAction({ slug, targetKey, sourceDir, repositoryLabel, stateKeyRef, dependsOn }),
       "Stack added.",
       () => {
         setSourceDir("");
         setRepositoryLabel("");
         setStateKeyRef("");
+        setDependsOn("");
       },
     );
   }
@@ -248,6 +252,25 @@ export function StackForm({
           />
           <div className="hint" id="sk-state-hint">A name only. The state itself is never read here.</div>
           {fields.state_key_ref && <div className="error" id="sk-state-error">{fields.state_key_ref}</div>}
+        </div>
+        <div className="field">
+          <label htmlFor="sk-depends">Depends on (optional)</label>
+          <input
+            id="sk-depends"
+            list="sk-depends-choices"
+            value={dependsOn}
+            onChange={(e) => setDependsOn(e.target.value)}
+            {...fieldA11y("sk-depends", fields.depends_on, "sk-depends-hint")}
+          />
+          <datalist id="sk-depends-choices">
+            {stacks.map((stack) => (
+              <option key={`${stack.target_key}:${stack.source_dir}`} value={`${stack.target_key}:${stack.source_dir}`} />
+            ))}
+          </datalist>
+          <div className="hint" id="sk-depends-hint">
+            One other stack, as target-key:source-folder. A cycle is refused.
+          </div>
+          {fields.depends_on && <div className="error" id="sk-depends-error">{fields.depends_on}</div>}
         </div>
       </div>
       <p>

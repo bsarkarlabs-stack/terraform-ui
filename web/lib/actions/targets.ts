@@ -6,8 +6,8 @@
 // one field, and field names.
 import { getConnections } from "../api/audit-and-connections";
 import { listTargets } from "../api/projects";
-import { listStacks } from "../api/stacks";
-import { postStack, postTarget, type StackIn, type TargetIn } from "../api/targets";
+import { listStacks, postStack, type StackCreateIn } from "../api/stacks";
+import { postTarget, type TargetIn } from "../api/targets";
 import {
   validateEnvironmentTarget,
   validateStack,
@@ -57,12 +57,12 @@ export async function createStackAction(input: StackFormInput & { slug: string }
   if (Object.keys(fields).length > 0) return fail("Fix the highlighted fields.", fields);
 
   // A stack has no name: its identity is (target_key, source_dir). Optional reference names are sent as null when empty.
-  // There is no dependency field on StackIn, so a cycle is not a value this action can refuse.
-  const body: StackIn = {
+  const body: StackCreateIn = {
     target_key: input.targetKey.trim(),
     source_dir: input.sourceDir.trim(),
     repository_label: input.repositoryLabel.trim() || null,
     state_key_ref: input.stateKeyRef.trim() || null,
+    depends_on: input.dependsOn.trim() || null,
   };
   // GAP-1: POST /api/v1/projects/{slug}/stacks (admin only). The API checks the folder against the verified source.
   const saved = await postStack(input.slug, body);

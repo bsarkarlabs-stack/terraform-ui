@@ -20,7 +20,11 @@ from fastapi import HTTPException
 from app.discovery.config import ConnectionDetailError
 from app.routers import project_admin_api as api
 from app.routers import projects_api
-from app.services.stack_admin import check_target_matches_account_environment
+from app.services.stack_admin import (
+    check_depends_on,
+    check_target_matches_account_environment,
+    dependency_creates_cycle,
+)
 from tests.unit.test_stage_k_support import FakeEngine, project_context, request_for, spy_audit
 
 
@@ -90,3 +94,16 @@ def test_stage_k_03_matching_target_environment_is_accepted_on_add_target(
     assert created.key == "uat-main"
     assert len(audit_calls) == 1
     assert audit_calls[0]["action"] == "target.create"
+
+
+def test_stage_k_03_stack_in_accepts_an_optional_dependency() -> None:
+    body = api.StackIn(target_key="uat-main", source_dir="stacks/app", depends_on="uat-main:stacks/network")
+    assert body.depends_on == "uat-main:stacks/network"
+    assert check_depends_on("uat-main:stacks/network") == "uat-main:stacks/network"
+
+
+def test_stage_k_03_a_cyclic_stack_dependency_is_refused() -> None:
+    edges = {"uat-main:stacks/network": "uat-main:stacks/app"}
+    assert dependency_creates_cycle(edges, "uat-main:stacks/app", "uat-main:stacks/network") is True
+    assert dependency_creates_cycle(edges, "uat-main:stacks/db", "uat-main:stacks/network") is False
+    assert dependency_creates_cycle({}, "uat-main:stacks/app", "uat-main:stacks/app") is True

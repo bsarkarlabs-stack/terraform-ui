@@ -104,6 +104,7 @@ describe("stack form states (GAP-2)", () => {
     );
     expect(html).not.toContain('for="sk-name"');
     expect(html).toContain('for="sk-repo"');
+    expect(html).toContain('for="sk-depends"');
     expect(html).toMatch(option("", "No repository"));
     expect(html).toMatch(option("platform-terraform", "platform-terraform"));
   });

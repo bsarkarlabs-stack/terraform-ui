@@ -27,6 +27,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.auth.identity import Identity, current_identity, runtime_engine
 from app.auth.rbac import ProjectContext, require_project
+from app.db.extensions import stack_dependencies
 from app.db.schema import (
     aws_accounts,
     project_memberships,
@@ -44,11 +45,14 @@ from app.services.audit import record
 from app.services.inventory import configured_source_root
 from app.services.requests_db import contains_account_id
 from app.services.stack_admin import (
+    check_depends_on,
     check_source_dir,
     check_state_key_ref,
     check_target_matches_account_environment,
+    dependency_creates_cycle,
     require_stack_in_source,
     stack_dirs_in_source,
+    stack_ref,
 )
 
 router = APIRouter(prefix="/api/v1/projects", tags=["project-admin"])
@@ -124,6 +128,7 @@ class StackIn(_Strict):
     source_dir: str = Field(min_length=1, max_length=200)
     repository_label: str | None = Field(default=None, min_length=1, max_length=120)
     state_key_ref: str | None = Field(default=None, min_length=1, max_length=120)
+    depends_on: str | None = Field(default=None, min_length=1, max_length=280)
 
 
 class StackOut(BaseModel):
@@ -131,6 +136,7 @@ class StackOut(BaseModel):
     source_dir: str
     state_key_ref: str | None
     status: str
+    depends_on: str | None = None
 
 
 class ReferenceOut(BaseModel):
@@ -673,6 +679,7 @@ def add_stack(
     try:
         source_dir = check_source_dir(body.source_dir)
         state_key = check_state_key_ref(body.state_key_ref) if body.state_key_ref is not None else None
+        depends_on = check_depends_on(body.depends_on) if body.depends_on is not None else None
         require_stack_in_source(source_dir, stack_dirs_in_source(configured_source_root))
     except ConnectionDetailError as exc:
         raise HTTPException(status_code=400, detail={"field": exc.field, "reason": exc.reason}) from exc
@@ -702,8 +709,32 @@ def add_stack(
                         status_code=400,
                         detail={"field": "repository_label", "reason": "No repository with this label in the project."},
                     )
-            conn.execute(
-                stacks.insert().values(
+            new_ref = stack_ref(body.target_key, source_dir)
+            if depends_on is not None:
+                edge_rows = conn.execute(
+                    select(targets.c.key, stacks.c.source_dir, stack_dependencies.c.depends_on_ref)
+                    .select_from(
+                        stacks.join(targets, targets.c.id == stacks.c.target_id).outerjoin(
+                            stack_dependencies,
+                            (stack_dependencies.c.stack_id == stacks.c.id)
+                            & (stack_dependencies.c.project_id == stacks.c.project_id),
+                        )
+                    )
+                    .where(stacks.c.project_id == ctx.project_id, targets.c.project_id == ctx.project_id)
+                ).all()
+                edges = {
+                    stack_ref(row.key, row.source_dir): row.depends_on_ref
+                    for row in edge_rows
+                    if row.depends_on_ref
+                }
+                if dependency_creates_cycle(edges, new_ref, depends_on):
+                    raise HTTPException(
+                        status_code=400,
+                        detail={"field": "depends_on", "reason": "This dependency would create a cycle."},
+                    )
+            stack_id = conn.execute(
+                stacks.insert()
+                .values(
                     project_id=ctx.project_id,
                     target_id=target_id,
                     repository_connection_id=repository_id,
@@ -711,7 +742,16 @@ def add_stack(
                     state_key_ref=state_key,
                     status="active",
                 )
-            )
+                .returning(stacks.c.id)
+            ).scalar_one()
+            if depends_on is not None:
+                conn.execute(
+                    stack_dependencies.insert().values(
+                        project_id=ctx.project_id,
+                        stack_id=stack_id,
+                        depends_on_ref=depends_on,
+                    )
+                )
             record(
                 conn,
                 project_id=ctx.project_id,
@@ -734,6 +774,7 @@ def add_stack(
         source_dir=source_dir,
         state_key_ref=state_key,
         status="active",
+        depends_on=depends_on,
     )
 
 

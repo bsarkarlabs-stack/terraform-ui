@@ -13,7 +13,7 @@ secrets, tokens, `.env` values, account IDs or long logs here.
 | I02-A | Completed | Database | NOT RUN | de108f25945b249b5e472b0fa74a0cd721623e04 | 2026-12-30 18:48 IST |
 | I01-A | Completed | Lead (Reliability agent not launched; memory under 2 GB) | NOT RUN | 1e291aaafb70a7b3107186a56e776a2669dcca05 | 2026-12-30 18:55 IST |
 | GRD-1 | Completed | Senior | NOT RUN | 4d391f6d02dc27136d9811e1ee127c2e7a1a9180 | 2026-12-30 18:42 IST |
-| K02 | Completed | Backend and Frontend | NOT RUN | 55f1d9ee82b8c4a5afb668e5414b91afcddcade4 | 2026-12-30 19:05 IST |
+| K02 | Completed | Lead (gap close; agents not launched; free memory under 2 GB) | NOT RUN | pending this commit | 2026-12-30 19:00 IST |
 | K03 | Completed | Lead (Backend and Frontend agents not launched; free memory under 2 GB) | NOT RUN | bc6909968c4b60168596b2758e943a9b51789915 | 2026-12-30 18:51 IST |
 | PERF-01 | Completed | Lead (Reliability agent not launched; memory under 2 GB) | NOT RUN | 19187e2824bef470b6bafedafa6850463c20160f | 2026-12-30 18:58 IST |
 | I02-B | Blocked | - | - | - | 2026-12-30 18:54 IST |
@@ -36,6 +36,40 @@ Changes needed in a restricted file, scope questions, or blockers.
 ## Handovers
 
 Add the newest entry at the top. Copy this block.
+
+### K02 gap · 2026-12-30 19:00 IST
+Code commit:            pending this commit
+Based on:               a532989e70c9027283aa5954877139b6ece512a2
+Developer / QA:         Lead / NOT RUN (development only; l2 agents not launched because free memory was under 2 GB)
+What works now:         The stack form can enter an optional dependency as target-key:source-folder. A self dependency or a cycle is refused on the form and on POST /stacks with 400 on field depends_on. GET stacks still returns the C7 fields and also depends_on.
+Files changed:          api/app/services/stack_admin.py, api/app/routers/project_admin_api.py, api/app/routers/projects_api.py, api/app/db/extensions.py, api/migrations/versions/0020_stack_dependencies.py, api/tests/unit/test_stage_k_03_targets_stacks.py, web/lib/target-stack-form.ts, web/lib/target-stack-form.test.ts, web/lib/actions/targets.ts, web/lib/actions/targets.test.ts, web/lib/api/stacks.ts, web/components/TargetForms.tsx, web/components/TargetForms.test.tsx, web/app/environments/page.tsx, docs/handoff/LAPTOP_2_HANDOVER.md
+Shared files requested: none. web/lib/api/targets.ts was not edited.
+Migration:              0020_stack_dependencies, down_revision 0010_lifecycle_records. Table stack_dependencies.
+Dependency change:      none
+
+| Condition | Test | Command | Passed / Failed / Skipped / xfail | Exit | PASS, FAIL or NOT RUN |
+|---|---|---|---|---|---|
+| T-K02 cycle helper and StackIn depends_on | test_stage_k_03_targets_stacks.py | host pytest | 7 passed | 0 | PASS |
+| Neighbour K admin and account-id tests | K unit files | host pytest | 110 passed | 0 | PASS |
+| Changed API lint | ruff | K02 files | clean | 0 | PASS |
+| Full API types | mypy app | host mypy | 114 files | 0 | PASS |
+| Form cycle, format and action refuse | target-stack-form, TargetForms, targets actions | vitest | included in 606 | 0 | PASS |
+| Full web unit | npm test | vitest | 606 passed | 0 | PASS |
+| Types | tsc --noEmit | web tsc | clean | 0 | PASS |
+| Lint | eslint | web lint | clean | 0 | PASS |
+| Live DB cycle and migration | test_target_stack_admin.py | docker pytest | - | - | NOT RUN |
+| GAP-2 / GAP-3 browser | stage-k-onboarding-forms | playwright | - | - | NOT RUN |
+| Docker / formal QA | - | - | - | - | NOT RUN |
+
+Self-test:              7 K02 pytest, 606 vitest
+Independent QA:         NOT RUN
+Desktop browser:        NOT RUN
+Local Docker check:     NOT RUN
+Feature flag:           none
+Security and regression: manage_project on stack create; cycle refused before insert; C7 list still member-only
+Simulated parts:        host unit FakeEngine is not used for the new cycle path; helper tests cover the graph
+Known defects:          a dependency may name a stack that is not created yet, so a later reverse edge can be refused as a cycle. Live migration 0020 is NOT RUN on this laptop.
+Not run, with reason:   Docker, database pytest, Playwright, browser, formal QA — Laptop 1
 
 ### K03 · 2026-12-30 18:51 IST
 Code commit:            bc6909968c4b60168596b2758e943a9b51789915
