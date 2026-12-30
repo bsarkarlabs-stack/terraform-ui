@@ -4,12 +4,19 @@ import {
   RESOURCE_TYPE_LABELS,
   RESOURCE_TYPES,
   displayState,
+  freshnessOf,
   inventoryQuery,
+  isImportOnly,
+  isItemId,
+  isSharedGroup,
   isUnverified,
   labelOf,
   parseInventoryFilters,
+  refreshFailure,
+  safeText,
   stateTone,
   targetDiscovery,
+  targetRefresh,
 } from "./inventory-view";
 
 function item(overrides: Partial<InventoryItem> = {}): InventoryItem {
@@ -181,5 +188,62 @@ describe("resource type labels", () => {
   it("keeps instance_type out of the filter list, which matches the API enum", () => {
     expect(RESOURCE_TYPES).not.toContain("instance_type");
     expect(parseInventoryFilters({ resource_type: "instance_type" }).resourceType).toBe("");
+  });
+});
+
+describe("refresh state, freshness and impact helpers (D04)", () => {
+  it("shows a short error code only, never provider text or an account ID", () => {
+    for (const error_code of ["AccessDenied on arn:aws:iam::x", `E${"1".repeat(12)}`, "x".repeat(65)]) {
+      expect(targetDiscovery("unified-uat", [run({ status: "failed", error_code })]).reason).toBe(
+        "The last run ended as failed. No run has succeeded for this target yet.",
+      );
+    }
+    expect(refreshFailure("SomethingNew")).toBe("AWS could not be read completely");
+    expect(refreshFailure("constructor")).toBe("AWS could not be read completely");
+    expect(refreshFailure(null)).toBe("AWS could not be read completely");
+  });
+
+  it("uses the newest finished run of this target and keeps the last good time", () => {
+    const good = run({ finished_at: "2026-12-29T10:00:00Z" });
+    const partial = run({ status: "partial", error_code: "Timeout", finished_at: "2026-12-29T11:00:00Z" });
+    const running = run({ status: "running", finished_at: null });
+    const foreign = run({ target: "other", status: "failed", finished_at: "2026-12-29T12:00:00Z" });
+    expect(targetRefresh("unified-uat", [good, running, foreign, partial])).toEqual({
+      lastGood: "2026-12-29T10:00:00Z",
+      outcome: "incomplete",
+      running: true,
+      problem: "AWS did not answer in time",
+    });
+    expect(targetRefresh("unified-uat", [foreign])).toEqual({ lastGood: null, outcome: "none", running: false, problem: null });
+  });
+
+  it("labels stale and incomplete rows, and never guesses Current", () => {
+    expect(freshnessOf({ freshness: "stale", freshness_reason: "refresh_failed" }).label).toBe("Stale");
+    expect(freshnessOf({ freshness: "stale", freshness_reason: "new_reason" }).note).toBe("No finished refresh confirms this item.");
+    expect(freshnessOf({ freshness: "incomplete", freshness_reason: null }).label).toBe("Incomplete");
+    expect(freshnessOf({}).label).toBe("Freshness unknown");
+  });
+
+  it("treats every AWS row without verified ownership as import-only", () => {
+    for (const ownership_status of ["unmanaged", "unknown", "not_verified"]) {
+      expect(isImportOnly({ stack: null, ownership_status }), ownership_status).toBe(true);
+    }
+    expect(isImportOnly({ stack: null, ownership_status: "managed" })).toBe(false);
+    expect(isImportOnly({ stack: "network", ownership_status: "unknown" })).toBe(false);
+  });
+
+  it("marks a security group shared from two users on, and no other type", () => {
+    const shared = (resource_type: string, used_by_count: string) => isSharedGroup(item({ resource_type, attributes: { used_by_count } }));
+    expect(shared("security_group", "2")).toBe(true);
+    expect(shared("security_group", "1")).toBe(false);
+    expect(shared("subnet", "2")).toBe(false);
+  });
+
+  it("hides ARN and account-shaped text and refuses a malformed item id", () => {
+    expect(safeText(`acct ${"1".repeat(12)}`)).toBe("Hidden");
+    expect(safeText("ARN:aws:x")).toBe("Hidden");
+    expect(safeText("web-20261230")).toBe("web-20261230");
+    expect(isItemId("00000000-0000-0000-0000-000000000001")).toBe(true);
+    expect(isItemId("../runs")).toBe(false);
   });
 });

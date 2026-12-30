@@ -21,7 +21,29 @@ export type InventoryItem = {
   attributes: Record<string, string>;
   observed_run_id: string;
   observed_at: string;
+  source_revision?: string | null;
+  // How the row relates to its target's latest finished refresh (D04): current, incomplete or stale.
+  freshness?: string;
+  freshness_reason?: string | null;
 };
+
+// What a change to one item would also touch, as far as the platform knows (D04). Never a claim that nothing else is
+// affected: discovery does not read which AWS resources use an item.
+export type ImpactRequest = { code: string; operation: string; resource_type: string; state: string; target: string };
+export type ItemImpact = {
+  item_id: string;
+  sharing: string;
+  attachments: string;
+  declared_users: string[];
+  // False when the users were not read. Then declared_users is empty, which does not mean nothing uses the item.
+  declared_users_read: boolean;
+  declared_user_count: number | null;
+  other_targets: string[];
+  open_requests: ImpactRequest[];
+  open_request_count: number;
+};
+
+export type ImportEligibility = { item_id: string; status: string; reason: string | null; message: string | null };
 
 export type DiscoveryRun = {
   id: string;
@@ -48,6 +70,18 @@ export type InventoryQuery = Record<string, string>;
 
 export function listInventory(slug: string, query: InventoryQuery): Promise<ApiResult<{ items: InventoryItem[] }>> {
   return apiGet<{ items: InventoryItem[] }>(`/api/v1/projects/${segment(slug)}/inventory${toQueryString(query)}`);
+}
+
+export function getInventoryItem(slug: string, itemId: string): Promise<ApiResult<InventoryItem>> {
+  return apiGet<InventoryItem>(`/api/v1/projects/${segment(slug)}/inventory/${segment(itemId)}`);
+}
+
+export function getItemImpact(slug: string, itemId: string): Promise<ApiResult<ItemImpact>> {
+  return apiGet<ItemImpact>(`/api/v1/projects/${segment(slug)}/inventory/${segment(itemId)}/impact`);
+}
+
+export function getImportEligibility(slug: string, itemId: string): Promise<ApiResult<ImportEligibility>> {
+  return apiGet<ImportEligibility>(`/api/v1/projects/${segment(slug)}/inventory/${segment(itemId)}/import-eligibility`);
 }
 
 export function listDiscoveryRuns(slug: string): Promise<ApiResult<{ runs: DiscoveryRun[] }>> {

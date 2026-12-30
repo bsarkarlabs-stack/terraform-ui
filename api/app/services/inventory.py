@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import inspect
 import os
 import re
 import threading
@@ -44,13 +45,22 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from sqlalchemy import Connection, Engine, Row, and_, func, insert, select, update
+from sqlalchemy import Connection, Engine, Row, Subquery, Text, and_, cast, func, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.auth.rbac import ProjectContext, target_allowed, visible_target_ids
 from app.db.inventory import discovery_runs, inventory_items, request_inventory_refs, terraform_roots
-from app.db.schema import aws_accounts, platform_events, repository_connections, requests, stacks, targets
+from app.db.schema import (
+    OPEN_REQUEST_STATES,
+    aws_accounts,
+    platform_events,
+    repository_connections,
+    requests,
+    stacks,
+    targets,
+)
 from app.discovery.config import ConnectionDetailError, local_source_path, resolve_project_source
+from app.discovery.interface import DiscoveryScope, run_scoped_discovery
 from app.discovery.reconcile import (
     AwsObservation,
     AwsScan,
@@ -67,7 +77,6 @@ from app.integrations.aws_discovery import (
     NotConfiguredRoleResolver,
     collect_instance_type_catalog,
     create_session,
-    discover_aws_inventory,
 )
 from app.integrations.interfaces import NotConfiguredError
 from app.services.audit import record
@@ -210,12 +219,68 @@ def start_run(conn: Connection, ctx: ProjectContext, target_key: str, idempotenc
     return StartResult("replayed", uuid.UUID(str(existing.id)))
 
 
-def collect_aws(read_role_ref: str | None, region: str) -> AwsDiscoveryResult:
-    """The real collector. Until the owner approves a read role, the resolver raises NotConfiguredError."""
-    if read_role_ref is None:
-        raise NotConfiguredError("AWS read role is not set on the account")
-    session = create_session(NotConfiguredRoleResolver(), read_role_ref, region)
-    return discover_aws_inventory(session, region, ami_name_pattern=AMI_NAME_PATTERN)
+def collect_aws(
+    read_role_ref: str | None,
+    region: str,
+    *,
+    scope: DiscoveryScope | None = None,
+    bound_scope: DiscoveryScope | None = None,
+    session: Any | None = None,
+    source_root: Path | None = None,
+    expected_revision: str | None = None,
+    cached_observed_at: datetime | None = None,
+    now: datetime | None = None,
+    max_age: timedelta | None = None,
+) -> AwsDiscoveryResult:
+    """The live AWS collector. Discovery goes through `run_scoped_discovery` (T-D01).
+
+    Missing role, a cross-scope request, a stale observation or revision, a throttle and a partial collector
+    payload are denied: the result carries no AWS items. Until the owner approves a read role, the resolver
+    raises NotConfiguredError, which this function still surfaces so a run is stored as NotConfigured.
+    """
+    requested = (
+        DiscoveryScope(scope.project_id, scope.target_id, scope.account_ref, region)
+        if scope is not None
+        else DiscoveryScope("", "", "", region)
+    )
+    bound = bound_scope if bound_scope is not None else (scope if scope is not None else requested)
+
+    live_session = session
+    if live_session is None and read_role_ref is not None and str(read_role_ref).strip():
+        try:
+            live_session = create_session(NotConfiguredRoleResolver(), read_role_ref, region)
+        except NotConfiguredError:
+            live_session = None
+
+    scoped = run_scoped_discovery(
+        requested,
+        read_role_ref=read_role_ref,
+        session=live_session,
+        source_root=source_root,
+        bound_scope=bound,
+        expected_revision=expected_revision,
+        cached_observed_at=cached_observed_at,
+        now=now,
+        max_age=max_age,
+        ami_name_pattern=AMI_NAME_PATTERN,
+    )
+    if scoped.status == "denied":
+        if scoped.deny_reason == "missing_role":
+            raise NotConfiguredError("AWS read role is not set on the account")
+        if scoped.deny_reason == "failed" and scoped.error_code == "InvalidConfig":
+            raise DiscoveryConfigError("discovery configuration is invalid")
+        return AwsDiscoveryResult(
+            status="failed",
+            error_code=scoped.error_code or scoped.deny_reason,
+            items=(),
+            outcomes=(),
+        )
+    return AwsDiscoveryResult(
+        status="succeeded",
+        error_code=None,
+        items=scoped.aws_items,
+        outcomes=scoped.outcomes,
+    )
 
 
 def collect_catalog(read_role_ref: str | None, region: str) -> CatalogResult:
@@ -330,7 +395,11 @@ def _source_facts(scope: ReconcileScope, source_root: Path | None) -> SourceFact
                 identifier=None,  # no verified cloud identifier from source: never a deployed claim
             )
         )
-        metadata[(resource.stack, resource.address)] = {"source_file": resource.file, "declared_name": resource.name}
+        facts = {"source_file": resource.file, "declared_name": resource.name}
+        if resource_type == "security_group":
+            users = discovered.security_group_users.get(resource.stack, {}).get(resource.address, ())
+            facts.update(_declared_users(users))
+        metadata[(resource.stack, resource.address)] = facts
     return SourceFacts(
         declarations=tuple(declarations),
         source_scan=_stack_scan_states(discovered.stacks, discovered.errors),
@@ -339,6 +408,22 @@ def _source_facts(scope: ReconcileScope, source_root: Path | None) -> SourceFact
         roots=tuple(discovered.roots),
         read=True,
     )
+
+
+# D04: the stored list of declared users stays well inside the attributes size limit. The count is always the full one.
+DECLARED_USERS_MAX_CHARS: Final = 2000
+
+
+def _declared_users(users: Sequence[str]) -> dict[str, str]:
+    """The Terraform addresses that name a security group directly in its own stack, as stored attributes."""
+    kept: list[str] = []
+    size = 0
+    for user in users:
+        size += len(user) + 1
+        if size > DECLARED_USERS_MAX_CHARS:
+            break
+        kept.append(user)
+    return {"used_by": ",".join(kept), "used_by_count": str(len(users))}
 
 
 def declaration_identifier(stack: str, address: str) -> str:
@@ -452,10 +537,25 @@ def _execute_locked(
         account_ref=str(run.account_ref),
         region=str(run.region),
     )
+    live_collector = collector
+    accepts_scope = False
+    try:
+        collector_params = inspect.signature(collector).parameters
+        accepts_scope = "scope" in collector_params and "bound_scope" in collector_params
+    except (TypeError, ValueError):
+        accepts_scope = False
+    if accepts_scope:
+        bound = DiscoveryScope(scope.project_id, scope.target_id, scope.account_ref, scope.region)
+        scoped_collect: Any = collector
+
+        def live_collector(role: str | None, region: str) -> AwsDiscoveryResult:
+            result: AwsDiscoveryResult = scoped_collect(role, region, scope=bound, bound_scope=bound)
+            return result
+
     result: AwsDiscoveryResult | None = None
     error_code: str | None = None
     try:
-        result = _collect_bounded(collector, read_role, scope.region, collect_timeout)
+        result = _collect_bounded(live_collector, read_role, scope.region, collect_timeout)
     except NotConfiguredError:
         error_code = "NotConfigured"
     except DiscoveryConfigError:
@@ -602,6 +702,13 @@ def _finish(
 ) -> None:
     now = datetime.now(UTC)
     with engine.begin() as conn:
+        # D04: a run that was already ended (for example swept as Interrupted) must not write late results: its items
+        # would replace newer data and its failed status would turn into a success.
+        state = conn.execute(
+            select(discovery_runs.c.status).where(discovery_runs.c.id == run_id).with_for_update()
+        ).scalar_one()
+        if state != "running":
+            return
         item_count = 0
         if items is not None and scope is not None:
             result, rows = items
@@ -866,10 +973,12 @@ def list_items(
     """Rows of the project's inventory with the effective statuses (DEF-10). The deployment and ownership filters
     compare the effective status, so a filter never reports a status the gate refuses."""
     visible = visible_target_ids(conn, ctx, "read")
+    latest = _latest_finished_runs(ctx.project_id)
     query = (
-        select(*_ITEM_COLUMNS)
+        select(*_ITEM_COLUMNS, latest.c.latest_run_id, latest.c.latest_run_status)
         .join(targets, targets.c.id == inventory_items.c.target_id)
         .outerjoin(discovery_runs, _OBSERVING_RUN)
+        .outerjoin(latest, latest.c.target_id == inventory_items.c.target_id)
         .where(inventory_items.c.project_id == ctx.project_id)
         .order_by(targets.c.key, inventory_items.c.resource_type, inventory_items.c.identifier)
     )
@@ -881,7 +990,7 @@ def list_items(
         query = query.where(inventory_items.c.resource_type == resource_type)
     if source_status is not None:
         query = query.where(inventory_items.c.source_status == source_status)
-    items = [_gated(row) for row in conn.execute(query).all()]
+    items = [_viewed(row) for row in conn.execute(query).all()]
     return [
         item
         for item in items
@@ -892,16 +1001,138 @@ def list_items(
 
 def get_item(conn: Connection, ctx: ProjectContext, item_id: uuid.UUID) -> dict[str, Any] | None:
     visible = visible_target_ids(conn, ctx, "read")
+    latest = _latest_finished_runs(ctx.project_id)
     query = (
-        select(*_ITEM_COLUMNS)
+        select(*_ITEM_COLUMNS, latest.c.latest_run_id, latest.c.latest_run_status)
         .join(targets, targets.c.id == inventory_items.c.target_id)
         .outerjoin(discovery_runs, _OBSERVING_RUN)
+        .outerjoin(latest, latest.c.target_id == inventory_items.c.target_id)
         .where(inventory_items.c.id == item_id, inventory_items.c.project_id == ctx.project_id)
     )
     if visible is not None:
         query = query.where(inventory_items.c.target_id.in_(visible))
     row = conn.execute(query).first()
-    return None if row is None else _gated(row)
+    return None if row is None else _viewed(row)
+
+
+# D04: security groups and network items have identifiers that are unique in AWS, so finding one in a request is
+# evidence. An instance profile's identifier is a plain name, so it is never matched this way.
+_CLOUD_ID_TYPES: Final[frozenset[str]] = frozenset(
+    {"vpc", "subnet", "security_group", "route_table", "ami", "instance", "key_pair"}
+)
+IMPACT_REQUEST_LIMIT: Final = 50
+
+
+@dataclass(frozen=True)
+class ChangeImpact:
+    """What the platform knows a change to one item would also touch. Never a claim that nothing else is affected:
+    discovery does not collect AWS attachments."""
+
+    item_id: uuid.UUID
+    sharing: str  # "shared" with evidence, else "unknown"; there is no "not shared"
+    declared_users: list[str] | None  # Terraform addresses in the same stack; None when they were not read
+    declared_user_count: int | None  # the full count, also when the list is shortened
+    other_targets: list[str]  # other targets of this project, visible to the caller, that list the same item
+    open_requests: list[dict[str, str]]
+    open_request_count: int
+
+
+def _mentions(value: Any, identifier: str) -> bool:
+    """Whether a configuration value holds this exact identifier (not a longer one that starts with it)."""
+    if isinstance(value, str):
+        return identifier in re.split(r"[^A-Za-z0-9_-]+", value)
+    if isinstance(value, dict):
+        return any(_mentions(inner, identifier) for inner in value.values())
+    if isinstance(value, list):
+        return any(_mentions(inner, identifier) for inner in value)
+    return False
+
+
+def _open_requests_for(
+    conn: Connection, ctx: ProjectContext, item: dict[str, Any], visible: set[uuid.UUID] | None
+) -> list[dict[str, str]]:
+    """Open requests of this project, on targets the caller may read, that reference the item or name its cloud id."""
+    referenced = requests.c.id.in_(
+        select(request_inventory_refs.c.request_id).where(
+            request_inventory_refs.c.project_id == ctx.project_id, request_inventory_refs.c.item_id == item["id"]
+        )
+    )
+    identifier = str(item["identifier"])
+    by_identifier = item["stack"] is None and item["resource_type"] in _CLOUD_ID_TYPES
+    named = func.strpos(cast(requests.c.configuration, Text), identifier) > 0
+    query = (
+        select(
+            requests.c.code,
+            requests.c.operation,
+            requests.c.resource_type,
+            requests.c.state,
+            requests.c.configuration,
+            targets.c.key.label("target"),
+            referenced.label("referenced"),
+        )
+        .join(targets, targets.c.id == requests.c.target_id)
+        .where(
+            requests.c.project_id == ctx.project_id,
+            requests.c.state.in_(OPEN_REQUEST_STATES),
+            or_(referenced, named) if by_identifier else referenced,
+        )
+        .order_by(requests.c.created_at.desc(), requests.c.code)
+    )
+    if visible is not None:
+        query = query.where(requests.c.target_id.in_(visible))
+    return [
+        {
+            "code": str(row.code),
+            "operation": str(row.operation),
+            "resource_type": str(row.resource_type),
+            "state": str(row.state),
+            "target": str(row.target),
+        }
+        for row in conn.execute(query).all()
+        if row.referenced or _mentions(row.configuration, identifier)
+    ]
+
+
+def change_impact(conn: Connection, ctx: ProjectContext, item_id: uuid.UUID) -> ChangeImpact | None:
+    """D04: the change-impact preview of one item. None when the item is not visible to the caller.
+
+    Read only: no AWS call and no write. Everything is limited to this project and to targets the caller may read. A
+    match in a hidden target is not reported and not hinted at. Names and tags are never used."""
+    item = get_item(conn, ctx, item_id)
+    if item is None:
+        return None
+    visible = visible_target_ids(conn, ctx, "read")
+    query = (
+        select(targets.c.key)
+        .distinct()
+        .select_from(inventory_items.join(targets, targets.c.id == inventory_items.c.target_id))
+        .where(
+            inventory_items.c.project_id == ctx.project_id,
+            inventory_items.c.resource_type == item["resource_type"],
+            inventory_items.c.identifier == item["identifier"],
+            inventory_items.c.id != item["id"],
+        )
+        .order_by(targets.c.key)
+    )
+    if visible is not None:
+        query = query.where(inventory_items.c.target_id.in_(visible))
+    other_targets = [str(key) for key in conn.execute(query).scalars()]
+    attributes = item["attributes"] or {}
+    users: list[str] | None = None
+    user_count: int | None = None
+    if item["resource_type"] == "security_group" and "used_by_count" in attributes:
+        users = [user for user in str(attributes.get("used_by", "")).split(",") if user]
+        user_count = int(attributes["used_by_count"])
+    open_requests = _open_requests_for(conn, ctx, item, visible)
+    return ChangeImpact(
+        item_id=item_id,
+        sharing="shared" if other_targets or (user_count or 0) > 1 else "unknown",
+        declared_users=users,
+        declared_user_count=user_count,
+        other_targets=other_targets,
+        open_requests=open_requests[:IMPACT_REQUEST_LIMIT],
+        open_request_count=len(open_requests),
+    )
 
 
 # D.12: fixed reasons for an item that cannot be imported (the API returns the message with the reason).
@@ -911,6 +1142,7 @@ IMPORT_REASON_MESSAGES: Final[dict[str, str]] = {
     "ownership_unclear": "the Terraform ownership of this item is not clear, so it cannot be imported yet",
     "source_not_scanned": "the Terraform source of this target has not been scanned, so it cannot be imported yet",
     "ambiguous_identity": "more than one inventory item matches this resource, so it cannot be imported yet",
+    "stale_evidence": "the latest refresh did not confirm this item, so it cannot be imported until a refresh does",
 }
 
 
@@ -929,6 +1161,8 @@ def import_eligibility(conn: Connection, ctx: ProjectContext, item_id: uuid.UUID
       (terraform_defined): they change through a modify request;
     - ownership that is not clearly unmanaged is unknown (ownership_unclear); unmanaged items stay import-only;
     - a Terraform source that was not scanned (source_status other than ok) is unknown (source_not_scanned);
+    - an item that the target's latest finished observation refresh did not confirm is unknown (stale_evidence, 7.1).
+      A NotConfigured run is not that refresh: it never observed AWS, so a previously confirmed item stays eligible;
     - another item of this project, in a target the caller can read, with the same type and identifier is unknown
       (ambiguous_identity). Items in targets the caller cannot read are not counted: they must not be revealed;
     - otherwise the item is eligible. The identifier column is NOT NULL, so every stored item has one.
@@ -944,6 +1178,8 @@ def import_eligibility(conn: Connection, ctx: ProjectContext, item_id: uuid.UUID
         return ImportEligibility(item_id, "unknown", "ownership_unclear")
     if item["source_status"] != "ok":
         return ImportEligibility(item_id, "unknown", "source_not_scanned")
+    if item["freshness"] == "stale":
+        return ImportEligibility(item_id, "unknown", "stale_evidence")
     visible = visible_target_ids(conn, ctx, "read")
     query = (
         select(func.count())
@@ -1040,6 +1276,7 @@ _ITEM_COLUMNS: Final = (
     inventory_items.c.attributes,
     inventory_items.c.observed_run_id,
     inventory_items.c.observed_at,
+    inventory_items.c.source_revision,
     discovery_runs.c.status.label("run_status"),
 )
 # DEF-10: the run that observed a row. Its status is the evidence the gate needs (domain.inventory_verification).
@@ -1071,6 +1308,63 @@ def _gated(row: Row[Any]) -> dict[str, Any]:
         ownership_status=gate.ownership_status,
         ownership_reason=gate.ownership_reason,
     )
+    return values
+
+
+def _latest_finished_runs(project_id: uuid.UUID) -> Subquery:
+    """The newest finished observation run of each target of the project. A running refresh is not evidence yet.
+
+    A finished run with error_code NotConfigured never observed AWS, so it is not a refresh for freshness: the last
+    run that actually attempted observation remains the evidence. A real failed refresh (Timeout, InternalError,
+    Interrupted, InvalidConfig, and the like) still becomes the latest run and labels unconfirmed items stale.
+    """
+    return (
+        select(
+            discovery_runs.c.target_id,
+            discovery_runs.c.id.label("latest_run_id"),
+            discovery_runs.c.status.label("latest_run_status"),
+        )
+        .distinct(discovery_runs.c.target_id)
+        .where(
+            discovery_runs.c.project_id == project_id,
+            discovery_runs.c.finished_at.is_not(None),
+            or_(discovery_runs.c.error_code.is_(None), discovery_runs.c.error_code != "NotConfigured"),
+        )
+        .order_by(discovery_runs.c.target_id, discovery_runs.c.finished_at.desc(), discovery_runs.c.id)
+        .subquery("latest_run")
+    )
+
+
+_STALE_REASONS: Final[dict[str, str]] = {
+    "failed": "refresh_failed",
+    "partial": "refresh_incomplete",
+    "succeeded": "not_seen",
+}
+
+
+def item_freshness(observed_run_id: Any, latest_run_id: Any, latest_run_status: str | None) -> tuple[str, str | None]:
+    """D04: how the row relates to its target's newest finished refresh. Pure.
+
+    - current: that refresh succeeded and wrote this row;
+    - incomplete: that refresh wrote this row but did not finish completely;
+    - stale: that refresh did not write this row, so the row is the last good data of an older one. The reason says why
+      (refresh_failed, refresh_incomplete, not_seen)."""
+    if latest_run_id is None or latest_run_status not in _STALE_REASONS:
+        return "stale", "no_finished_refresh"
+    if observed_run_id != latest_run_id:
+        return "stale", _STALE_REASONS[latest_run_status]
+    if latest_run_status == "succeeded":
+        return "current", None
+    return "incomplete", _STALE_REASONS[latest_run_status]
+
+
+def _viewed(row: Row[Any]) -> dict[str, Any]:
+    """A gated row (DEF-10) with its freshness, for the list and detail reads."""
+    values = _gated(row)
+    freshness, reason = item_freshness(
+        values["observed_run_id"], values.pop("latest_run_id"), values.pop("latest_run_status")
+    )
+    values.update(freshness=freshness, freshness_reason=reason)
     return values
 
 

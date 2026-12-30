@@ -141,6 +141,9 @@ export function labelOf(map: Record<string, string>, status: string): string {
 // The DEF-10 gate (Deployed and Managed need verified evidence) is applied once, by the API, which returns the effective
 // statuses on every row (api/app/services/inventory.py). The page shows those statuses as they are (review item 12).
 
+// A run's error is a short code. Anything longer, or with an account-ID-shaped number in it, is not shown.
+const SHORT_CODE = /^(?!.*\d{12})[A-Za-z][A-Za-z0-9._]{0,63}$/;
+
 export type TargetDiscovery = { succeeded: boolean; reason: string };
 
 // The pending panel stays for a target until a real run has succeeded for it. Otherwise the reason is the true one.
@@ -154,9 +157,108 @@ export function targetDiscovery(targetKey: string, runs: readonly DiscoveryRun[]
   if (latest.status === "running") {
     return { succeeded: false, reason: "A discovery run is still running. No run has succeeded for this target yet." };
   }
-  const code = latest.error_code ? ` (${latest.error_code})` : "";
+  const code = latest.error_code && SHORT_CODE.test(latest.error_code) ? ` (${latest.error_code})` : "";
   return {
     succeeded: false,
     reason: `The last run ended as ${latest.status}${code}. No run has succeeded for this target yet.`,
   };
+}
+
+// --- D04: refresh state, freshness, next step and impact -------------------------------------------------------------
+
+// What went wrong with a refresh, in plain words. The code of an unknown error is never shown.
+const REFRESH_FAILURES: Readonly<Record<string, string>> = {
+  NotConfigured: "read access to this AWS account is not configured",
+  InvalidConfig: "the AWS connection settings are not valid",
+  Timeout: "AWS did not answer in time",
+  Interrupted: "the refresh was interrupted",
+  AccessDenied: "AWS refused read access",
+  AccessDeniedException: "AWS refused read access",
+  UnauthorizedOperation: "AWS refused read access",
+  Throttling: "AWS limited the number of calls",
+  ThrottlingException: "AWS limited the number of calls",
+  RequestLimitExceeded: "AWS limited the number of calls",
+};
+
+export function refreshFailure(code: string | null): string {
+  return code !== null && Object.hasOwn(REFRESH_FAILURES, code) ? REFRESH_FAILURES[code] : "AWS could not be read completely";
+}
+
+export type TargetRefresh = {
+  lastGood: string | null; // when the last succeeded refresh finished
+  outcome: "good" | "failed" | "incomplete" | "none"; // of the newest finished refresh
+  running: boolean;
+  problem: string | null;
+};
+
+// The refresh state of one target. A running refresh never hides the outcome of the one before it.
+export function targetRefresh(targetKey: string, runs: readonly DiscoveryRun[]): TargetRefresh {
+  const mine = runs.filter((run) => run.target === targetKey);
+  const finished = mine
+    .filter((run) => run.finished_at !== null)
+    .sort((a, b) => Date.parse(b.finished_at ?? "") - Date.parse(a.finished_at ?? ""));
+  const latest = finished[0];
+  const outcome =
+    latest === undefined ? "none" : latest.status === "succeeded" ? "good" : latest.status === "partial" ? "incomplete" : "failed";
+  return {
+    lastGood: finished.find((run) => run.status === "succeeded")?.finished_at ?? null,
+    outcome,
+    running: mine.some((run) => run.status === "running"),
+    problem: outcome === "failed" || outcome === "incomplete" ? refreshFailure(latest.error_code) : null,
+  };
+}
+
+export function shortTime(value: string): string {
+  return value.slice(0, 16).replace("T", " ");
+}
+
+export type Freshness = { label: string; tone: "good" | "attention" | "neutral"; note: string | null };
+
+const STALE_NOTES: Readonly<Record<string, string>> = {
+  refresh_failed: "The latest refresh failed. This is older data.",
+  refresh_incomplete: "The latest refresh was incomplete and did not confirm this item.",
+  not_seen: "The latest refresh did not see this item.",
+};
+
+// The label of a row's age. Without an answer from the API the freshness is unknown, never "Current".
+export function freshnessOf(item: Pick<InventoryItem, "freshness" | "freshness_reason">): Freshness {
+  if (item.freshness === "current") return { label: "Current", tone: "good", note: null };
+  if (item.freshness === "incomplete") {
+    return { label: "Incomplete", tone: "attention", note: "Seen in a refresh that did not finish completely." };
+  }
+  if (item.freshness === "stale") {
+    const note = STALE_NOTES[item.freshness_reason ?? ""] ?? "No finished refresh confirms this item.";
+    return { label: "Stale", tone: "attention", note };
+  }
+  return { label: "Freshness unknown", tone: "neutral", note: null };
+}
+
+// Where the row comes from. A row with a stack was read from the Terraform source. Every other row was seen in AWS.
+export function evidenceOf(item: Pick<InventoryItem, "stack">): string {
+  return item.stack === null ? "AWS scan" : "Terraform source";
+}
+
+// Master 7.1: an AWS observation without verified source ownership is import-only, whatever its name or tags say.
+export function isImportOnly(item: Pick<InventoryItem, "stack" | "ownership_status">): boolean {
+  return item.stack === null && item.ownership_status !== "managed" && item.ownership_status !== "pending";
+}
+
+// More than one resource in the group's own stack names it. The impact page has the full preview.
+export function isSharedGroup(item: Pick<InventoryItem, "resource_type" | "attributes">): boolean {
+  return item.resource_type === "security_group" && Number(item.attributes.used_by_count ?? "0") > 1;
+}
+
+// A name or reference that looks like an ARN or holds a 12-digit account ID is not shown.
+export function safeText(value: string): string {
+  return /arn:|(?<!\d)\d{12}(?!\d)/i.test(value) ? "Hidden" : value;
+}
+
+const ITEM_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+export function isItemId(value: string): boolean {
+  return ITEM_ID.test(value);
+}
+
+export function itemHref(slug: string, itemId: string): string {
+  return `/inventory/${encodeURIComponent(itemId)}?project=${encodeURIComponent(slug)}`;
 }

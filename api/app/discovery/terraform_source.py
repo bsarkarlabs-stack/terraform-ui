@@ -87,6 +87,8 @@ class DiscoveryResult:
     outputs: dict[str, list[str]] = field(default_factory=dict)
     errors: list[DiscoveryError] = field(default_factory=list)
     roots: list[RootMetadata] = field(default_factory=list)
+    # D04: stack -> security group address -> addresses of the resources and module calls that name it directly.
+    security_group_users: dict[str, dict[str, tuple[str, ...]]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -135,6 +137,10 @@ def discover_terraform_source(root: Path) -> DiscoveryResult:
         outputs=outputs,
         errors=list(dict.fromkeys(errors + walker.errors)),
         roots=roots,
+        security_group_users={
+            stack: {group: tuple(sorted(users)) for group, users in sorted(groups.items())}
+            for stack, groups in walker.security_group_users.items()
+        },
     )
 
 
@@ -256,6 +262,8 @@ def _scan(root: Path, errors: list[DiscoveryError]) -> _SourceIndex:
         dirnames[:] = kept
 
         for name in sorted(filenames):
+            if name.endswith(".tfstate") or ".tfstate." in name:
+                continue  # T-D01: Terraform state is never opened
             if not name.endswith(".tf"):
                 continue
             file_path = here / name
@@ -285,6 +293,8 @@ def _read_source_text(root: Path, path: Path) -> str:
     """The only function that reads a source file. Refuses symbolic links and paths outside the root."""
     if path.is_symlink() or not path.resolve().is_relative_to(root):
         raise _RefusedPathError("path refused: outside source root or symbolic link")
+    if path.name.endswith(".tfstate") or ".tfstate." in path.name:
+        raise _RefusedPathError("path refused: Terraform state is never read")
     return path.read_text(encoding="utf-8")
 
 
@@ -342,24 +352,33 @@ class _Walker:
         self.errors: list[DiscoveryError] = []
         self.modules: set[str] = set()
         self.resources: list[ResourceRecord] = []
+        self.security_group_users: dict[str, dict[str, set[str]]] = {}
 
     def collect(self, stack: str) -> None:
         self._walk(stack, "", stack, (stack,))
 
+    def _note_group_users(self, stack: str, prefix: str, user: str, block: object) -> None:
+        for name in _security_group_names(block):
+            group = f"{prefix}aws_security_group.{name}"
+            if group != user:
+                self.security_group_users.setdefault(stack, {}).setdefault(group, set()).add(user)
+
     def _walk(self, dir_rel: str, prefix: str, stack: str, chain: tuple[str, ...]) -> None:
         for parsed in self.index.parsed.get(dir_rel, []):
-            for labels, _ in _labelled_items(parsed.body, "resource", 2):
+            for labels, block in _labelled_items(parsed.body, "resource", 2):
                 rtype = _checked(labels[0], _RESOURCE_TYPE_RE, parsed.path, self.errors)
                 rname = _checked(labels[1], _IDENTIFIER_RE, parsed.path, self.errors)
                 if rtype is not None and rname is not None:
                     address = f"{prefix}{rtype}.{rname}"
                     self.resources.append(ResourceRecord(rtype, rname, address, parsed.path, stack))
+                    self._note_group_users(stack, prefix, address, block)
 
         for parsed in self.index.parsed.get(dir_rel, []):
             for labels, block in _labelled_items(parsed.body, "module", 1):
                 label = _checked(labels[0], _IDENTIFIER_RE, parsed.path, self.errors)
                 if label is None:
                     continue
+                self._note_group_users(stack, prefix, f"{prefix}module.{label}", block)
                 target, problem = _resolve_module_source(self.root, self.index, dir_rel, block.get("source"))
                 if problem is not None:
                     self.errors.append(DiscoveryError(parsed.path, problem))
@@ -374,6 +393,24 @@ class _Walker:
                     continue
                 self.modules.add(target)
                 self._walk(target, f"{prefix}module.{label}.", stack, (*chain, target))
+
+
+# A reference such as aws_security_group.web.id. A data source (data.aws_security_group.x) is not a declaration.
+_SECURITY_GROUP_REF_RE = re.compile(r"(?<![\w.-])aws_security_group\.([A-Za-z_][A-Za-z0-9_-]{0,127})")
+
+
+def _security_group_names(value: object) -> set[str]:
+    """Names of the security groups an expression in this block refers to. Only the names leave this function; a
+    literal string that merely contains the text is not an expression, so it is not counted."""
+    if isinstance(value, str):
+        if "${" not in value:
+            return set()
+        return {name for name in _SECURITY_GROUP_REF_RE.findall(value) if not _is_secret_like(name)}
+    if isinstance(value, dict):
+        return set().union(*(_security_group_names(inner) for inner in value.values()))
+    if isinstance(value, list):
+        return set().union(*(_security_group_names(inner) for inner in value))
+    return set()
 
 
 def _resolve_module_source(

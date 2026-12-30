@@ -9,17 +9,25 @@ import {
   DEPLOYMENT_LABELS,
   DEPLOYMENT_STATUSES,
   displayState,
+  evidenceOf,
+  freshnessOf,
   inventoryQuery,
+  isImportOnly,
+  isSharedGroup,
+  itemHref,
   labelOf,
   OWNERSHIP_LABELS,
   OWNERSHIP_STATUSES,
   parseInventoryFilters,
   RESOURCE_TYPE_LABELS,
   RESOURCE_TYPES,
+  safeText,
+  shortTime,
   SOURCE_LABELS,
   SOURCE_STATUSES,
   stateTone,
   targetDiscovery,
+  targetRefresh,
 } from "@/lib/inventory-view";
 import { resolveProject } from "@/lib/project-session";
 import { catalogTypeFor, modifyChoices } from "@/lib/selector-fields";
@@ -57,6 +65,18 @@ async function InventoryContent({ searchParams }: { searchParams: SearchParams }
     listDiscoveryRuns(slug),
     listInventory(slug, inventoryQuery(filters)),
   ]);
+  // Switching project keeps the target filter in the URL. A target that this project does not have (or that the caller
+  // cannot see) is not a missing project, so it gets its own answer and no rows.
+  if (filters.target !== "" && targets.ok && runs.ok && !items.ok && items.kind === "not_found") {
+    return (
+      <EmptyState
+        title="This target is not in this project"
+        action={{ href: `/inventory?project=${encodeURIComponent(slug)}`, label: "Show all targets" }}
+      >
+        The target filter does not match a target you can open here.
+      </EmptyState>
+    );
+  }
   for (const result of [targets, runs, items]) {
     if (!result.ok) {
       if (result.kind === "not_found" || result.kind === "forbidden") return <UnknownOrForbidden id={slug} />;
@@ -68,10 +88,16 @@ async function InventoryContent({ searchParams }: { searchParams: SearchParams }
   // The rows are the API's rows as they are. The modify link is decided from them too (S4).
   const rows = items.ok ? items.data.items : [];
   const labelFor = new Map(targetList.map((t) => [t.key, `${t.label} (${t.environment})`]));
-  const pending = targetList
+  const shown = targetList
     .filter((t) => filters.target === "" || t.key === filters.target)
-    .map((t) => ({ key: t.key, label: labelFor.get(t.key) ?? t.key, discovery: targetDiscovery(t.key, runList) }))
-    .filter((p) => !p.discovery.succeeded);
+    .map((t) => ({
+      key: t.key,
+      label: labelFor.get(t.key) ?? t.key,
+      discovery: targetDiscovery(t.key, runList),
+      refresh: targetRefresh(t.key, runList),
+    }));
+  const pending = shown.filter((p) => !p.discovery.succeeded);
+  const ready = shown.filter((p) => p.discovery.succeeded);
   // Only these rows can start a modify request (D.10-3). The same rule as the new change form's selector.
   const eligible = new Set(modifyChoices(rows).map((choice) => choice.id));
 
@@ -87,15 +113,52 @@ async function InventoryContent({ searchParams }: { searchParams: SearchParams }
           <strong>Discovery for {p.label}:</strong> {p.discovery.reason} Until a discovery run succeeds for this target, its
           inventory is not complete and nothing here is confirmed against AWS.
           <DiscoveryRunButton
+            key={`${slug}:${p.key}`}
             slug={slug}
             targetKey={p.key}
             label={p.label}
-            disabled={runList.some((run) => run.target === p.key && run.status === "running")}
+            disabled={p.refresh.running}
           />
         </Alert>
       ))}
 
-      <form method="get" action="/inventory" aria-label="Filter inventory" className="panel" style={{ marginBottom: 16 }}>
+      {/* D04: a target that has data can be refreshed too. A failed refresh keeps the data and says how old it is. */}
+      {ready.map((p) => {
+        const button = (
+          <DiscoveryRunButton
+            key={`${slug}:${p.key}`}
+            slug={slug}
+            targetKey={p.key}
+            label={p.label}
+            action="Refresh inventory"
+            disabled={p.refresh.running}
+          />
+        );
+        const lastGood = p.refresh.lastGood === null ? "unknown" : shortTime(p.refresh.lastGood);
+        return p.refresh.problem === null ? (
+          <div key={p.key} className="panel" style={{ marginBottom: 16 }}>
+            <strong>Refresh for {p.label}:</strong> last good refresh {lastGood}.
+            {button}
+          </div>
+        ) : (
+          <Alert key={p.key} tone="warn">
+            <strong>Refresh for {p.label}:</strong> the last refresh{" "}
+            {p.refresh.outcome === "failed" ? "failed" : "was incomplete"}: {p.refresh.problem}. The last good refresh was{" "}
+            {lastGood}. Items it did not confirm again are marked Stale.
+            {button}
+          </Alert>
+        );
+      })}
+
+      {/* The key resets the uncontrolled selects when the project or a filter changes without a page load. */}
+      <form
+        key={JSON.stringify([slug, filters])}
+        method="get"
+        action="/inventory"
+        aria-label="Filter inventory"
+        className="panel"
+        style={{ marginBottom: 16 }}
+      >
         <input type="hidden" name="project" value={slug} />
         <div className="grid-2">
           <div className="field">
@@ -184,11 +247,17 @@ async function InventoryContent({ searchParams }: { searchParams: SearchParams }
                   <th>Ownership</th>
                   <th>Source</th>
                   <th>Observed</th>
+                  <th>Next step</th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map((item) => (
-                  <InventoryRow key={item.id} item={item} changeHref={changeHref(slug, item, eligible)} />
+                  <InventoryRow
+                    key={item.id}
+                    item={item}
+                    detailHref={itemHref(slug, item.id)}
+                    changeHref={changeHref(slug, item, eligible)}
+                  />
                 ))}
               </tbody>
             </table>
@@ -216,6 +285,12 @@ async function InventoryContent({ searchParams }: { searchParams: SearchParams }
         <li>
           <strong>Unverified</strong>: the platform cannot confirm a status. It is never treated as deployed.
         </li>
+        <li>
+          <strong>Current, Incomplete or Stale</strong>: whether the latest refresh confirmed the row. A stale row is older data.
+        </li>
+        <li>
+          <strong>Import only</strong>: seen in AWS with no verified Terraform source. It cannot be changed from here.
+        </li>
       </ul>
     </>
   );
@@ -229,20 +304,32 @@ function changeHref(slug: string, item: InventoryItem, eligible: Set<string>): s
   return `/requests/new?${query.toString()}`;
 }
 
-function InventoryRow({ item, changeHref }: { item: InventoryItem; changeHref: string | null }) {
+function InventoryRow({
+  item,
+  detailHref,
+  changeHref,
+}: {
+  item: InventoryItem;
+  detailHref: string;
+  changeHref: string | null;
+}) {
   const state = displayState(item);
+  const freshness = freshnessOf(item);
+  const name = item.name === null ? "No name" : safeText(item.name);
   return (
     <tr>
       <td>{labelOf(RESOURCE_TYPE_LABELS, item.resource_type)}</td>
-      <td>{item.name ?? "No name"}</td>
       <td>
-        <code>{item.identifier}</code>
-        {changeHref && (
+        {name}
+        {isSharedGroup(item) && (
           <>
             {" "}
-            <Link href={changeHref}>Request a change</Link>
+            <span className="badge attention">Shared</span>
           </>
         )}
+      </td>
+      <td>
+        <code>{item.identifier}</code>
       </td>
       <td>{item.target}</td>
       <td>{item.terraform_address ? <code>{item.terraform_address}</code> : "Not in Terraform"}</td>
@@ -252,7 +339,22 @@ function InventoryRow({ item, changeHref }: { item: InventoryItem; changeHref: s
       <td>{labelOf(DEPLOYMENT_LABELS, item.deployment_status)}</td>
       <td>{labelOf(OWNERSHIP_LABELS, item.ownership_status)}</td>
       <td>{labelOf(SOURCE_LABELS, item.source_status)}</td>
-      <td>{item.observed_at.slice(0, 16).replace("T", " ")}</td>
+      <td>
+        {shortTime(item.observed_at)} <span className={`badge ${freshness.tone}`}>{freshness.label}</span>
+        <div className="hint">{evidenceOf(item)}</div>
+        {freshness.note && <div className="hint">{freshness.note}</div>}
+      </td>
+      <td>
+        {changeHref && (
+          <div>
+            <Link href={changeHref}>Request a change</Link>
+          </div>
+        )}
+        {isImportOnly(item) && <span className="badge neutral">Import only</span>}{" "}
+        <Link href={detailHref} aria-label={`Source and impact of ${name}`}>
+          Source and impact
+        </Link>
+      </td>
     </tr>
   );
 }

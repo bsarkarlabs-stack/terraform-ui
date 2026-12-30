@@ -1,6 +1,6 @@
 "use client";
 
-// The "Run discovery" button in the inventory pending panel (D.10-2). It calls a server action and shows the result.
+// The "Run discovery" button of the inventory page (D.10-2), also used to refresh a target that has data (D04). It calls a server action and shows the result.
 // One Idempotency-Key is kept for an attempt that failed without an answer, so a retry cannot start a second run.
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
@@ -14,11 +14,13 @@ export function DiscoveryRunButton({
   targetKey,
   label,
   disabled,
+  action = "Run discovery",
 }: {
   slug: string;
   targetKey: string;
   label: string;
   disabled: boolean;
+  action?: string;
 }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
@@ -50,7 +52,7 @@ export function DiscoveryRunButton({
   return (
     <div style={{ marginTop: 8 }}>
       <button className="btn secondary" type="button" onClick={run} disabled={pending || disabled}>
-        {pending ? "Starting discovery…" : `Run discovery for ${label}`}
+        {pending ? "Starting discovery…" : `${action} for ${label}`}
       </button>
       {disabled && <span className="hint"> A run is already in progress for this target.</span>}
       {message && (

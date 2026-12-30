@@ -16,6 +16,7 @@ No real AWS call: boto3 is patched to fail if it is reached. Fresh project, user
 
 from __future__ import annotations
 
+import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -92,6 +93,24 @@ def _eligibility(client: Any, slug: str, item_id: uuid.UUID) -> Any:
     return client.get(f"/api/v1/projects/{slug}/inventory/{item_id}/import-eligibility")
 
 
+def _wait_for_scheduler_not_configured(engine: Engine, target_id: uuid.UUID, timeout: float = 8.0) -> None:
+    """The TestClient starts the discovery scheduler. Wait until that run has finished as NotConfigured."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        with engine.connect() as conn:
+            rows = conn.execute(
+                select(discovery_runs.c.status, discovery_runs.c.error_code).where(
+                    discovery_runs.c.target_id == target_id,
+                    discovery_runs.c.requested_by == "scheduler",
+                )
+            ).all()
+        if rows and all(row.status != "running" for row in rows):
+            assert all(row.status == "failed" and row.error_code == "NotConfigured" for row in rows)
+            return
+        time.sleep(0.1)
+    raise AssertionError("the startup scheduler did not finish a NotConfigured run for the seeded target")
+
+
 # --- T-D12-01: an unmanaged item with a verified identity is eligible ------------------------------------------------
 
 
@@ -102,9 +121,13 @@ def test_T_D12_01_an_unmanaged_item_with_a_verified_identity_is_eligible(tmp_pat
     item = _item(app_engine, project, target, identifier=f"subnet-{uid()}")
 
     with _client(tmp_path, app_engine, user["login"]) as client:
+        _wait_for_scheduler_not_configured(app_engine, target["id"])
         response = _eligibility(client, project["slug"], item)
+        detail = client.get(f"/api/v1/projects/{project['slug']}/inventory/{item}")
     assert response.status_code == 200, response.text
     assert response.json() == {"item_id": str(item), "status": "eligible", "reason": None, "message": None}
+    assert detail.status_code == 200, detail.text
+    assert (detail.json()["freshness"], detail.json()["freshness_reason"]) == ("current", None)
 
 
 @pytest.mark.parametrize(
@@ -181,6 +204,8 @@ def test_T_D12_03_two_items_with_the_same_identity_are_unknown_for_both(tmp_path
     item_b = _item(app_engine, project, second, identifier=identifier)
 
     with _client(tmp_path, app_engine, user["login"]) as client:
+        _wait_for_scheduler_not_configured(app_engine, first["id"])
+        _wait_for_scheduler_not_configured(app_engine, second["id"])
         for item in (item_a, item_b):
             body = _eligibility(client, project["slug"], item).json()
             assert (body["status"], body["reason"]) == ("unknown", "ambiguous_identity")
@@ -197,6 +222,7 @@ def test_T_D12_03_a_different_resource_type_with_the_same_identifier_is_not_a_ma
     _item(app_engine, project, second, identifier=identifier, resource_type="vpc")
 
     with _client(tmp_path, app_engine, user["login"]) as client:
+        _wait_for_scheduler_not_configured(app_engine, first["id"])
         body = _eligibility(client, project["slug"], item).json()
     assert (body["status"], body["reason"]) == ("eligible", None)
 

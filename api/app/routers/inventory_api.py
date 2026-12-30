@@ -5,6 +5,8 @@
   and the denial is audited (T-D5-03). A replay with the same key returns 200 and the existing run.
 - The response carries sanitized fields only: identifiers, names, statuses and allowlisted attributes. No ARN, no
   account ID, no error message.
+- D04: each item says how it relates to its target's latest refresh (`freshness`), and GET
+  /inventory/{item_id}/impact previews what a change to it would also touch. Both are read only.
 - D.12: GET /inventory/{item_id}/import-eligibility returns eligible, locked or unknown with a fixed reason. Read only.
 """
 
@@ -23,6 +25,7 @@ from app.registry.network_facts import target_vpcs
 from app.services.inventory import (
     IMPORT_REASON_MESSAGES,
     SCHEDULER_KEY_PREFIX,
+    change_impact,
     execute_run,
     get_item,
     get_run,
@@ -31,7 +34,6 @@ from app.services.inventory import (
     list_runs,
     selector_options,
     start_run,
-    target_id_for_key,
     visible_target_id_for_key,
 )
 
@@ -86,6 +88,9 @@ class ItemOut(BaseModel):
     attributes: dict[str, str]
     observed_run_id: str
     observed_at: str
+    source_revision: str | None = None  # the commit of the Terraform source that defines the item, else null
+    freshness: Literal["current", "incomplete", "stale"]
+    freshness_reason: str | None = None  # why it is not current: a fixed code, never a provider message
 
 
 class InventoryPage(BaseModel):
@@ -133,6 +138,9 @@ def _item_out(row: dict[str, Any]) -> dict[str, Any]:
         "attributes": {str(k): str(v) for k, v in dict(row["attributes"] or {}).items()},
         "observed_run_id": str(row["observed_run_id"]),
         "observed_at": _iso(row["observed_at"]) or "",
+        "source_revision": row["source_revision"],
+        "freshness": row["freshness"],
+        "freshness_reason": row["freshness_reason"],
     }
 
 
@@ -149,7 +157,7 @@ def list_inventory(
     with runtime_engine(request).connect() as conn:
         target_id: uuid.UUID | None = None
         if target is not None:
-            target_id = target_id_for_key(conn, ctx, target)
+            target_id = visible_target_id_for_key(conn, ctx, target)  # hidden answers like unknown (M4)
             if target_id is None:
                 raise HTTPException(status_code=404, detail="not found")
         rows = list_items(
@@ -199,6 +207,50 @@ def item_import_eligibility(
         "status": result.status,
         "reason": result.reason,
         "message": None if result.reason is None else IMPORT_REASON_MESSAGES[result.reason],
+    }
+
+
+class ImpactRequestOut(BaseModel):
+    code: str
+    operation: str
+    resource_type: str
+    state: str
+    target: str
+
+
+class ImpactOut(BaseModel):
+    item_id: str
+    sharing: Literal["shared", "unknown"]  # never "not shared": see attachments
+    attachments: Literal["not_collected"]  # discovery does not read which AWS resources use an item
+    # Terraform addresses in the same stack. Empty and declared_users_read false when they were not read (D04): an
+    # empty list alone never means "nothing uses it".
+    declared_users: list[str]
+    declared_users_read: bool
+    declared_user_count: int | None
+    other_targets: list[str]
+    open_requests: list[ImpactRequestOut]
+    open_request_count: int
+
+
+@router.get("/inventory/{item_id}/impact", response_model=ImpactOut)
+def item_change_impact(
+    request: Request, item_id: uuid.UUID, ctx: ProjectContext = Depends(require_project("read"))
+) -> dict[str, Any]:
+    """D04: what a change to this item would also touch, as far as the platform knows. No AWS call and no write."""
+    with runtime_engine(request).connect() as conn:
+        impact = change_impact(conn, ctx, item_id)
+    if impact is None:
+        raise HTTPException(status_code=404, detail="not found")
+    return {
+        "item_id": str(impact.item_id),
+        "sharing": impact.sharing,
+        "attachments": "not_collected",
+        "declared_users": impact.declared_users or [],
+        "declared_users_read": impact.declared_users is not None,
+        "declared_user_count": impact.declared_user_count,
+        "other_targets": impact.other_targets,
+        "open_requests": impact.open_requests,
+        "open_request_count": impact.open_request_count,
     }
 
 

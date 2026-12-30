@@ -12,12 +12,15 @@ import json
 import os
 import re
 from collections.abc import Iterator, Mapping
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from moto import mock_aws
 
+from app.discovery.interface import DiscoveryScope, run_scoped_discovery
 from app.integrations.aws_discovery import (
     ALLOWED_OPERATIONS,
     ALLOWED_RESOURCE_TYPES,
@@ -33,6 +36,7 @@ from app.integrations.aws_discovery import (
     is_allowlisted_operation,
 )
 from app.integrations.interfaces import NotConfiguredError
+from app.services.inventory import collect_aws
 
 REGION = "us-east-1"
 ROLE_REF = "sbe-discovery-read"
@@ -580,3 +584,226 @@ def test_invalid_ami_pattern_and_page_size_are_refused(session: Any) -> None:
         discover_aws_inventory(session, REGION, ami_name_pattern="")
     with pytest.raises(DiscoveryConfigError):
         discover_aws_inventory(session, REGION, ami_name_pattern=AMI_PATTERN, page_size=2)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# T-D01: two projects, two targets, multiple regions; deny cross-scope, missing role, stale, throttled and partial;
+# zero real AWS traffic.
+
+SCOPE_A = DiscoveryScope("proj-a", "target-uat", "acct-ref-uat", "us-east-1")
+SCOPE_B = DiscoveryScope("proj-b", "target-stg", "acct-ref-stg", "eu-west-1")
+SCOPE_A_WEST = DiscoveryScope("proj-a", "target-west", "acct-ref-uat", "eu-west-1")
+REVISION_A = "a" * 40
+REVISION_B = "b" * 40
+ROOT_MAIN = """
+terraform {
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+}
+"""
+
+
+def _write(root: Path, rel: str, text: str) -> None:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _plant_revision(root: Path, commit: str) -> None:
+    git = root / ".git"
+    (git / "refs" / "heads").mkdir(parents=True, exist_ok=True)
+    (git / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (git / "refs" / "heads" / "main").write_text(commit + "\n", encoding="utf-8")
+
+
+def _source(root: Path, resource_name: str, commit: str) -> Path:
+    _write(root, "main.tf", ROOT_MAIN + f'resource "aws_subnet" "{resource_name}" {{}}\n')
+    _plant_revision(root, commit)
+    return root
+
+
+def _session_for(region: str) -> Any:
+    return create_session(_StaticResolver(), ROLE_REF, region)
+
+
+def _run(scope: DiscoveryScope, session: Any, source: Path | None = None, **kwargs: Any) -> Any:
+    return run_scoped_discovery(
+        scope,
+        read_role_ref=ROLE_REF,
+        session=session,
+        source_root=source,
+        ami_name_pattern=AMI_PATTERN,
+        **kwargs,
+    )
+
+
+def test_T_D01_two_projects_two_targets_and_multiple_regions_stay_isolated(
+    aws_env: None, tmp_path: Path, fixture_resources: dict[str, str]
+) -> None:
+    east = _session_for("us-east-1")
+    west = _session_for("eu-west-1")
+    west.client("ec2", region_name="eu-west-1").create_vpc(CidrBlock="10.40.0.0/16")
+
+    source_a = _source(tmp_path / "project-a", "east_subnet", REVISION_A)
+    source_b = _source(tmp_path / "project-b", "west_subnet", REVISION_B)
+
+    result_a = _run(SCOPE_A, east, source_a, expected_revision=REVISION_A, bound_scope=SCOPE_A)
+    result_b = _run(SCOPE_B, west, source_b, expected_revision=REVISION_B, bound_scope=SCOPE_B)
+    result_a_west = _run(SCOPE_A_WEST, west, source_a, expected_revision=REVISION_A, bound_scope=SCOPE_A_WEST)
+
+    assert result_a.status == "succeeded" and result_b.status == "succeeded" and result_a_west.status == "succeeded"
+    assert result_a.scope == SCOPE_A and result_b.scope == SCOPE_B and result_a_west.scope == SCOPE_A_WEST
+    assert fixture_resources["vpc"] in {item.identifier for item in result_a.aws_items if item.resource_type == "vpc"}
+    west_vpcs = {item.identifier for item in result_b.aws_items if item.resource_type == "vpc"}
+    assert fixture_resources["vpc"] not in west_vpcs
+    assert west_vpcs
+    assert {item.identifier for item in result_a_west.aws_items if item.resource_type == "vpc"} == west_vpcs
+    assert result_a.terraform is not None and result_b.terraform is not None
+    assert "aws_subnet.east_subnet" in {row.address for row in result_a.terraform.resources}
+    assert "aws_subnet.west_subnet" not in {row.address for row in result_a.terraform.resources}
+    assert "aws_subnet.west_subnet" in {row.address for row in result_b.terraform.resources}
+    assert "aws_subnet.east_subnet" not in {row.address for row in result_b.terraform.resources}
+    assert result_a.source_revision == REVISION_A
+    assert result_b.source_revision == REVISION_B
+
+
+def test_T_D01_cross_scope_is_denied(session: Any, fixture_resources: dict[str, str], tmp_path: Path) -> None:
+    source = _source(tmp_path / "project-a", "east_subnet", REVISION_A)
+    denied = _run(SCOPE_A, session, source, bound_scope=SCOPE_B)
+    assert denied.status == "denied"
+    assert denied.deny_reason == "cross_scope"
+    assert denied.aws_items == ()
+    assert denied.terraform is None
+
+    wrong_region = _run(SCOPE_B, session, source, bound_scope=SCOPE_B)
+    assert wrong_region.status == "denied"
+    assert wrong_region.deny_reason == "cross_scope"
+    assert fixture_resources["vpc"] not in {item.identifier for item in wrong_region.aws_items}
+
+
+def test_T_D01_missing_role_is_denied(session: Any, fixture_resources: dict[str, str]) -> None:
+    denied = run_scoped_discovery(SCOPE_A, read_role_ref=None, session=session, ami_name_pattern=AMI_PATTERN)
+    assert denied.status == "denied"
+    assert denied.deny_reason == "missing_role"
+    assert denied.aws_items == ()
+    blank = run_scoped_discovery(SCOPE_A, read_role_ref="  ", session=session, ami_name_pattern=AMI_PATTERN)
+    assert blank.status == "denied" and blank.deny_reason == "missing_role"
+    assert fixture_resources["vpc"] not in {item.identifier for item in denied.aws_items}
+
+
+def test_T_D01_seed_sandbox_missing_role_is_not_cross_scope() -> None:
+    """T-D10-02 seed: client-sandbox has mock-region and no read role.
+
+    Missing role is NotConfigured, not cross_scope.
+    """
+    scope = DiscoveryScope("proj-demo", "client-sandbox", "acct-sandbox-demo", "mock-region")
+    denied = run_scoped_discovery(scope, read_role_ref=None, bound_scope=scope)
+    assert denied.status == "denied"
+    assert denied.deny_reason == "missing_role"
+    assert denied.deny_reason != "cross_scope"
+    assert denied.aws_items == ()
+    with pytest.raises(NotConfiguredError):
+        collect_aws(None, "mock-region", scope=scope, bound_scope=scope)
+
+
+def test_T_D01_stale_revision_and_stale_observation_are_denied(
+    session: Any, tmp_path: Path, fixture_resources: dict[str, str]
+) -> None:
+    source = _source(tmp_path / "project-a", "east_subnet", REVISION_A)
+    stale_revision = _run(SCOPE_A, session, source, expected_revision=REVISION_B, bound_scope=SCOPE_A)
+    assert stale_revision.status == "denied"
+    assert stale_revision.deny_reason == "stale"
+    assert stale_revision.aws_items == ()
+    assert stale_revision.terraform is None
+
+    now = datetime(2030, 1, 1, 12, 0, tzinfo=UTC)
+    stale_age = _run(
+        SCOPE_A,
+        session,
+        source,
+        expected_revision=REVISION_A,
+        bound_scope=SCOPE_A,
+        cached_observed_at=now - timedelta(hours=2),
+        now=now,
+        max_age=timedelta(minutes=30),
+    )
+    assert stale_age.status == "denied"
+    assert stale_age.deny_reason == "stale"
+    assert fixture_resources["vpc"] not in {item.identifier for item in stale_age.aws_items}
+
+
+def test_T_D01_throttled_response_is_denied(session: Any) -> None:
+    script = _Scripted(
+        [
+            ("page", {"Subnets": [_subnet("subnet-00000001", "10.1.0.0/24")], "NextToken": "t1"}),
+            ("error", "RequestLimitExceeded"),
+        ]
+    )
+    session.events.register_first("before-call.ec2.DescribeSubnets", script)
+
+    denied = _run(SCOPE_A, session, bound_scope=SCOPE_A)
+
+    assert denied.status == "denied"
+    assert denied.deny_reason == "throttled"
+    assert denied.error_code == "RequestLimitExceeded"
+    assert denied.aws_items == ()
+    assert denied.terraform is None
+
+
+def test_T_D01_partial_response_is_denied(session: Any) -> None:
+    script = _Scripted(
+        [
+            ("page", {"Subnets": [_subnet("subnet-00000001", "10.1.0.0/24")], "NextToken": "t1"}),
+            ("error", "InternalError"),
+        ]
+    )
+    session.events.register_first("before-call.ec2.DescribeSubnets", script)
+
+    denied = _run(SCOPE_A, session, bound_scope=SCOPE_A)
+
+    assert denied.status == "denied"
+    assert denied.deny_reason == "partial"
+    assert denied.aws_items == ()
+    collector = discover_aws_inventory(session, REGION, ami_name_pattern=AMI_PATTERN)
+    assert collector.status == "partial", "the collector may record a partial page; T-D01 still denies that payload"
+
+
+def test_T_D01_live_collect_aws_denies_a_throttled_payload(session: Any) -> None:
+    """The live inventory collector must deny a T-D01 throttle the same way as the scoped interface."""
+    script = _Scripted(
+        [
+            ("page", {"Subnets": [_subnet("subnet-00000001", "10.1.0.0/24")], "NextToken": "t1"}),
+            ("error", "RequestLimitExceeded"),
+        ]
+    )
+    session.events.register_first("before-call.ec2.DescribeSubnets", script)
+
+    denied = collect_aws(ROLE_REF, REGION, session=session, scope=SCOPE_A, bound_scope=SCOPE_A)
+
+    assert denied.status == "failed"
+    assert denied.error_code == "RequestLimitExceeded"
+    assert denied.items == ()
+    assert "subnet-00000001" not in {item.identifier for item in denied.items}
+
+
+def test_T_D01_zero_real_aws_traffic(session: Any, fixture_resources: dict[str, str]) -> None:
+    sent: list[str] = []
+
+    def record(**kwargs: Any) -> None:
+        request = kwargs.get("request")
+        url = getattr(request, "url", "")
+        sent.append(str(url))
+
+    session.events.register("before-send.*.*", record)
+    result = _run(SCOPE_A, session, bound_scope=SCOPE_A)
+
+    assert result.status == "succeeded"
+    assert fixture_resources["vpc"] in {item.identifier for item in result.aws_items}
+    assert sent, "discovery must call the moto double"
+    assert all("amazonaws.com" in url for url in sent)
+    assert os.environ.get("AWS_SHARED_CREDENTIALS_FILE") == os.devnull
+    assert os.environ.get("AWS_EC2_METADATA_DISABLED") == "true"

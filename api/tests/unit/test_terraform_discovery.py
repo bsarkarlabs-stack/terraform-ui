@@ -212,3 +212,50 @@ def test_attribute_values_never_reach_the_result(tmp_path: Path) -> None:
     assert [r.address for r in result.resources] == ["aws_subnet.private"]
     assert value not in repr(dataclasses.asdict(result))
     assert value not in repr(to_inventory_rows(result))
+
+
+def test_T_D01_planted_terraform_tfstate_is_never_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    marker = "tfstate-must-not-be-read-marker"
+    _write(tmp_path, "main.tf", ROOT_MAIN + 'resource "aws_subnet" "private" {}\n')
+    state = tmp_path / "terraform.tfstate"
+    state.write_text(f'{{"secret": "{marker}"}}\n', encoding="utf-8")
+    backup = tmp_path / "terraform.tfstate.backup"
+    backup.write_text(f'{{"secret": "{marker}-backup"}}\n', encoding="utf-8")
+
+    opened: list[Path] = []
+    original_read = terraform_source._read_source_text
+
+    def recording_read(root: Path, path: Path) -> str:
+        opened.append(path.resolve())
+        return original_read(root, path)
+
+    monkeypatch.setattr(terraform_source, "_read_source_text", recording_read)
+    original_open = Path.open
+
+    def tracking_open(self: Path, *args: object, **kwargs: object) -> object:
+        opened.append(self.resolve())
+        return original_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", tracking_open)
+    result = discover_terraform_source(tmp_path)
+
+    assert [r.address for r in result.resources] == ["aws_subnet.private"]
+    dump = repr(dataclasses.asdict(result))
+    assert marker not in dump
+    assert marker + "-backup" not in dump
+    assert all("tfstate" not in path.name for path in opened)
+    with pytest.raises(terraform_source._RefusedPathError, match="Terraform state"):
+        terraform_source._read_source_text(tmp_path.resolve(), state)
+
+
+def test_T_D01_two_project_sources_do_not_bleed(tmp_path: Path) -> None:
+    source_a = tmp_path / "project-a"
+    source_b = tmp_path / "project-b"
+    _write(source_a, "main.tf", ROOT_MAIN + 'resource "aws_subnet" "east_subnet" {}\n')
+    _write(source_b, "main.tf", ROOT_MAIN + 'resource "aws_subnet" "west_subnet" {}\n')
+
+    result_a = discover_terraform_source(source_a)
+    result_b = discover_terraform_source(source_b)
+
+    assert [r.address for r in result_a.resources] == ["aws_subnet.east_subnet"]
+    assert [r.address for r in result_b.resources] == ["aws_subnet.west_subnet"]

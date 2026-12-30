@@ -15,6 +15,7 @@ from app.discovery.config import (
     has_account_id,
     local_source_path,
     refuse_account_id,
+    resolve_project_source,
     source_repo_from_environ,
 )
 
@@ -276,3 +277,16 @@ def test_D1_3_invalid_interval_is_refused_by_from_env(monkeypatch: pytest.Monkey
     monkeypatch.setenv("SBE_DISCOVERY_MINUTES", "soon")
     with pytest.raises(ConfigError, match="SBE_DISCOVERY_MINUTES"):
         AppSettings.from_env()
+
+
+def test_T_D01_two_projects_resolve_only_their_own_source(tmp_path: Path) -> None:
+    source_a = tmp_path / "project-a-src"
+    source_b = tmp_path / "project-b-src"
+    environ = {"APP_ENV": "production", "SBE_SOURCE_REPO": str(tmp_path / "global-sample")}
+
+    project_a = resolve_project_source(has_connection=True, connection_source=str(source_a), environ=environ)
+    project_b = resolve_project_source(has_connection=True, connection_source=str(source_b), environ=environ)
+
+    assert project_a.path == source_a
+    assert project_b.path == source_b
+    assert project_a.path != project_b.path
