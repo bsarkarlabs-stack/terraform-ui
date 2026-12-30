@@ -7,9 +7,9 @@ secrets, tokens, `.env` values, account IDs or long logs here.
 
 | Task ID | State (Pending, Active, Completed, Blocked) | Developer | Independent QA | Branch commit SHA | Updated |
 |---|---|---|---|---|---|
-| L2-SETUP | Completed | Lead | NOT RUN (development only) | e90ef59 | 2026-12-30 18:26 IST |
-| K01 | Active | Frontend | NOT RUN | - | 2026-12-30 18:26 IST |
-| I03-A | Active | Backend | NOT RUN | - | 2026-12-30 18:26 IST |
+| L2-SETUP | Completed | Lead | NOT RUN (development only) | 6c9f67b | 2026-12-30 18:26 IST |
+| K01 | Active | Frontend | NOT RUN | - | 2026-12-30 18:31 IST |
+| I03-A | Completed | Backend / Lead isolation fix | NOT RUN | pending this commit | 2026-12-30 18:31 IST |
 | I02-A | Pending | Database | NOT RUN | - | 2026-12-30 18:26 IST |
 | I01-A | Pending | Reliability | NOT RUN | - | 2026-12-30 18:26 IST |
 | GRD-1 | Pending | Senior | NOT RUN | - | 2026-12-30 18:26 IST |
@@ -36,8 +36,37 @@ Changes needed in a restricted file, scope questions, or blockers.
 
 Add the newest entry at the top. Copy this block.
 
+### I03-A · 2026-12-30 18:31 IST
+Code commit:            pending this commit
+Based on:               6c9f67b29ebb3b7f783be8ecb7fb99526765de3e
+Developer / QA:         Backend / NOT RUN (development only)
+What works now:         Write-only secret input behind `secret_input`, stub provider, leak scan, and local C3 rotation behind `token_rotation`. Flags stay off. Live MCP rotation is not claimed. References are scoped per project.
+Files changed:          api/app/secrets/**, api/app/security/**, api/app/auth/token_rotation.py, api/app/routers/secrets_api.py, api/app/routers/extensions.py, web/app/secrets/**, web/lib/api/secrets.ts, web/lib/api/secrets.test.ts, api/tests/unit/test_stage_i_secrets.py, test_stage_i_security.py, test_stage_i03_secrets_routes.py, web/e2e/stages/i/secrets-no-echo.spec.ts, docs/handoff/LAPTOP_2_HANDOVER.md
+Shared files requested: none
+Migration:              none
+Dependency change:      none
+
+| Condition | Test | Command | Passed / Failed / Skipped / xfail | Exit | PASS, FAIL or NOT RUN |
+|---|---|---|---|---|---|
+| T-SI-12/13/14/21 and route checks | I03 unit files | host pytest | 17 passed | 0 | PASS |
+| Changed API lint | ruff | ruff check changed I03 files | clean | 0 | PASS |
+| Changed API types | mypy | mypy changed I03 modules | clean | 0 | PASS |
+| Secrets page | Vitest | vitest secrets tests | 3 passed | 0 | PASS |
+| Browser no-echo | secrets-no-echo.spec.ts | playwright | - | - | NOT RUN |
+| Docker / container pytest / formal QA | - | - | - | - | NOT RUN |
+
+Self-test:              17 pytest, 3 vitest
+Independent QA:         NOT RUN
+Desktop browser:        NOT RUN
+Local Docker check:     NOT RUN
+Feature flag:           secret_input and token_rotation, tested off (404 / form hidden)
+Security and regression: host route tests for wrong role, wrong project, and cross-project list
+Simulated parts:        stub secrets client; process-local rotation
+Known defects:          in-memory references; live rotation is I03-B on Laptop 1
+Not run, with reason:   Docker, container pytest, Playwright, browser, formal QA — Laptop 1
+
 ### L2-SETUP · 2026-12-30 18:26 IST
-Code commit:            pending this handover commit
+Code commit:            6c9f67b29ebb3b7f783be8ecb7fb99526765de3e
 Based on:               e90ef59a58b07f201eb0ea6a0164ae8fb7e8815f
 Developer / QA:         Lead / NOT RUN (development only on this laptop)
 What works now:         Isolated `parallel-development` worktree at `e90ef59`. Python 3.12 venv, npm ci, ignored `.env`, mock source and work folders are in place. Docker Desktop is not used.
