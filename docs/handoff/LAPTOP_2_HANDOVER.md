@@ -7,7 +7,7 @@ secrets, tokens, `.env` values, account IDs or long logs here.
 
 | Task ID | State (Pending, Active, Completed, Blocked) | Developer | Independent QA | Branch commit SHA | Updated |
 |---|---|---|---|---|---|
-| L2-SETUP | Pending | - | - | - | - |
+| L2-SETUP | Active | Reliability | - | - | 2026-12-30 |
 | K01 | Pending | - | - | - | - |
 | I03-A | Pending | - | - | - | - |
 | I02-A | Pending | - | - | - | - |
@@ -29,7 +29,15 @@ Changes needed in a restricted file, scope questions, or blockers.
 
 | No. | Task | File or decision | Exact change needed | Blocks work? | State |
 |---|---|---|---|---|---|
-| - | - | - | - | - | - |
+| Q1 | L2-SETUP | Host software (section 4) | **Docker Desktop** and **Node.js** are not on PATH on this machine (`docker` / `node` not found). `winget install OpenJS.NodeJS.LTS` downloaded the MSI but stalled waiting for administrator UAC. Please confirm: (a) Laptop 2 is expected to have Docker Engine/Compose and Node 24 LTS installed locally before Wave 1, or (b) document an approved install path we should use. L2-SETUP steps 7–8 (compose up, health, K/I container tests, section 9 Docker check) are **NOT RUN** until Docker works. Web `npm ci` / Playwright are **NOT RUN** until Node works. | Yes — full setup, Docker check, browser QA | Open |
+| Q2 | L2-SETUP | Agent limit (section 3) | ~15 GB RAM total; ~1.3 GB free with no stack. Plan limit **2 agents / 1 test container** until more headroom. OK to proceed Wave 1 sequentially if you prefer, or wave in parallel only after compose is healthy? | No — staffing only | Open |
+
+## Query branch (Laptop 1)
+
+**Branch:** `laptop-2-query/l2-setup-env`  
+**Purpose:** Message only. No product code. Reply in `docs/TASK_REGISTER.md` (or revert this branch after reading).  
+**Base:** `e90ef59` (`parallel-development` at session start).  
+**Laptop 2 status:** `parallel-development` checked out; tree clean; `98e85f1` is ancestor of HEAD. Python 3.12 venv + `requirements-dev.txt` installed; `.env` created (not printed); `scripts/make-mock-source.sh` OK; `work/_validation` dirs created.
 
 ## Handovers
 
