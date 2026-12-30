@@ -8,11 +8,11 @@ secrets, tokens, `.env` values, account IDs or long logs here.
 | Task ID | State (Pending, Active, Completed, Blocked) | Developer | Independent QA | Branch commit SHA | Updated |
 |---|---|---|---|---|---|
 | L2-SETUP | Completed | Lead | NOT RUN (development only) | 6c9f67b | 2026-12-30 18:26 IST |
-| K01 | Completed | Frontend | NOT RUN | pending this commit | 2026-12-30 18:32 IST |
+| K01 | Completed | Frontend | NOT RUN | 13f026615ff52e33c3c701e8a220769607602e7f | 2026-12-30 18:32 IST |
 | I03-A | Completed | Backend / Lead isolation fix | NOT RUN | f740fd9 | 2026-12-30 18:31 IST |
-| I02-A | Active | Lead (l2 agent types unavailable) | NOT RUN | - | 2026-12-30 18:32 IST |
-| I01-A | Pending | Reliability | NOT RUN | - | 2026-12-30 18:26 IST |
-| GRD-1 | Pending | Senior | NOT RUN | - | 2026-12-30 18:26 IST |
+| I02-A | Active | Database | NOT RUN | - | 2026-12-30 18:42 IST |
+| I01-A | Pending | Lead (Reliability agent not launched; memory under 2 GB) | NOT RUN | - | 2026-12-30 18:26 IST |
+| GRD-1 | Completed | Senior | NOT RUN | pending this commit | 2026-12-30 18:42 IST |
 | K02 | Pending | - | - | - | - |
 | K03 | Pending | - | - | - | - |
 | PERF-01 | Pending | - | - | - | - |
@@ -36,8 +36,38 @@ Changes needed in a restricted file, scope questions, or blockers.
 
 Add the newest entry at the top. Copy this block.
 
-### K01 · 2026-12-30 18:32 IST
+### GRD-1 · 2026-12-30 18:42 IST
 Code commit:            pending this commit
+Based on:               13f026615ff52e33c3c701e8a220769607602e7f
+Developer / QA:         Senior / NOT RUN (development only)
+What works now:         The repository scan reports no queue, cache, search service or second AI provider. Prohibition comments and docstrings are ignored. A planted celery/redis/rabbitmq/elasticsearch/openai example is still detected.
+Files changed:          api/app/guardrails.py, api/tests/unit/test_stage_i_guardrail.py, docs/handoff/LAPTOP_2_HANDOVER.md
+Shared files requested: none
+Migration:              none
+Dependency change:      none
+
+| Condition | Test | Command | Passed / Failed / Skipped / xfail | Exit | PASS, FAIL or NOT RUN |
+|---|---|---|---|---|---|
+| T-SI-20 repo scan, planted examples, prohibition docs | test_stage_i_guardrail.py | host pytest | 3 passed | 0 | PASS |
+| Repo scan empty | forbidden_components | host python | [] | 0 | PASS |
+| Changed API lint | ruff | ruff check guardrail files | clean | 0 | PASS |
+| Changed API types | mypy | mypy app/guardrails.py | clean | 0 | PASS |
+| Full API types | mypy app | host mypy | 112 files | 0 | PASS |
+| Full API lint | ruff check . | host ruff | 2 E501 in Laptop 1 F tests | 1 | FAIL (baseline, not edited) |
+| Docker / formal QA | - | - | - | - | NOT RUN |
+
+Self-test:              3 pytest
+Independent QA:         NOT RUN
+Desktop browser:        NOT RUN
+Local Docker check:     NOT RUN
+Feature flag:           none
+Security and regression: planted example still detected after comment/docstring skip
+Simulated parts:        none
+Known defects:          none
+Not run, with reason:   Docker, container pytest, Playwright, browser, formal QA — Laptop 1
+
+### K01 · 2026-12-30 18:32 IST
+Code commit:            13f026615ff52e33c3c701e8a220769607602e7f
 Based on:               f740fd9b2e3fb5ae782c5b03d9a6994abd5840a9
 Developer / QA:         Frontend / NOT RUN (development only)
 What works now:         Onboarding drafts can be saved, reopened and cancelled. Required name, version conflict and non-admin refusal are enforced on the API. The old “There is no endpoint” copy is gone.
