@@ -13,8 +13,8 @@ secrets, tokens, `.env` values, account IDs or long logs here.
 | I02-A | Completed | Database | NOT RUN | de108f25945b249b5e472b0fa74a0cd721623e04 | 2026-12-30 18:48 IST |
 | I01-A | Completed | Lead (Reliability agent not launched; memory under 2 GB) | NOT RUN | 1e291aaafb70a7b3107186a56e776a2669dcca05 | 2026-12-30 18:55 IST |
 | GRD-1 | Completed | Senior | NOT RUN | 4d391f6d02dc27136d9811e1ee127c2e7a1a9180 | 2026-12-30 18:42 IST |
-| K02 | Completed | Backend and Frontend | NOT RUN | pending this commit | 2026-12-30 19:05 IST |
-| K03 | Pending | - | - | - | - |
+| K02 | Completed | Backend and Frontend | NOT RUN | 55f1d9ee82b8c4a5afb668e5414b91afcddcade4 | 2026-12-30 19:05 IST |
+| K03 | Completed | Lead (Backend and Frontend agents not launched; free memory under 2 GB) | NOT RUN | pending this commit | 2026-12-30 18:51 IST |
 | PERF-01 | Completed | Lead (Reliability agent not launched; memory under 2 GB) | NOT RUN | 19187e2824bef470b6bafedafa6850463c20160f | 2026-12-30 18:58 IST |
 | I02-B | Pending | - | - | - | - |
 | K04 (wave 3, closed) | Pending | - | - | - | - |
@@ -36,8 +36,44 @@ Changes needed in a restricted file, scope questions, or blockers.
 
 Add the newest entry at the top. Copy this block.
 
-### K02 · 2026-12-30 19:05 IST
+### K03 · 2026-12-30 18:51 IST
 Code commit:            pending this commit
+Based on:               55f1d9ee82b8c4a5afb668e5414b91afcddcade4
+Developer / QA:         Lead / NOT RUN (development only; l2-backend and l2-frontend agents not launched because free memory was under 2 GB)
+What works now:         Git, AWS, workflow and MCP connection references store a name only. Raw credentials, account IDs, ARNs and URLs are refused. A simulated test and retry answer unavailable, write a local audit row, and make zero outside calls. Flag connection_tests stays off: routes answer 404 and the accounts page shows no form.
+Files changed:          api/app/services/connections.py, api/app/routers/connections_api.py, api/app/routers/extensions.py, api/tests/unit/test_stage_k_03_connections.py, web/app/accounts/page.tsx, web/app/accounts/ConnectionTests.tsx, web/app/accounts/actions.ts, web/app/accounts/page.test.tsx, web/lib/api/connections.ts, web/lib/api/connections.test.ts, docs/handoff/LAPTOP_2_HANDOVER.md
+Shared files requested: none
+Migration:              none. References stay in process memory, like I03-A.
+Dependency change:      none
+
+| Condition | Test | Command | Passed / Failed / Skipped / xfail | Exit | PASS, FAIL or NOT RUN |
+|---|---|---|---|---|---|
+| T-K03 references, refusal, unavailable, audited retry, zero outside calls | test_stage_k_03_connections.py | host pytest | 7 passed | 0 | PASS |
+| Flag off 404, flag on list/test/retry, wrong role 403, unknown project 404 | same file | host pytest | included in 7 passed | 0 | PASS |
+| Neighbour I03 routes and feature flags | test_stage_i03_secrets_routes.py, test_feature_flags.py | host pytest | 35 passed with K03 | 0 | PASS |
+| Changed API lint | ruff | K03 files | clean | 0 | PASS |
+| Full API types | mypy app | host mypy | 114 files | 0 | PASS |
+| Accounts page flag off and on | page.test.tsx | vitest | 2 passed | 0 | PASS |
+| Connection client paths | connections.test.ts | vitest | 1 passed | 0 | PASS |
+| Full web unit | npm test | vitest | 602 passed | 0 | PASS |
+| Types | tsc --noEmit | web tsc | clean | 0 | PASS |
+| Lint | eslint | web lint | clean | 0 | PASS |
+| Full API lint | ruff check . | host ruff | 2 E501 in Laptop 1 F tests | 1 | FAIL (baseline, not edited) |
+| Browser accounts path | Playwright | playwright | - | - | NOT RUN |
+| Docker / formal QA | - | - | - | - | NOT RUN |
+
+Self-test:              7 K03 pytest, 602 vitest
+Independent QA:         NOT RUN
+Desktop browser:        NOT RUN
+Local Docker check:     NOT RUN
+Feature flag:           connection_tests, tested off (404 / form hidden) and on in host tests. Default remains off. secret_input and token_rotation stay off.
+Security and regression: manage_project on write and test; other project 404; existing GET /projects/{slug}/connections is unchanged
+Simulated parts:        in-memory references; simulated test always unavailable; no outside call
+Known defects:          references clear on API restart; live Git, AWS, workflow and MCP calls are not made
+Not run, with reason:   Docker, container pytest, Playwright, browser, formal QA — Laptop 1
+
+### K02 · 2026-12-30 19:05 IST
+Code commit:            55f1d9ee82b8c4a5afb668e5414b91afcddcade4
 Based on:               19187e2824bef470b6bafedafa6850463c20160f
 Developer / QA:         Backend and Frontend / NOT RUN (development only)
 What works now:         A target environment must match its AWS account. A mismatch is 400 on field environment, with no row and no audit. Project members can read GET /api/v1/projects/{slug}/stacks. The target form offers only the selected account environment. Duplicate keys, a wrong target and a missing pair are refused on the form.
