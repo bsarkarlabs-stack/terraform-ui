@@ -1,5 +1,6 @@
-"""0010 on real PostgreSQL 16 as sbe_app (T-G02, T-G03, T-F05 groundwork): approval binding, one use, one active run
-per state, append-only history and minimal grants. All identities, commits and plans are test-only values."""
+"""0010-0011 on real PostgreSQL 16 as sbe_app (T-G02, T-G03, T-F05 groundwork): approval binding, one use, one active
+run per state, append-only history, frozen request identity and session-bound approver. All identities, commits and
+plans are test-only values."""
 
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from app.db.schema import (
     plan_records,
     requests,
     simulated_runs,
+    target_memberships,
     validation_results,
 )
 from tests.db.stage_b_support import make_project, make_target, make_user, uid
@@ -148,7 +150,9 @@ class Flow:
             expires_at=_later(10),
         )
         row.update(values)
-        return _add(self.engine, approvals, **row)
+        with self.engine.begin() as conn:
+            conn.execute(text("SELECT set_config('sbe.user_id', :u, true)"), {"u": str(row["approver_user_id"])})
+            return conn.execute(insert(approvals).values(**row).returning(approvals.c.id)).scalar_one()
 
 
 @pytest.fixture
@@ -300,6 +304,69 @@ def test_every_trigger_function_that_reads_tables_pins_its_search_path(owner_eng
     assert len(rows) == 4
     for name, config in rows:
         assert config == ["search_path=pg_catalog, public, pg_temp"], name
+
+
+def test_runtime_cannot_record_an_approval_without_the_session_user(flow: Flow) -> None:
+    plan_id = flow.plan()
+    message = _refused(
+        "23514",
+        lambda: _add(
+            flow.engine,
+            approvals,
+            **flow.ids,
+            plan_record_id=plan_id,
+            plan_digest=DIGEST,
+            commit_sha=SHA,
+            approver_user_id=flow.approver["id"],
+            decision="approved",
+            expires_at=_later(10),
+        ),
+    )
+    assert "authenticated session" in message
+
+
+def test_runtime_cannot_name_a_different_session_user_as_approver(flow: Flow) -> None:
+    plan_id = flow.plan()
+
+    def mismatched() -> None:
+        with flow.engine.begin() as conn:
+            conn.execute(text("SELECT set_config('sbe.user_id', :u, true)"), {"u": str(flow.requester["id"])})
+            conn.execute(
+                insert(approvals).values(
+                    **flow.ids,
+                    plan_record_id=plan_id,
+                    plan_digest=DIGEST,
+                    commit_sha=SHA,
+                    approver_user_id=flow.approver["id"],
+                    decision="approved",
+                    expires_at=_later(10),
+                )
+            )
+
+    assert "authenticated session" in _refused("23514", mismatched)
+
+
+def test_runtime_cannot_name_a_viewer_or_an_outsider_as_approver(flow: Flow, owner_engine: Engine) -> None:
+    viewer = make_user(owner_engine, flow.project, "viewer")
+    outsider = make_user(owner_engine)
+    plan_id = flow.plan()
+    assert "not authorized" in _refused("23514", lambda: flow.decide(plan_id, approver_user_id=viewer["id"]))
+    other_plan = flow.plan(sequence=2)
+    assert "not authorized" in _refused("23514", lambda: flow.decide(other_plan, approver_user_id=outsider["id"]))
+
+
+def test_restricted_target_refuses_a_project_approver_without_a_target_grant(flow: Flow) -> None:
+    with flow.engine.begin() as conn:
+        conn.execute(
+            insert(target_memberships).values(
+                project_id=flow.project["id"],
+                target_id=flow.target_id,
+                user_id=flow.requester["id"],
+                role="requester",
+            )
+        )
+    plan_id = flow.plan()
+    assert "not authorized" in _refused("23514", lambda: flow.decide(plan_id))
 
 
 def test_who_asked_cannot_be_rewritten(flow: Flow, owner_engine: Engine) -> None:
