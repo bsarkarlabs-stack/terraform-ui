@@ -278,3 +278,8 @@ Observed results only. Newest at the bottom.
 - Checked and kept: the D04 edits do not change `configured_source_root` or the arguments of `discover_terraform_source`. `test_stage_i_hardening.py` has one owner, Laptop 2.
 - Still open: 14:13 desktop FAIL, 16 C-F expected failures, no full regression, C-F 0/19.
 - Naina 15:05 delta: five of eight closed, three wording gaps left (FLAG-1 wait missing in the Laptop 2 plan, wrong file for `isProjectSlug`, hardening test missing from I01-B). Fixed at 15:06; confirmation at the next review.
+
+## 2026-12-30 15:04 · FLAG-1 independent QA (Ritu) and test gaps closed
+
+- Ritu, container, flag files identical to `c87d35e`: behaviour points 1-8 hold (8 passed, 9 xfailed; Stage I split intact, every moved test fails for the intended reason). **Point 9 FAIL:** tests missed blank values, a missing `APP_ENV`, the test environment, secrets in the error, and sign-in and role with a flag on.
+- Added by Aarav: 7 unit cases and `tests/db/test_feature_flag_access.py` (8 cases with real memberships). Writer's run: **26 passed** including two migration files with `db/extensions.py` loaded; web flag tests 3 passed. No product code changed. Independent retest: open.

@@ -39,6 +39,36 @@ def test_every_feature_is_off_by_default(monkeypatch: pytest.MonkeyPatch) -> Non
     assert body == dict.fromkeys(FEATURES, False)
 
 
+@pytest.mark.parametrize("raw", ["", "   ", ",", " , , "])
+def test_an_empty_or_blank_value_turns_nothing_on(monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
+    monkeypatch.setenv("SBE_FEATURE_FLAGS", raw)
+    assert AppSettings.from_env().features == frozenset()
+
+
+def test_an_unaccepted_feature_can_be_on_in_the_test_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENV", "test")
+    monkeypatch.setenv("SBE_FEATURE_FLAGS", FLAG)
+    assert AppSettings.from_env().features == {FLAG}
+
+
+def test_a_missing_environment_name_counts_as_production(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("APP_ENV", raising=False)
+    monkeypatch.setenv("SBE_FEATURE_FLAGS", FLAG)
+    with pytest.raises(ConfigError, match="only accepted features"):
+        AppSettings.from_env()
+
+
+def test_the_error_does_not_show_other_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    canary = "canary-value-for-this-test"
+    monkeypatch.setenv("SBE_MCP_TOKEN", canary)
+    monkeypatch.setenv("DATABASE_URL", f"postgresql://user:{canary}@db/sbe")
+    monkeypatch.setenv("SBE_FEATURE_FLAGS", "not_a_feature")
+    with pytest.raises(ConfigError) as caught:
+        AppSettings.from_env()
+    assert str(caught.value) == "SBE_FEATURE_FLAGS has unknown names: not_a_feature."
+    assert canary not in str(caught.value.__cause__)
+
+
 def test_a_route_answers_404_when_off_and_works_when_on() -> None:
     assert _client().get("/probe").status_code == 404
     assert _client(FLAG).get("/probe").json() == {"reached": True}
