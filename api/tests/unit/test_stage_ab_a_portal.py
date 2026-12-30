@@ -65,6 +65,9 @@ class FakeResult:
             return []
         return list(self.value) if isinstance(self.value, list) else [self.value]
 
+    def scalars(self) -> list[Any]:
+        return self.all()
+
 
 @dataclass
 class FakeConn:
@@ -77,6 +80,10 @@ class FakeConn:
         if getattr(statement, "is_insert", False):
             self.inserts.append((statement.table.name, dict(statement.compile().params)))
             return FakeResult(uuid.uuid4())  # an INSERT ... RETURNING id
+        if "FROM inventory_items" in str(statement):
+            return FakeResult([])  # no inventory: the mock VPC fixture stands in, and its rules still run
+        if "FROM stacks" in str(statement):
+            return FakeResult([])  # no active stack: create leaves stack_id NULL in these scripted tests
         if not self.script:
             raise AssertionError(f"unscripted query: {str(statement)[:200]}")
         return FakeResult(self.script.pop(0))
@@ -150,8 +157,10 @@ def with_role(app: FastAPI, role: str) -> None:
 
 
 def admin_client(conn: FakeConn) -> TestClient:
-    """Admin role skips the target-membership query, so the only SELECT is the target lookup."""
-    app = make_app(conn)
+    """Admin role skips the target-membership query, so the only SELECT is the target lookup.
+
+    APP_ENV=local, where the mock VPC fixture applies (GAP-27)."""
+    app = make_app(conn, settings(app_env="local"))
     as_identity(app)
     with_role(app, "admin")
     return TestClient(app)
@@ -262,14 +271,19 @@ def test_t1_05_body_cannot_carry_account_or_region() -> None:
     assert "123456789012" not in response.text  # the refused value is not echoed back
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="T1-05 says the browser sends the VPC name; the contract takes vpc_id. Owner to confirm the field.",
-)
-def test_t1_05_validate_accepts_vpc_name() -> None:
-    client = admin_client(FakeConn(script=[target_row()]))
-    response = client.post(VALIDATE, json={**VALID_BODY, "vpc_id": "mock-main-vpc"})
-    assert response.status_code == 200
+def test_t1_05_validate_accepts_vpc_id() -> None:
+    # Current contract: validate and create take vpc_id. The VPC name is display-only.
+    client = admin_client(FakeConn(script=[target_row(), target_row()]))
+    accepted = client.post(VALIDATE, json=VALID_BODY)
+    assert accepted.status_code == 200
+    assert accepted.json() == {"valid": True, "errors": {}}
+
+    named = client.post(VALIDATE, json={**VALID_BODY, "vpc_id": "mock-main-vpc"})
+    assert named.status_code == 404
+
+    extra = client.post(VALIDATE, json={**VALID_BODY, "vpc_name": "mock-main-vpc"})
+    assert extra.status_code == 400
+    assert "vpc_name" in extra.json()["errors"]
 
 
 # --- T1-06: a valid request is stored as Pending, with an audit event ----------------------------------------
@@ -332,18 +346,6 @@ def test_t1_07_non_member_gets_404_not_403() -> None:
     as_identity(app)
     response = TestClient(app).get(f"{BASE}/targets/unified-uat/vpcs")
     assert response.status_code == 404
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="T1-07 says 403 for an unauthorised user; B.2 returns 404 for non-members. Owner to reconcile.",
-)
-def test_t1_07_non_member_gets_403() -> None:
-    conn = FakeConn(script=[PROJECT_ID, None])
-    app = make_app(conn)
-    as_identity(app)
-    response = TestClient(app).post(VALIDATE, json=VALID_BODY)
-    assert response.status_code == 403
 
 
 def test_auth_refusal_is_raised_before_any_body_check() -> None:

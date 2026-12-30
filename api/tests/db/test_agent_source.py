@@ -27,13 +27,14 @@ from app.config import AppSettings
 from app.db.schema import agent_sessions, agents
 from app.domain.agent_source import SIMULATED_SOURCE, SOURCE_HEADER
 from app.main import create_app
-from app.mcp_server import build_mcp
 from app.services.activity import ActivityLog
+from app.services.agent_session_auth import SESSION_HEADER
 from app.settings import McpSettings
 from tests.db.helpers import new_agent, uid
 from tests.db.stage_b_support import (
     GOOD_CONFIG,
     Clock,
+    build_agent_mcp,
     call_tool,
     make_project,
     make_source_repo,
@@ -42,9 +43,16 @@ from tests.db.stage_b_support import (
     queue_for,
 )
 from tests.db.test_requests_api import _client
+from tests.mcp_agent_support import open_session
 
 TOKEN = "test-token-not-a-secret-agent-source"  # noqa: S105 - test fixture, not a real token
 MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+
+
+@pytest.fixture(autouse=True)
+def _local_app_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The real app takes a project's source from SBE_SOURCE_REPO only in the local environment (H5).
+    monkeypatch.setenv("APP_ENV", "local")
 
 
 def _unique_config() -> dict[str, str]:
@@ -58,7 +66,8 @@ def _sessions_of(engine: Engine, holder: str) -> list[dict[str, Any]]:
         rows = conn.execute(
             select(agent_sessions.c.source, agent_sessions.c.execution_mode)
             .select_from(agent_sessions.join(agents, agents.c.id == agent_sessions.c.agent_id))
-            .where(agents.c.name == holder)
+            # claim sessions only: the agent's own credential session (E23-1) is left out
+            .where(agents.c.name == holder, agent_sessions.c.credential_digest.is_(None))
         ).all()
     return [{"source": row.source, "execution_mode": row.execution_mode} for row in rows]
 
@@ -69,7 +78,7 @@ def _create_request(app_engine: Engine, tmp_path: Path, project: dict[str, Any],
     queue = queue_for(
         app_engine, tmp_path / "work", make_source_repo(tmp_path / uid()), frozenset({project["slug"]}), clock
     )
-    mcp = build_mcp(queue, ActivityLog(tmp_path / "work"), app_engine)
+    mcp = build_agent_mcp(queue, ActivityLog(tmp_path / "work"), app_engine)
     created = call_tool(
         mcp,
         "create_request_from_cursor",
@@ -117,7 +126,11 @@ def _rpc(client: TestClient, body: dict[str, Any], headers: dict[str, str] | Non
     return payload
 
 
-def _claim_over_http(client: TestClient, request_code: str, holder: str, headers: dict[str, str] | None) -> None:
+def _claim_over_http(
+    engine: Engine, slug: str, client: TestClient, request_code: str, holder: str, headers: dict[str, str] | None
+) -> None:
+    source = SIMULATED_SOURCE if (headers or {}).get(SOURCE_HEADER) == SIMULATED_SOURCE else "cursor_manual"
+    headers = {**(headers or {}), SESSION_HEADER: open_session(engine, slug, holder, source)}
     _rpc(
         client,
         {
@@ -143,7 +156,7 @@ def _claim_over_http(client: TestClient, request_code: str, holder: str, headers
         headers,
     )["result"]
     assert result.get("isError") is False, result
-    assert "lease_token" in json.dumps(result)  # the claim happened; the token itself is not checked here
+    assert "lease_expires_at" in json.dumps(result) and "lease_token" not in json.dumps(result)
 
 
 def test_the_in_process_claim_stores_the_manual_cursor_source(app_engine: Engine, tmp_path: Path) -> None:
@@ -154,7 +167,7 @@ def test_the_in_process_claim_stores_the_manual_cursor_source(app_engine: Engine
     queue = queue_for(
         app_engine, tmp_path / "work2", make_source_repo(tmp_path / uid()), frozenset({project["slug"]}), Clock()
     )
-    mcp = build_mcp(queue, ActivityLog(tmp_path / "work2"), app_engine)
+    mcp = build_agent_mcp(queue, ActivityLog(tmp_path / "work2"), app_engine)
 
     call_tool(mcp, "claim_request", request_id=code, holder=holder)
 
@@ -175,9 +188,11 @@ def test_the_claim_over_mcp_http_stores_the_declared_source_and_nothing_else(
     other_code = _create_request(app_engine, tmp_path, project, target)
 
     with _mcp_http_client(app_engine, tmp_path, project) as client:
-        _claim_over_http(client, simulated_code, simulated_holder, {SOURCE_HEADER: SIMULATED_SOURCE})
-        _claim_over_http(client, manual_code, manual_holder, None)
-        _claim_over_http(client, other_code, other_holder, {SOURCE_HEADER: "dashboard"})
+        _claim_over_http(
+            app_engine, project["slug"], client, simulated_code, simulated_holder, {SOURCE_HEADER: SIMULATED_SOURCE}
+        )
+        _claim_over_http(app_engine, project["slug"], client, manual_code, manual_holder, None)
+        _claim_over_http(app_engine, project["slug"], client, other_code, other_holder, {SOURCE_HEADER: "dashboard"})
 
     assert _sessions_of(app_engine, simulated_holder) == [{"source": "simulated_agent", "execution_mode": "manual_ide"}]
     assert _sessions_of(app_engine, manual_holder) == [{"source": "cursor_manual", "execution_mode": "manual_ide"}]
@@ -194,8 +209,10 @@ def test_the_agents_api_shows_the_stored_source_for_each_session(app_engine: Eng
     simulated_holder = f"sim-{uid()}"
     manual_holder = f"cursor-{uid()}"
     with _mcp_http_client(app_engine, tmp_path, project) as client:
-        _claim_over_http(client, simulated_code, simulated_holder, {SOURCE_HEADER: SIMULATED_SOURCE})
-        _claim_over_http(client, manual_code, manual_holder, None)
+        _claim_over_http(
+            app_engine, project["slug"], client, simulated_code, simulated_holder, {SOURCE_HEADER: SIMULATED_SOURCE}
+        )
+        _claim_over_http(app_engine, project["slug"], client, manual_code, manual_holder, None)
 
     reader = make_user(app_engine, project, role="requester")
     with _client(tmp_path, app_engine, reader["login"]) as api:
@@ -203,7 +220,8 @@ def test_the_agents_api_shows_the_stored_source_for_each_session(app_engine: Eng
 
     assert response.status_code == 200, response.text
     by_name = {row["name"]: row["source"] for row in response.json()}
-    assert by_name == {simulated_holder: "simulated_agent", manual_holder: "cursor_manual"}
+    # "creator" holds a session too: it needed one to create the requests (E23-1).
+    assert by_name == {simulated_holder: "simulated_agent", manual_holder: "cursor_manual", "creator": "cursor_manual"}
 
 
 def test_the_create_path_registers_the_agent_name_without_a_session(app_engine: Engine, tmp_path: Path) -> None:
@@ -213,7 +231,7 @@ def test_the_create_path_registers_the_agent_name_without_a_session(app_engine: 
     queue = queue_for(
         app_engine, tmp_path / "work3", make_source_repo(tmp_path / uid()), frozenset({project["slug"]}), Clock()
     )
-    mcp = build_mcp(queue, ActivityLog(tmp_path / "work3"), app_engine)
+    mcp = build_agent_mcp(queue, ActivityLog(tmp_path / "work3"), app_engine)
 
     call_tool(
         mcp,

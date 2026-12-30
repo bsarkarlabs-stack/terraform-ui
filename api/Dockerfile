@@ -20,8 +20,14 @@ RUN apt-get update \
  && git config --system --add safe.directory /srv/source/.git
 
 # Non-root runtime user. The work folder is where disposable clones live (bind-mounted by compose).
-RUN groupadd --system app && useradd --system --gid app --home /srv/api app \
- && mkdir -p /var/lib/sbe/work && chown app:app /var/lib/sbe/work
+# The ids are build arguments so a Linux host can match its own user for the ./work bind mount. Root is refused.
+ARG APP_UID=10001
+ARG APP_GID=10001
+RUN test "$APP_UID" -ne 0 && test "$APP_GID" -ne 0 \
+ && groupadd --non-unique --gid "$APP_GID" app \
+ && useradd --non-unique --no-log-init --uid "$APP_UID" --gid "$APP_GID" --home-dir /srv/api --no-create-home app \
+ && mkdir -p /var/lib/sbe/work /var/lib/sbe/work-platform \
+ && chown app:app /var/lib/sbe/work /var/lib/sbe/work-platform
 
 COPY app ./app
 COPY migrations ./migrations

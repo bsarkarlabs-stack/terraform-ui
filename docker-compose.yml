@@ -6,7 +6,9 @@
 #
 # Only web and api are reachable from the host, and only on 127.0.0.1.
 # Secrets come from .env (git-ignored). Copy .env.example to .env and set real local values.
-# Local test stage: every app service runs as root. Hardening is deferred to production (owner instruction).
+# migrate, api and web run as the non-root user of their image. Only the one-off `tests` service runs as root.
+# Before the first start: scripts/make-mock-source.sh and `mkdir -p work/_validation`.
+# Linux hosts: export SBE_APP_UID=$(id -u) SBE_APP_GID=$(id -g) before building, so the api user can write ./work.
 name: sbe-platform
 
 services:
@@ -33,8 +35,9 @@ services:
   migrate:
     build:
       context: ./api
-    # Local test stage: run as root so the stack needs no permission fixes. Security hardening comes at production.
-    user: root
+      args: &api-user
+        APP_UID: ${SBE_APP_UID:-10001}
+        APP_GID: ${SBE_APP_GID:-10001}
     restart: "no"
     depends_on:
       db:
@@ -48,8 +51,7 @@ services:
   api:
     build:
       context: ./api
-    # Local test stage: run as root (see migrate). Hardening is deferred to production.
-    user: root
+      args: *api-user
     restart: unless-stopped
     depends_on:
       db:
@@ -73,15 +75,41 @@ services:
       - ./work:/var/lib/sbe/work
       # Local MOCK Terraform source, read-only. Built by scripts/make-mock-source.sh.
       - ./.mock-source:/srv/source:ro
+      # Platform state (workspace bindings) kept across api container recreates. The image creates this folder owned by
+      # the api user, so a fresh named volume starts writable by it.
+      - platform-state:/var/lib/sbe/work-platform
     ports:
       # Host port is 8000 for the laptop stack; the acceptance driver sets API_HOST_PORT=18000.
       - "127.0.0.1:${API_HOST_PORT:-8000}:8000"
 
+  # Offline Terraform validator (D-020). The api writes job folders under work/_validation; this worker reads them and
+  # writes the result files. No network, no environment or credentials, no Docker socket. It sees only that folder,
+  # never ./work (request clones and diffs). The flags match validator/run.sh.
+  validator:
+    build:
+      context: ./validator
+    entrypoint: ["/usr/local/bin/sbe-worker"]
+    # A small init reaps orphaned tool processes and passes the stop signal on; the worker then exits 0.
+    init: true
+    user: "10001:10001"
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 768m
+    memswap_limit: 768m
+    pids_limit: 256
+    tmpfs:
+      - /work:rw,size=32m,mode=1777
+      - /tmp:rw,size=64m,mode=1777
+    volumes:
+      - ./work/_validation:/jobs
+
   web:
     build:
       context: ./web
-    # Local test stage: run as root (see migrate). Hardening is deferred to production.
-    user: root
     restart: unless-stopped
     environment:
       # Server-side only: pages read the API over the compose network.
@@ -98,7 +126,8 @@ services:
     profiles: ["test"]
     build:
       context: ./api
-    user: root  # pip install of the dev requirements needs write access
+      dockerfile: Dockerfile.test
+    user: root  # reads the root-owned read-only mount
     depends_on:
       db:
         condition: service_healthy
@@ -106,9 +135,12 @@ services:
       APP_ENV: local
       TEST_OWNER_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/sbe_test
       TEST_APP_DATABASE_URL: postgresql+psycopg://sbe_app:${APP_DB_PASSWORD}@db:5432/sbe_test
+    # Tests read repository files (compose files, .cursor, web), so the whole repository is mounted, read-only.
+    working_dir: /srv/repo/api
     volumes:
-      - ./api:/srv/api
-    command: ["sh", "-c", "pip install -q -r requirements-dev.txt && pytest -q"]
+      - ./:/srv/repo:ro
+    command: ["pytest", "-q", "--tb=short", "-p", "no:cacheprovider"]
 
 volumes:
   db-data:
+  platform-state:

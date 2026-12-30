@@ -2,6 +2,7 @@
 
 // Connections by reference and member management forms (C3-1, C7-2, C7-4). Each one calls a server action.
 // The API checks every permission. These forms only show the result.
+import { fieldA11y } from "../lib/field-a11y";
 import { useState, type FormEvent } from "react";
 import { addAwsAccountAction, addMemberAction, addRepositoryAction, changeMemberRoleAction, removeMemberAction } from "@/lib/actions/manage";
 import { PROJECT_ROLES } from "@/lib/api/references";
@@ -36,24 +37,24 @@ export function AwsAccountForm({ slug }: { slug: string }) {
       <div className="form-grid">
         <div className="field">
           <label htmlFor="aa-label">Label</label>
-          <input id="aa-label" value={label} onChange={(e) => setLabel(e.target.value)} aria-invalid={!!fields.label} />
-          {fields.label && <div className="error">{fields.label}</div>}
+          <input id="aa-label" value={label} onChange={(e) => setLabel(e.target.value)} {...fieldA11y("aa-label", fields.label)} />
+          {fields.label && <div className="error" id="aa-label-error">{fields.label}</div>}
         </div>
         <div className="field">
           <label htmlFor="aa-env">Environment</label>
-          <select id="aa-env" value={environment} onChange={(e) => setEnvironment(e.target.value)}>
+          <select id="aa-env" {...fieldA11y("aa-env", fields.environment)} value={environment} onChange={(e) => setEnvironment(e.target.value)}>
             <option value="uat">UAT</option>
             <option value="staging">Staging</option>
             <option value="production">Production</option>
             <option value="other">Other</option>
           </select>
-          {fields.environment && <div className="error">{fields.environment}</div>}
+          {fields.environment && <div className="error" id="aa-env-error">{fields.environment}</div>}
         </div>
         <div className="field">
           <label htmlFor="aa-account">Account reference</label>
-          <input id="aa-account" value={accountRef} onChange={(e) => setAccountRef(e.target.value)} aria-invalid={!!fields.account_ref} />
-          <div className="hint">A name you choose, not the 12-digit account number.</div>
-          {fields.account_ref && <div className="error">{fields.account_ref}</div>}
+          <input id="aa-account" value={accountRef} onChange={(e) => setAccountRef(e.target.value)} {...fieldA11y("aa-account", fields.account_ref, "aa-account-hint")} />
+          <div className="hint" id="aa-account-hint">A name you choose, not the 12-digit account number.</div>
+          {fields.account_ref && <div className="error" id="aa-account-error">{fields.account_ref}</div>}
         </div>
         <div className="field">
           <label htmlFor="aa-role">Read role reference (optional)</label>
@@ -61,10 +62,9 @@ export function AwsAccountForm({ slug }: { slug: string }) {
             id="aa-role"
             value={readRoleRef}
             onChange={(e) => setReadRoleRef(e.target.value)}
-            aria-invalid={!!roleError}
-            aria-describedby={roleError ? "aa-role-error" : undefined}
+            {...fieldA11y("aa-role", roleError, "aa-role-hint")}
           />
-          <div className="hint">A name only, never an ARN.</div>
+          <div className="hint" id="aa-role-hint">A name only, never an ARN.</div>
           {roleError && (
             <div className="error" id="aa-role-error">
               {roleError}
@@ -105,18 +105,18 @@ export function RepositoryForm({ slug }: { slug: string }) {
       <div className="form-grid">
         <div className="field">
           <label htmlFor="rr-label">Label</label>
-          <input id="rr-label" value={label} onChange={(e) => setLabel(e.target.value)} aria-invalid={!!fields.label} />
-          {fields.label && <div className="error">{fields.label}</div>}
+          <input id="rr-label" value={label} onChange={(e) => setLabel(e.target.value)} {...fieldA11y("rr-label", fields.label)} />
+          {fields.label && <div className="error" id="rr-label-error">{fields.label}</div>}
         </div>
         <div className="field">
           <label htmlFor="rr-ref">Repository (owner/name)</label>
-          <input id="rr-ref" value={repoRef} onChange={(e) => setRepoRef(e.target.value)} aria-invalid={!!fields.repo_ref} />
-          {fields.repo_ref && <div className="error">{fields.repo_ref}</div>}
+          <input id="rr-ref" value={repoRef} onChange={(e) => setRepoRef(e.target.value)} {...fieldA11y("rr-ref", fields.repo_ref)} />
+          {fields.repo_ref && <div className="error" id="rr-ref-error">{fields.repo_ref}</div>}
         </div>
         <div className="field">
           <label htmlFor="rr-branch">Default branch</label>
-          <input id="rr-branch" value={branch} onChange={(e) => setBranch(e.target.value)} aria-invalid={!!fields.default_branch} />
-          {fields.default_branch && <div className="error">{fields.default_branch}</div>}
+          <input id="rr-branch" value={branch} onChange={(e) => setBranch(e.target.value)} {...fieldA11y("rr-branch", fields.default_branch)} />
+          {fields.default_branch && <div className="error" id="rr-branch-error">{fields.default_branch}</div>}
         </div>
       </div>
       <p>
@@ -144,19 +144,19 @@ export function MemberAddForm({ slug }: { slug: string }) {
       <div className="form-grid">
         <div className="field">
           <label htmlFor="am-login">Existing user login</label>
-          <input id="am-login" value={login} onChange={(e) => setLogin(e.target.value)} aria-invalid={!!fields.login} />
-          {fields.login && <div className="error">{fields.login}</div>}
+          <input id="am-login" value={login} onChange={(e) => setLogin(e.target.value)} {...fieldA11y("am-login", fields.login)} />
+          {fields.login && <div className="error" id="am-login-error">{fields.login}</div>}
         </div>
         <div className="field">
           <label htmlFor="am-role">Project role</label>
-          <select id="am-role" value={role} onChange={(e) => setRole(e.target.value)}>
+          <select id="am-role" {...fieldA11y("am-role", fields.role)} value={role} onChange={(e) => setRole(e.target.value)}>
             {PROJECT_ROLES.map((r) => (
               <option key={r} value={r}>
                 {r}
               </option>
             ))}
           </select>
-          {fields.role && <div className="error">{fields.role}</div>}
+          {fields.role && <div className="error" id="am-role-error">{fields.role}</div>}
         </div>
       </div>
       <p>

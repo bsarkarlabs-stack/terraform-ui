@@ -43,7 +43,7 @@ def test_T_C15_dashboard_request_submits_a_diff_to_code_ready(api: ApiClient, ag
     assert _history_states(detail) == ["Pending", "Claimed", "CodeReady"]
 
     with pytest.raises(McpToolError):
-        agent.call("update_request_status", request_id=code, lease_token=agent.tokens[code], target_state="Completed")
+        agent.call("update_request_status", request_id=code, target_state="Completed")
 
 
 def test_T_C15_dashboard_request_can_be_failed_by_the_agent(api: ApiClient, agent: SimulatedAgent) -> None:

@@ -5,12 +5,25 @@
 // Assertions that need developer-02's API fields are written as test.fixme with the field named in the title:
 //   busy and active_request_code on GET /agents, last_attempt_failed on GET /agents, and the progress list on
 //   GET /requests/{code}. Enable each one when its field is on the branch under test. No test here is skipped silently.
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { PROJECT, createDashboardRequest, expectIdentity, newSummary, simulatedAgent } from "./support";
 
 const AGENT = "e2e-sim-agent"; // the simulated agent's name (api/tests/e2e/client.py HOLDER)
 const AGENTS_REGION = "Cursor agents for this project";
-const INTEGRATIONS_REGION = "Agents in this project";
+const INTEGRATIONS_REGION = "Active agent sessions";
+const SIMULATED_BADGE = "Simulated agent (test client)";
+const STATUS_BADGE = /^(Connected|Busy)$/;
+
+// GET /agents lists one row per live session, so the same simulated-agent name can appear more than once.
+// The current row is the simulated session that holds the request this test just claimed.
+function currentSimulatedAgentRow(page: Page, region: string, code: string) {
+  return page
+    .getByRole("region", { name: region })
+    .getByRole("row")
+    .filter({ hasText: AGENT })
+    .filter({ hasText: SIMULATED_BADGE })
+    .filter({ hasText: code });
+}
 
 test("T-E20-01: the project page lists the simulated agent as Manual IDE, with a connection state", async ({
   page,
@@ -23,12 +36,13 @@ test("T-E20-01: the project page lists the simulated agent as Manual IDE, with a
   expect(simulatedAgent(["claim", code]).state).toBe("Claimed");
 
   await page.goto(`/projects/${PROJECT}`);
-  const row = page.getByRole("region", { name: AGENTS_REGION }).getByRole("row").filter({ hasText: AGENT });
+  const row = currentSimulatedAgentRow(page, AGENTS_REGION, code);
   await expect(row).toContainText("Manual IDE", { timeout: 15_000 });
   await expect(row, "the stored value must not be shown").not.toContainText("manual_ide");
   // While the agent holds the lease, Busy is correct. Connected is also accepted here, because the agents list
   // does not carry busy yet. The exact value is asserted in T-E20-02 once it lands.
-  await expect(row.locator(".badge")).toHaveText(/^(Connected|Busy)$/);
+  // The name cell also has the simulated-agent badge, so the status badge is the Connected|Busy one.
+  await expect(row.locator(".badge").filter({ hasText: STATUS_BADGE })).toHaveText(STATUS_BADGE);
 });
 
 test.fixme(
@@ -80,10 +94,10 @@ test("T-E20-05: the integrations page shows the Manual IDE label and says backgr
   simulatedAgent(["claim", code]);
 
   await page.goto(`/integrations?project=${PROJECT}`);
-  const region = page.getByRole("region", { name: INTEGRATIONS_REGION });
-  await expect(region.getByRole("row").filter({ hasText: AGENT })).toContainText("Manual IDE", { timeout: 15_000 });
+  const row = currentSimulatedAgentRow(page, INTEGRATIONS_REGION, code);
+  await expect(row).toContainText("Manual IDE", { timeout: 15_000 });
   await expect(page.getByRole("main"), "the stored value must not be shown").not.toContainText("manual_ide");
-  await expect(page.getByText("Background Not Configured")).toBeVisible();
+  await expect(page.getByText("Background execution: not configured.")).toBeVisible();
 });
 
 test("T-E20-06: the project page says background execution is not configured", async ({ page, request }) => {

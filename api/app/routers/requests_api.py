@@ -188,7 +188,7 @@ def create(
     except ModifyReferenceError as refused:
         # Foreign-project and unknown items share the not_found code and message, so they cannot be told apart.
         # An item without an observed run is a conflict (409), never a server error.
-        status = {"not_found": 404, "no_observed_run": 409}.get(refused.code, 400)
+        status = {"not_found": 404, "no_observed_run": 409, "stale_source": 409}.get(refused.code, 400)
         raise HTTPException(status_code=status, detail=str(refused)) from refused
     # The audit row of a refusal is committed above; only the answer is decided here.
     if outcome == "not_found":

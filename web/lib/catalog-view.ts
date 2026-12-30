@@ -9,6 +9,7 @@ export const STATE_LABEL: Record<CatalogState, string> = {
 // The subnet type already has a reviewed page with live validation, so it keeps that page.
 export function catalogHref(resourceType: string, state: CatalogState): string | null {
   if (state !== "enabled") return null;
+  if (resourceType === "aws_security_group") return "/catalog/security-group";
   return resourceType === "aws_subnet" ? "/catalog/subnet" : `/catalog/${resourceType}`;
 }
 

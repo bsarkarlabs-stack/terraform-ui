@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import ntpath
 import os
 import re
 import secrets
@@ -91,10 +92,19 @@ def run_or_fail(args: list[str], *, identity: str | None = None, stdin: bytes | 
     return done.stdout
 
 
+# One pass of the health wait: at most the 3 s urlopen timeout plus the 1 s sleep. A pass longer than the threshold
+# means the host was suspended (Modern Standby); time.monotonic() keeps counting during that time on Windows.
+HEALTH_PASS_SECONDS = 4
+SUSPENDED_PASS_SECONDS = 15
+
+
 def wait_api_health(timeout_seconds: int = 180) -> None:
-    deadline = time.monotonic() + timeout_seconds
+    """Wait for /health. The budget counts awake time only: a detected host suspension extends the deadline."""
+    now = time.monotonic()
+    deadline = now + timeout_seconds
+    suspended = 0.0
     last = "no response"
-    while time.monotonic() < deadline:
+    while now < deadline:
         try:
             with urllib.request.urlopen(API_HEALTH_URL, timeout=3) as response:  # noqa: S310 - local URL
                 if response.status == 200:
@@ -103,7 +113,14 @@ def wait_api_health(timeout_seconds: int = 180) -> None:
         except OSError as exc:
             last = type(exc).__name__
         time.sleep(1)
-    raise SystemExit(f"API did not become healthy within {timeout_seconds} s ({last})")
+        started, now = now, time.monotonic()
+        if now - started > SUSPENDED_PASS_SECONDS:
+            excess = now - started - HEALTH_PASS_SECONDS
+            suspended += excess
+            deadline += excess
+            sys.stderr.write(f"API health wait: host suspended for about {excess:.0f} s, deadline extended\n")
+    note = f"; host suspended for about {suspended:.0f} s, not counted" if suspended else ""
+    raise SystemExit(f"API did not become healthy within {timeout_seconds} s ({last}{note})")
 
 
 def psql(sql: bytes, extra: list[str] | None = None) -> bytes:
@@ -205,12 +222,21 @@ def _load_e2e_sql(command: str, sql_path: Path) -> None:
 
 
 def expected_api_mounts(work: Path | None = None) -> dict[str, Path]:
-    """The host folders this worktree expects the API container to mount (work/ and .mock-source/)."""
-    return {API_WORK_DEST: work or REPO_ROOT / "work", API_SOURCE_DEST: REPO_ROOT / ".mock-source"}
+    """The host folders this worktree expects the API container to mount (work-e2e/ and .mock-source/)."""
+    return {API_WORK_DEST: work or REPO_ROOT / "work-e2e", API_SOURCE_DEST: REPO_ROOT / ".mock-source"}
+
+
+# Docker Desktop on Windows may report the bind source D:\x as /run/desktop/mnt/host/d/x. Only this form is translated.
+DOCKER_DESKTOP_SOURCE = re.compile(r"/run/desktop/mnt/host/([A-Za-z])/(.+)")
 
 
 def _same_host_path(actual: str, expected: Path) -> bool:
-    return os.path.normcase(os.path.normpath(actual)) == os.path.normcase(os.path.normpath(str(expected)))
+    """The whole path must be equal, drive letter included. A translated source is compared by Windows path rules."""
+    translated = DOCKER_DESKTOP_SOURCE.fullmatch(actual)
+    if translated:
+        actual = f"{translated[1]}:\\{translated[2]}"
+    rules = ntpath if translated else os.path
+    return rules.normcase(rules.normpath(actual)) == rules.normcase(rules.normpath(str(expected)))
 
 
 def mount_mismatches(mounts: list[dict[str, str]], expected: dict[str, Path]) -> list[str]:
@@ -242,7 +268,7 @@ def api_container_mounts() -> list[dict[str, str]]:
 
 
 def check_api_mounts(work: Path | None = None) -> None:
-    """Refuse when the running API mounts work/ or .mock-source from another worktree (the stack is not this one)."""
+    """Refuse when the running API mounts work-e2e/ or .mock-source from another worktree (not this stack)."""
     problems = mount_mismatches(api_container_mounts(), expected_api_mounts(work))
     if problems:
         detail = "; ".join(problems)

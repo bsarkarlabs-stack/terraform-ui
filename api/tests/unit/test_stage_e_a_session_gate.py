@@ -2,7 +2,7 @@
 real-Cursor placeholders. No database, no network, no real credential.
 
 - E.1 (T-E1-01, T-E1-02, E1-3): the shared bearer token is checked before any tool runs; a refused call leaves a
-  log line without the token. T-E1-02 documents the gap: no tool checks a per-agent session credential yet (E1-2).
+  log line without the token. T-E1-02: every tool also needs a per-agent session credential (E1-2).
 - E.10 (E10-1): the `simulated` and `cursor_real` markers are registered, and `cursor_real` is deselected by default.
 - E.11 (E11-1 to E11-4, T-E-real-01 to 03): need the owner's Cursor setup. Marked `cursor_real` and skipped.
 """
@@ -73,11 +73,9 @@ def test_t_e1_01_the_correct_token_reaches_the_tool_list(tmp_path: Path) -> None
     assert {"list_pending_requests", "claim_request", "submit_code_diff"} <= names
 
 
-@pytest.mark.xfail(strict=True, reason="E.1 not implemented")
 def test_t_e1_02_every_tool_needs_a_session_credential_not_only_the_shared_token(tmp_path: Path) -> None:
-    """T-E1-02 (gap, E1-2). Each agent should also present a valid session credential, and the credential of
-    project A must be refused on project B (audited). Today the shared bearer token alone is enough: the tools take
-    no session credential and check none. So a call with only the shared token must be refused, and it is not.
+    """T-E1-02 (E1-2). Each agent must present a valid session credential. A call with only the shared bearer
+    token is refused. The credential travels in the x-sbe-agent-session header, never as a tool argument.
     The cross-project refusal of a session credential is covered at the service level by the E.12 tests (T-E12-02).
     """
     with TestClient(create_app(_settings(tmp_path)), base_url=LOCAL_BASE) as client:

@@ -52,6 +52,22 @@ def _clone(tmp_path: Path, files: dict[str, str]) -> tuple[Workspaces, Path]:
     return workspaces, workspaces.root / REQUEST_ID
 
 
+@pytest.fixture
+def staged(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """What the platform-owned index holds after each `git add`. That index is temporary, so it is read in place."""
+    seen: list[str] = []
+    real = workspace_module._run_git
+
+    def spy(args: list[str], cwd: Path | None = None) -> str:
+        output = real(args, cwd)
+        if args[0] == "add":
+            seen.append(real(["diff", "--cached", "--name-only"], cwd))
+        return output
+
+    monkeypatch.setattr(workspace_module, "_run_git", spy)
+    return seen
+
+
 def _refusal_text(paths: list[str]) -> str:
     return (
         "Submission refused: a changed file has a secret-like name and cannot be submitted: "
@@ -59,7 +75,7 @@ def _refusal_text(paths: list[str]) -> str:
     )
 
 
-def test_unchanged_secret_named_files_are_never_staged_or_stored(tmp_path: Path) -> None:
+def test_unchanged_secret_named_files_are_never_staged_or_stored(tmp_path: Path, staged: list[str]) -> None:
     workspaces, clone = _clone(tmp_path, MOCK_SOURCE)
     (clone / "main.tf").write_text('resource "aws_subnet" "a" {}\n', encoding="utf-8")
 
@@ -67,7 +83,7 @@ def test_unchanged_secret_named_files_are_never_staged_or_stored(tmp_path: Path)
     reference = workspaces.save_diff(REQUEST_ID, patch)
 
     assert files == ("main.tf",)
-    assert _git(clone, "diff", "--cached", "--name-only") == "main.tf\n"  # the index holds only the .tf change
+    assert staged == ["main.tf\n"]  # the index holds only the .tf change
     for secret_name in (".env", "terraform.tfstate", "keys/server.pem"):
         assert secret_name not in patch
     assert MOCK_VALUE not in patch
@@ -96,7 +112,7 @@ def test_unchanged_secret_named_files_are_never_staged_or_stored(tmp_path: Path)
     ],
 )
 def test_agent_created_secret_named_file_refuses_the_submission_and_names_only_the_path(
-    tmp_path: Path, secret_name: str
+    tmp_path: Path, secret_name: str, staged: list[str]
 ) -> None:
     workspaces, clone = _clone(tmp_path, {"main.tf": "# MOCK\n"})
     (clone / "main.tf").write_text('resource "aws_subnet" "a" {}\n', encoding="utf-8")
@@ -108,7 +124,7 @@ def test_agent_created_secret_named_file_refuses_the_submission_and_names_only_t
 
     assert str(refused.value) == _refusal_text([secret_name])  # the path, and nothing else
     assert MOCK_VALUE not in str(refused.value)
-    assert _git(clone, "diff", "--cached", "--name-only") == ""  # nothing staged
+    assert staged == []  # refused before anything is staged
     assert not (workspaces.root / "_diffs").exists()
 
 
@@ -157,7 +173,7 @@ def test_ordinary_terraform_names_are_not_treated_as_secrets(tmp_path: Path, nam
 
 
 def test_git_exclusion_alone_keeps_a_secret_file_out_of_the_index(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, staged: list[str]
 ) -> None:
     """The second layer: with the pre-check bypassed, git's own pathspec exclusion still keeps the file out."""
     workspaces, clone = _clone(tmp_path, {"main.tf": "# MOCK\n"})
@@ -171,4 +187,4 @@ def test_git_exclusion_alone_keeps_a_secret_file_out_of_the_index(
 
     assert files == ("main.tf",)
     assert MOCK_VALUE not in patch
-    assert _git(clone, "diff", "--cached", "--name-only") == "main.tf\n"
+    assert staged == ["main.tf\n"]

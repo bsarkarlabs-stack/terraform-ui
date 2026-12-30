@@ -19,13 +19,13 @@ from mcp.server.fastmcp.exceptions import ToolError
 from sqlalchemy import Engine, insert, select, update
 
 from app.db.schema import audit_events, projects, target_memberships, targets
-from app.mcp_server import build_mcp
 from app.services.activity import ActivityLog
 from app.services.request_queue import NOT_IN_SCOPE, RequestQueue
 from tests.db.helpers import uid
 from tests.db.stage_b_support import (
     GOOD_CONFIG,
     Clock,
+    build_agent_mcp,
     call_tool,
     make_project,
     make_source_repo,
@@ -34,8 +34,6 @@ from tests.db.stage_b_support import (
     queue_for,
 )
 
-# A lease token that is not the held one. It is a test value, not a credential.
-WRONG_LEASE_TOKEN = "wrong-lease-token-for-tests"  # noqa: S105
 CASES = ["hidden", "unknown", "inactive"]
 
 
@@ -46,7 +44,7 @@ def source(tmp_path: Path) -> Path:
 
 def _mcp(app_engine: Engine, tmp_path: Path, source: Path, slugs: list[str], clock: Clock) -> FastMCP:
     queue: RequestQueue = queue_for(app_engine, tmp_path / "work", source, frozenset(slugs), clock)
-    return build_mcp(queue, ActivityLog(tmp_path / "work"), app_engine)
+    return build_agent_mcp(queue, ActivityLog(tmp_path / "work"), app_engine)
 
 
 def _cursor_args(project_slug: str, target_key: str, key: str) -> dict[str, Any]:
@@ -79,10 +77,8 @@ def _restrict(engine: Engine, project: dict[str, Any], target: dict[str, Any], u
         )
 
 
-def _held_request(
-    app_engine: Engine, tmp_path: Path, source: Path, case: str, claimed: bool
-) -> tuple[FastMCP, str, str]:
-    """A request made on a visible target, then made hidden, inactive or left unknown. Returns (mcp, code, token).
+def _held_request(app_engine: Engine, tmp_path: Path, source: Path, case: str, claimed: bool) -> tuple[FastMCP, str]:
+    """A request made on a visible target, then made hidden, inactive or left unknown. Returns (mcp, code).
 
     With claimed=True the request is claimed first, so the agent holds a live lease when the target changes."""
     project = make_project(app_engine)
@@ -93,15 +89,14 @@ def _held_request(
     created = call_tool(
         mcp, "create_request_from_cursor", **_cursor_args(project["slug"], target["key"], f"m4-{uid()}-key")
     )
-    token = ""
     if claimed:
-        token = call_tool(mcp, "claim_request", request_id=created["code"], holder="cursor-owner")["lease_token"]
+        call_tool(mcp, "claim_request", request_id=created["code"], holder="cursor-owner")
     if case == "hidden":
         _restrict(app_engine, project, target, user)
     elif case == "inactive":
         _set_target_status(app_engine, project, target["key"], "disabled")
     code = created["code"] if case != "unknown" else f"REQ-unknown-{uid()}"
-    return mcp, code, token
+    return mcp, code
 
 
 def _denied_request_ids(engine: Engine) -> set[str]:
@@ -128,7 +123,7 @@ def test_m4_claim_request_hidden_unknown_and_inactive_get_one_answer(
     app_engine: Engine, tmp_path: Path, source: Path, case: str
 ) -> None:
     # A pending request whose target is hidden, inactive or gone must not be claimable.
-    mcp, code, _ = _held_request(app_engine, tmp_path, source, case, claimed=False)
+    mcp, code = _held_request(app_engine, tmp_path, source, case, claimed=False)
     with pytest.raises(ToolError) as refused:
         call_tool(mcp, "claim_request", request_id=code, holder="cursor-owner")
     _assert_one_refusal(app_engine, refused.value, code, case)
@@ -138,9 +133,9 @@ def test_m4_claim_request_hidden_unknown_and_inactive_get_one_answer(
 def test_m4_get_request_configuration_hidden_unknown_and_inactive_get_one_answer(
     app_engine: Engine, tmp_path: Path, source: Path, case: str
 ) -> None:
-    mcp, code, token = _held_request(app_engine, tmp_path, source, case, claimed=True)
+    mcp, code = _held_request(app_engine, tmp_path, source, case, claimed=True)
     with pytest.raises(ToolError) as refused:
-        call_tool(mcp, "get_request_configuration", request_id=code, lease_token=token)
+        call_tool(mcp, "get_request_configuration", request_id=code)
     _assert_one_refusal(app_engine, refused.value, code, case)
 
 
@@ -148,11 +143,11 @@ def test_m4_get_request_configuration_hidden_unknown_and_inactive_get_one_answer
 def test_m4_heartbeat_hidden_unknown_and_inactive_get_one_answer(
     app_engine: Engine, tmp_path: Path, source: Path, case: str
 ) -> None:
-    mcp, code, token = _held_request(app_engine, tmp_path, source, case, claimed=True)
-    # The held token and a wrong one: a wrong token must not reveal that the request exists ("does not match").
-    for lease_token in (token, WRONG_LEASE_TOKEN):
+    mcp, code = _held_request(app_engine, tmp_path, source, case, claimed=True)
+    # The holding session and another one: neither may learn that the request exists.
+    for agent in ("cursor-owner", "other-agent"):
         with pytest.raises(ToolError) as refused:
-            call_tool(mcp, "heartbeat", request_id=code, lease_token=lease_token)
+            call_tool(mcp, "heartbeat", agent=agent, request_id=code)
         _assert_one_refusal(app_engine, refused.value, code, case)
 
 
@@ -160,9 +155,9 @@ def test_m4_heartbeat_hidden_unknown_and_inactive_get_one_answer(
 def test_m4_report_progress_hidden_unknown_and_inactive_get_one_answer(
     app_engine: Engine, tmp_path: Path, source: Path, case: str
 ) -> None:
-    mcp, code, token = _held_request(app_engine, tmp_path, source, case, claimed=True)
+    mcp, code = _held_request(app_engine, tmp_path, source, case, claimed=True)
     with pytest.raises(ToolError) as refused:
-        call_tool(mcp, "report_progress", request_id=code, lease_token=token, message="Editing subnet.tf")
+        call_tool(mcp, "report_progress", request_id=code, message="Editing subnet.tf")
     _assert_one_refusal(app_engine, refused.value, code, case)
 
 
@@ -170,9 +165,9 @@ def test_m4_report_progress_hidden_unknown_and_inactive_get_one_answer(
 def test_m4_update_request_status_hidden_unknown_and_inactive_get_one_answer(
     app_engine: Engine, tmp_path: Path, source: Path, case: str
 ) -> None:
-    mcp, code, token = _held_request(app_engine, tmp_path, source, case, claimed=True)
+    mcp, code = _held_request(app_engine, tmp_path, source, case, claimed=True)
     with pytest.raises(ToolError) as refused:
-        call_tool(mcp, "update_request_status", request_id=code, lease_token=token, target_state="Failed")
+        call_tool(mcp, "update_request_status", request_id=code, target_state="Failed")
     _assert_one_refusal(app_engine, refused.value, code, case)
 
 
@@ -180,9 +175,9 @@ def test_m4_update_request_status_hidden_unknown_and_inactive_get_one_answer(
 def test_m4_submit_code_diff_hidden_unknown_and_inactive_get_one_answer(
     app_engine: Engine, tmp_path: Path, source: Path, case: str
 ) -> None:
-    mcp, code, token = _held_request(app_engine, tmp_path, source, case, claimed=True)
+    mcp, code = _held_request(app_engine, tmp_path, source, case, claimed=True)
     with pytest.raises(ToolError) as refused:
-        call_tool(mcp, "submit_code_diff", request_id=code, lease_token=token)
+        call_tool(mcp, "submit_code_diff", request_id=code)
     _assert_one_refusal(app_engine, refused.value, code, case)
 
 
@@ -190,9 +185,9 @@ def test_m4_submit_code_diff_hidden_unknown_and_inactive_get_one_answer(
 def test_m4_get_request_stack_directory_hidden_unknown_and_inactive_get_one_answer(
     app_engine: Engine, tmp_path: Path, source: Path, case: str
 ) -> None:
-    mcp, code, token = _held_request(app_engine, tmp_path, source, case, claimed=True)
+    mcp, code = _held_request(app_engine, tmp_path, source, case, claimed=True)
     with pytest.raises(ToolError) as refused:
-        call_tool(mcp, "get_request_stack_directory", request_id=code, lease_token=token)
+        call_tool(mcp, "get_request_stack_directory", request_id=code)
     _assert_one_refusal(app_engine, refused.value, code, case)
 
 
@@ -201,7 +196,7 @@ def test_m4_get_deployment_result_hidden_unknown_and_inactive_get_one_answer(
     app_engine: Engine, tmp_path: Path, source: Path, case: str
 ) -> None:
     # A visible request answers "not configured yet"; a hidden one must answer like an unknown one, not like that.
-    mcp, code, _ = _held_request(app_engine, tmp_path, source, case, claimed=False)
+    mcp, code = _held_request(app_engine, tmp_path, source, case, claimed=False)
     with pytest.raises(ToolError) as refused:
         call_tool(mcp, "get_deployment_result", request_id=code)
     _assert_one_refusal(app_engine, refused.value, code, case)

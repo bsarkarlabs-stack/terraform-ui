@@ -24,8 +24,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from sqlalchemy import Engine, select, text, update
 
 from app.db.schema import agent_enrollments, agent_sessions, audit_events, job_attempts, leases
-from app.domain.leases import LeaseError, digest
-from app.mcp_server import build_mcp
+from app.domain.leases import LeaseError
 from app.services.activity import ActivityLog
 from app.services.agent_enrollment import (
     ENROLLMENT_TTL,
@@ -38,6 +37,7 @@ from app.services.request_queue import RequestQueue
 from app.store.postgres_requests import PostgresRequestStore
 from tests.db.stage_b_support import (
     Clock,
+    build_agent_mcp,
     call_tool,
     make_project,
     make_source_repo,
@@ -56,7 +56,7 @@ def source(tmp_path: Path) -> Path:
 
 def _mcp(engine: Engine, tmp_path: Path, source: Path, slugs: list[str], clock: Clock) -> FastMCP:
     queue: RequestQueue = queue_for(engine, tmp_path / "work", source, frozenset(slugs), clock)
-    return build_mcp(queue, ActivityLog(tmp_path / "work"), engine, session_ttl=SESSION_TTL)
+    return build_agent_mcp(queue, ActivityLog(tmp_path / "work"), engine, session_ttl=SESSION_TTL)
 
 
 def _enroll(engine: Engine, project: dict[str, Any], user: dict[str, Any], now: datetime) -> str:
@@ -96,7 +96,7 @@ def _refusal_rows(engine: Engine, project_id: Any) -> list[str]:
 def _claim_with_session(
     mcp: FastMCP, engine: Engine, project: dict[str, Any], target: dict[str, Any]
 ) -> tuple[str, str]:
-    """Create a request through the MCP tools, claim it, and return (request code, lease token)."""
+    """Create a request through the MCP tools, claim it, and return (request code, lease token digest)."""
     created = call_tool(
         mcp,
         "create_request_from_cursor",
@@ -109,8 +109,21 @@ def _claim_with_session(
         configuration={"vpc_id": "vpc-mock-01", "cidr_block": "10.10.3.0/24", "availability_zone": "mock-az-a"},
         idempotency_key=f"e12-{project['slug']}",
     )
-    claimed = call_tool(mcp, "claim_request", request_id=created["code"], holder="cursor-owner")
-    return created["code"], claimed["lease_token"]
+    call_tool(mcp, "claim_request", request_id=created["code"], holder="cursor-owner")
+    return created["code"], _lease_digest(engine, created["code"])
+
+
+def _lease_digest(engine: Engine, code: str) -> str:
+    with engine.connect() as conn:
+        return str(
+            conn.execute(
+                text(
+                    "SELECT l.token_digest FROM leases l JOIN requests r ON r.id = l.request_id "
+                    "WHERE r.code = :c AND l.released_at IS NULL"
+                ),
+                {"c": code},
+            ).scalar_one()
+        )
 
 
 def _lease_session_id(engine: Engine, code: str) -> Any:
@@ -225,7 +238,7 @@ def test_t_e12_04_expired_session_refuses_its_lease_tools(app_engine: Engine, tm
     target = make_target(app_engine, project)
     clock = Clock()
     mcp = _mcp(app_engine, tmp_path, source, [project["slug"]], clock)
-    code, token = _claim_with_session(mcp, app_engine, project, target)
+    code, _ = _claim_with_session(mcp, app_engine, project, target)
 
     # The claim created a session with the configured lifetime.
     session_id = _lease_session_id(app_engine, code)
@@ -235,17 +248,17 @@ def test_t_e12_04_expired_session_refuses_its_lease_tools(app_engine: Engine, tm
         ).scalar_one()
     assert timedelta(hours=11, minutes=59) < expires_at - clock.now < timedelta(hours=12, minutes=1)
 
-    # Move the session past its expiry: the lease tools refuse the token.
+    # Move the claim session past its expiry: the lease is no longer active.
     with app_engine.begin() as conn:
         conn.execute(
             update(agent_sessions)
             .where(agent_sessions.c.id == session_id)
             .values(expires_at=clock.now - timedelta(minutes=1))
         )
-    with pytest.raises(ToolError, match="No active lease|expired"):
-        call_tool(mcp, "heartbeat", request_id=code, lease_token=token)
-    with pytest.raises(ToolError, match="No active lease|expired"):
-        call_tool(mcp, "report_progress", request_id=code, lease_token=token, message="still working")
+    with pytest.raises(ToolError, match="No active lease|expired|revoked"):
+        call_tool(mcp, "heartbeat", request_id=code)
+    with pytest.raises(ToolError, match="No active lease|expired|revoked"):
+        call_tool(mcp, "report_progress", request_id=code, message="still working")
 
 
 def test_t_e12_05_revoked_session_is_refused_and_its_lease_is_released(
@@ -256,7 +269,7 @@ def test_t_e12_05_revoked_session_is_refused_and_its_lease_is_released(
     admin = make_user(owner_engine, project, "admin")
     clock = Clock()
     mcp = _mcp(app_engine, tmp_path, source, [project["slug"]], clock)
-    code, token = _claim_with_session(mcp, app_engine, project, target)
+    code, _ = _claim_with_session(mcp, app_engine, project, target)
     session_id = _lease_session_id(app_engine, code)
 
     with app_engine.begin() as conn:
@@ -273,8 +286,8 @@ def test_t_e12_05_revoked_session_is_refused_and_its_lease_is_released(
         session = conn.execute(select(agent_sessions).where(agent_sessions.c.id == session_id)).one()
     assert session.status == "closed" and session.revoked_reason == "test revocation" and session.ended_at is not None
 
-    with pytest.raises(ToolError, match="No active lease|expired"):
-        call_tool(mcp, "heartbeat", request_id=code, lease_token=token)
+    with pytest.raises(ToolError, match="No active lease|expired|revoked"):
+        call_tool(mcp, "heartbeat", request_id=code)
 
     # The sweep releases the lease and the request goes back to Pending (existing recovery path).
     queue = queue_for(app_engine, tmp_path / "work", source, frozenset([project["slug"]]), clock)
@@ -324,7 +337,7 @@ def test_t_e12_05_revoking_another_projects_session_is_not_found(
 
 def _create_and_claim(
     mcp: FastMCP, project: dict[str, Any], target: dict[str, Any], number: int, holder: str
-) -> tuple[str, str]:
+) -> tuple[str]:
     """A second and third request for one agent, so the agent holds more than one claim session."""
     created = call_tool(
         mcp,
@@ -342,8 +355,8 @@ def _create_and_claim(
         },
         idempotency_key=f"m1-{project['slug']}-{number}",
     )
-    claimed = call_tool(mcp, "claim_request", request_id=created["code"], holder=holder)
-    return created["code"], claimed["lease_token"]
+    call_tool(mcp, "claim_request", request_id=created["code"], holder=holder)
+    return (created["code"],)
 
 
 def test_m1_revoked_agent_cannot_heartbeat_or_submit_and_all_its_leases_are_released(
@@ -356,8 +369,8 @@ def test_m1_revoked_agent_cannot_heartbeat_or_submit_and_all_its_leases_are_rele
     mcp = _mcp(app_engine, tmp_path, source, [project["slug"]], clock)
     enrolled = _register(mcp, project["slug"], _enroll(app_engine, project, admin, clock.now))
     # Two claims by the same agent name: each claim opens its own session row for that agent.
-    code_one, token_one = _create_and_claim(mcp, project, target, 1, "cursor-owner")
-    code_two, token_two = _create_and_claim(mcp, project, target, 2, "cursor-owner")
+    (code_one,) = _create_and_claim(mcp, project, target, 1, "cursor-owner")
+    (code_two,) = _create_and_claim(mcp, project, target, 2, "cursor-owner")
     claim_sessions = {_lease_session_id(app_engine, code_one), _lease_session_id(app_engine, code_two)}
     assert uuid.UUID(enrolled["session_id"]) not in claim_sessions
 
@@ -390,11 +403,11 @@ def test_m1_revoked_agent_cannot_heartbeat_or_submit_and_all_its_leases_are_rele
     assert all(row.released_at is not None and row.release_reason == "session_revoked" for row in lease_rows)
     assert attempt_statuses == ["released", "released"]
 
-    for code, token in ((code_one, token_one), (code_two, token_two)):
-        with pytest.raises(ToolError, match="No active lease|expired"):
-            call_tool(mcp, "heartbeat", request_id=code, lease_token=token)
-        with pytest.raises(ToolError, match="No active lease|expired"):
-            call_tool(mcp, "submit_code_diff", request_id=code, lease_token=token)
+    for code in (code_one, code_two):
+        with pytest.raises(ToolError, match="No active lease|expired|revoked"):
+            call_tool(mcp, "heartbeat", request_id=code)
+        with pytest.raises(ToolError, match="No active lease|expired|revoked"):
+            call_tool(mcp, "submit_code_diff", request_id=code)
 
     # A revoked agent cannot claim again under its name, even for a request that was released.
     with pytest.raises(ToolError, match="revoked"):
@@ -414,7 +427,7 @@ def test_m1_heartbeat_on_a_closed_session_is_refused_and_the_session_is_not_revi
     target = make_target(app_engine, project)
     clock = Clock()
     mcp = _mcp(app_engine, tmp_path, source, [project["slug"]], clock)
-    code, token = _claim_with_session(mcp, app_engine, project, target)
+    code, token_digest = _claim_with_session(mcp, app_engine, project, target)
     session_id = _lease_session_id(app_engine, code)
     # The state the old revocation left behind: the session is closed while its lease is still open.
     with app_engine.begin() as conn:
@@ -426,12 +439,12 @@ def test_m1_heartbeat_on_a_closed_session_is_refused_and_the_session_is_not_revi
 
     store = PostgresRequestStore(app_engine, clock=clock, session_ttl=SESSION_TTL)
     with pytest.raises(LeaseError, match="revoked"):
-        store.touch_session(code, digest(token))
+        store.touch_session(code, token_digest)
     with pytest.raises(LeaseError, match="revoked"):
-        store.append_event(code, "request.progress", "cursor-owner", {"message": "still working"}, digest(token))
+        store.append_event(code, "request.progress", "cursor-owner", {"message": "still working"}, token_digest)
     with app_engine.connect() as conn:
         status = conn.execute(select(agent_sessions.c.status).where(agent_sessions.c.id == session_id)).scalar_one()
     assert status == "closed"
 
-    with pytest.raises(ToolError, match="No active lease|expired"):
-        call_tool(mcp, "heartbeat", request_id=code, lease_token=token)
+    with pytest.raises(ToolError, match="No active lease|expired|revoked"):
+        call_tool(mcp, "heartbeat", request_id=code)

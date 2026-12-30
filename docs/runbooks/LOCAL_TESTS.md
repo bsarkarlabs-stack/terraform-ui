@@ -10,7 +10,8 @@ Use compose project names starting `sbe-aarav`. Do not touch other projects, con
 | API tests on PostgreSQL 16 | `docker compose -p sbe-aarav --profile test run --rm --build tests` |
 | Web unit, lint, types, build | in `web/`: `npm ci`, `npm test`, `npm run lint`, `npx tsc --noEmit`, `npm run build` |
 | Acceptance stack | `docker compose -p sbe-e2e... up -d --build` on free ports, see `api/tests/e2e/stack.py` |
-| Browser | in `web/`: `npx playwright test` against that stack (`E2E_BASE_URL`) |
+| Browser (mandatory, desktop) | in `web/`: `npx playwright test --project=desktop` against that stack (`E2E_BASE_URL`). Collect every desktop test. |
+| Browser (optional, out of scope) | `--project=mobile` and `--project=mobile-acceptance` (D-026). Not required for current-release acceptance. |
 
 Record command, SHA, counts, skips with reasons and exit code. A missing tool is a failed or pending check.
 

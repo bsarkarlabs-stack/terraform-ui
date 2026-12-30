@@ -1,4 +1,5 @@
 ﻿import Link from "next/link";
+import { ForbiddenState } from "@/components/ApiStates";
 import { ProjectSettingsForm } from "@/components/ProjectForms";
 import { ErrorState, PageHeader } from "@/components/ui";
 import { getProject } from "@/lib/api/projects";
@@ -17,6 +18,8 @@ export default async function ProjectSettingsPage({ params }: { params: Params }
     }
     return <ErrorState title="This project could not be loaded. Try again in a moment." />;
   }
+  // Every member can read the project, so a direct URL must check the role before it offers the form.
+  if (project.data.role !== "admin") return <ForbiddenState what="change the settings of this project" />;
   const slug = encodeURIComponent(project.data.slug);
 
   return (

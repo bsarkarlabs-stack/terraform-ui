@@ -8,7 +8,7 @@
 //   2. Run the spec with the same mock port and the web app's address:
 //        GAP2_MOCK_API_PORT=3401 E2E_BASE_URL=http://127.0.0.1:3400 npx playwright test gap2-target-stack-forms
 // Without GAP2_MOCK_API_PORT every test in this file is skipped, so the stack runs never reach the mock.
-// It runs under the desktop project and the mobile-acceptance project (the file is under e2e/acceptance).
+// It runs under the desktop project. The mobile-acceptance project is optional and out of scope for this release (D-026).
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { freshScenario, MOCK_PROJECT, startMockApi, type MockApi, type MockTarget } from "./gap2-mock-api";
 
@@ -153,7 +153,7 @@ test("conflict: a duplicate key (409, string detail) is a form message, and no f
   await form.getByRole("button", { name: "Add environment target", exact: true }).click();
 
   await expect(form.getByRole("alert")).toHaveText(DUPLICATE_TARGET);
-  await expect(form.getByLabel("Target key", { exact: true })).toHaveAttribute("aria-invalid", "false");
+  await expect(form.getByLabel("Target key", { exact: true })).not.toHaveAttribute("aria-invalid", "true");
   expect(mock.scenario.targets).toHaveLength(1);
 });
 

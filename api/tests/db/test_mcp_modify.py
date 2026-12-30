@@ -18,10 +18,17 @@ from sqlalchemy import Engine, func, select
 
 from app.db.inventory import request_inventory_refs
 from app.db.schema import requests
-from app.mcp_server import build_mcp
 from app.services.activity import ActivityLog
 from tests.db.helpers import uid
-from tests.db.stage_b_support import Clock, call_tool, make_project, make_source_repo, make_target, queue_for
+from tests.db.stage_b_support import (
+    Clock,
+    build_agent_mcp,
+    call_tool,
+    make_project,
+    make_source_repo,
+    make_target,
+    queue_for,
+)
 from tests.db.test_inventory_modify import _item
 
 MODIFY_CONFIG = {"resource_reference": "aws_subnet.app_a", "cidr_block": "10.10.4.0/24"}
@@ -30,7 +37,7 @@ MODIFY_CONFIG = {"resource_reference": "aws_subnet.app_a", "cidr_block": "10.10.
 def _mcp(engine: Engine, tmp_path: Path, slugs: list[str]) -> FastMCP:
     clock = Clock()
     queue = queue_for(engine, tmp_path / "work", make_source_repo(tmp_path), frozenset(slugs), clock)
-    return build_mcp(queue, ActivityLog(tmp_path / "work"), engine)
+    return build_agent_mcp(queue, ActivityLog(tmp_path / "work"), engine)
 
 
 def _modify(mcp: FastMCP, project: dict[str, Any], target: dict[str, Any], item_id: str | None) -> dict[str, Any]:

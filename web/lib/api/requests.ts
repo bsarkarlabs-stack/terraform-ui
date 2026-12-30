@@ -13,11 +13,23 @@ export function listRequests(slug: string, options: RequestListOptions = {}): Pr
   return apiGet<RequestOut[]>(`/api/v1/projects/${segment(slug)}/requests${query ? `?${query}` : ""}`);
 }
 
+// A code from the URL that cannot be a path segment names no request: not found, with no call.
+function isSegment(value: string): boolean {
+  try {
+    segment(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function getRequestDiff(slug: string, code: string): Promise<ApiResult<RequestDiffOut>> {
+  if (!isSegment(code)) return Promise.resolve({ ok: false, kind: "not_found" });
   return apiGet<RequestDiffOut>(`/api/v1/projects/${segment(slug)}/requests/${segment(code)}/diff`);
 }
 
 export function getRequest(slug: string, code: string): Promise<ApiResult<RequestDetailOut>> {
+  if (!isSegment(code)) return Promise.resolve({ ok: false, kind: "not_found" });
   return apiGet<RequestDetailOut>(`/api/v1/projects/${segment(slug)}/requests/${segment(code)}`);
 }
 

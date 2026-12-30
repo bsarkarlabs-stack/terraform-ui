@@ -102,5 +102,68 @@ def test_exposed_tools_are_exactly_the_reviewed_set(monkeypatch: pytest.MonkeyPa
             "create_request_from_cursor",
             "get_aws_inventory",
             "get_deployment_result",
+            # E.4, read-only and scoped (master 6.1, 6.2 context family): submit accepts changes only under the
+            # request's stack directory, so the agent has to be able to read it.
+            "get_project_stack_context",
+            "get_request_stack_directory",
         ]
     )
+    # T-E1-02 / E23-1: the session credential travels in x-sbe-agent-session, never as a tool argument.
+    credential_args = {"lease_token", "session_token", "credential", "token", "secret"}
+    offending = sorted(
+        f"{tool['name']}.{arg}"
+        for tool in response.json()["result"]["tools"]
+        for arg in tool.get("inputSchema", {}).get("properties", {})
+        if arg in credential_args
+    )
+    assert offending == []
+
+
+def test_t_e1_02_every_tool_call_needs_a_session_credential(monkeypatch: pytest.MonkeyPatch) -> None:
+    """T-E1-02: the shared bearer token alone is not enough. Each reviewed tool refuses a call with no session
+    header."""
+    monkeypatch.setenv("SBE_MCP_TOKEN", TOKEN)
+    headers = {
+        **MCP_HEADERS,
+        "Authorization": f"Bearer {TOKEN}",
+    }
+    calls = [
+        ("server_status", {}),
+        ("list_pending_requests", {}),
+        ("claim_request", {"request_id": "req-0101", "holder": "agent-a"}),
+        ("get_request_configuration", {"request_id": "req-0101"}),
+        ("heartbeat", {"request_id": "req-0101"}),
+        ("report_progress", {"request_id": "req-0101", "message": "Editing"}),
+        ("get_project_context", {"project_slug": "proj-demo"}),
+        (
+            "create_request_from_cursor",
+            {
+                "project_slug": "proj-demo",
+                "holder": "agent-a",
+                "target_key": "prod-east",
+                "operation": "create",
+                "resource_type": "aws_subnet",
+                "summary": "Session required",
+                "configuration": {"vpc_id": "vpc-mock-01"},
+                "idempotency_key": "e1-02-session",
+            },
+        ),
+        ("get_aws_inventory", {"project_slug": "proj-demo", "target_key": "prod-east"}),
+        ("get_deployment_result", {"request_id": "req-0101"}),
+        ("get_terraform_schema", {"resource_type": "aws_subnet"}),
+        ("update_request_status", {"request_id": "req-0101", "target_state": "Pending"}),
+        ("submit_code_diff", {"request_id": "req-0101"}),
+        ("get_project_stack_context", {"project_slug": "proj-demo"}),
+        ("get_request_stack_directory", {"request_id": "req-0101"}),
+        (
+            "register_agent",
+            {"project_slug": "proj-demo", "agent_name": "agent-a", "enrollment_code": "not-a-real-code"},
+        ),
+    ]
+    with TestClient(create_app(), base_url=LOCAL_BASE) as client:
+        for name, arguments in calls:
+            body = {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
+            response = client.post(MCP_URL, json=body, headers=headers)
+            assert response.status_code == 200, (name, response.text)
+            result = response.json()["result"]
+            assert result.get("isError") is True, (name, result)

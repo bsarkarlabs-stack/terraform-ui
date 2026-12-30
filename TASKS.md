@@ -39,7 +39,7 @@ Start at R01. The rows below assign responsibility. [Status](status.md) and evid
 | R06 | Aarav | Naina | R01 | Verify agents and skill resolution, assign one writer per path and establish the 20-minute alignment check | T-R06 |
 | A01 | Neha | Ritu | R03 | Review dashboard, project navigation, inventory, catalog, settings, requests, code and plan screens | T-A01 |
 | A02 | Ananya | Ritu | A01 | Restore complete EC2, subnet and security-group form paths and typed review screen | T-A02 |
-| A03 | Isha | Ritu | A02 | Verify desktop, mobile, keyboard navigation and target changes in all critical forms | T-A03 |
+| A03 | Isha | Ritu | A02 | Verify desktop layout, keyboard navigation and target changes in all critical forms. Mobile is optional and out of scope for this release (D-026) | T-A03 |
 | B01 | Arjun | Aman | R03,A01 | Review the full Alembic graph, restricted runtime grants and fresh installation | T-B01 |
 | B02 | Sana | Aman | B01 | Enforce local-only identity, project and target roles and default-deny behavior | T-B02 |
 | B03 | Rohan | Aman | B02 | Unify portal and Cursor requests, provenance, normalization and idempotent writes | T-B03 |

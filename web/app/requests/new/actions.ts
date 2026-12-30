@@ -6,7 +6,9 @@ import { createRequest } from "@/lib/api/requests";
 import { ITEM_NOT_AVAILABLE, createRequestBody, itemRefusalMessage } from "@/lib/change-payload";
 import { MODIFY_NEEDS_ITEM_MESSAGE, referenceMatches } from "@/lib/change-reference";
 import { fetchResourceForm } from "@/lib/catalog-api";
+import { summaryError } from "@/lib/network-submit";
 import { projectQuery } from "@/lib/project-session";
+import { REFUSED, refusalFor } from "@/lib/refusal";
 
 export type ChangeInput = {
   slug: string;
@@ -26,7 +28,6 @@ export type ChangeResult =
   | { ok: true; href: string }
   | { ok: false; message: string; fields: Record<string, string> };
 
-const SUMMARY_MAX = 200;
 const KEY_PATTERN = /^[A-Za-z0-9-]{8,64}$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -43,8 +44,8 @@ export async function submitChange(input: ChangeInput): Promise<ChangeResult> {
 
   const summary = input.summary.trim();
   const fields: Record<string, string> = {};
-  if (summary === "") fields.summary = "Enter a short summary.";
-  else if (summary.length > SUMMARY_MAX) fields.summary = `Keep the summary under ${SUMMARY_MAX} characters.`;
+  const summaryProblem = summaryError(summary);
+  if (summaryProblem) fields.summary = summaryProblem;
 
   // Only the fields the catalog form defines are sent. Anything else in the input is ignored.
   const form = await fetchResourceForm(input.resourceType);
@@ -104,6 +105,9 @@ export async function submitChange(input: ChangeInput): Promise<ChangeResult> {
   if (body === null) return fail(MODIFY_NEEDS_ITEM_MESSAGE, { resource_reference: MODIFY_NEEDS_ITEM_MESSAGE });
   const created = await createRequest(input.slug, body, input.idempotencyKey);
   if (!created.ok) {
+    // The API's own reason comes first (C01). The item and fallback texts apply when it gave none.
+    const refused = refusalFor(created);
+    if (refused) return fail(refused.message, refused.fields);
     // A refusal of the chosen item is shown as fixed text. Only the API's known refusal texts are shown verbatim.
     const itemMessage = existingItemId !== null ? itemRefusalMessage(created) : null;
     if (itemMessage) return fail(itemMessage, { existing_item_id: itemMessage });
@@ -112,9 +116,7 @@ export async function submitChange(input: ChangeInput): Promise<ChangeResult> {
         "This change is already open for this target, or this attempt was sent with different values. Change the values, or start again.",
       );
     }
-    if (created.kind === "invalid") {
-      return fail("The platform did not accept these values.", created.fields ?? {});
-    }
+    if (created.kind === "invalid") return fail(REFUSED);
     if (created.kind === "not_found") return fail("This project or target is not available to you.");
     if (created.kind === "forbidden") return fail("Your role in this project does not allow creating changes.");
     return fail("The change could not be sent. Try again in a moment.");

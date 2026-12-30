@@ -14,13 +14,16 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from mcp.server.lowlevel.server import request_ctx
 from sqlalchemy import Engine, insert, select
 
 from app.db.schema import audit_events, project_memberships, projects, target_memberships, targets
+from app.mcp_server import build_mcp
 from app.services.request_queue import RequestQueue
 from app.services.workspace import Workspaces
 from app.store.postgres_requests import PostgresRequestStore
 from tests.db.helpers import insert_user, uid
+from tests.mcp_agent_support import SESSION_TOOLS, credential_for, enter_request, with_agents
 
 TTL = timedelta(minutes=15)
 STACK_FILE = "stack/main.tf"
@@ -90,7 +93,11 @@ def make_target(
     restricted_to: list[tuple[dict[str, Any], str]] | None = None,
 ) -> dict[str, Any]:
     """A target. With restricted_to, only those users (with their target role) may use it."""
-    key = f"target-{uid()}"
+    token = uid()
+    # uid() is 12 hex digits. An all-decimal token is a 12-digit account ID, which create_request refuses.
+    if token.isdigit():
+        token = f"{token[:11]}a"
+    key = f"target-{token}"
     with engine.begin() as conn:
         target_id = conn.execute(
             insert(targets)
@@ -137,12 +144,28 @@ def audit_actions(engine: Engine, request_code: str) -> list[str]:
     return [row.action for row in rows]
 
 
-def call_tool(mcp: Any, name: str, **arguments: Any) -> Any:
+def call_tool(mcp: Any, name: str, *, agent: str | None = None, **arguments: Any) -> Any:
     """Call an MCP tool through the MCP tool interface and return its decoded JSON result.
 
-    Errors raised by the tool surface as mcp.server.fastmcp.exceptions.ToolError, as they would for Cursor."""
-    raw = asyncio.run(mcp.call_tool(name, arguments))
-    return _decode(raw)
+    Errors raised by the tool surface as mcp.server.fastmcp.exceptions.ToolError, as they would for Cursor.
+    A server built with build_agent_mcp also gets the calling agent's session credential (E23-1)."""
+    if name not in SESSION_TOOLS or not hasattr(mcp, "test_engine"):
+        return _decode(asyncio.run(mcp.call_tool(name, arguments)))
+    reset = enter_request(credential_for(mcp, name, arguments, agent))
+    try:
+        result = _decode(asyncio.run(mcp.call_tool(name, arguments)))
+    finally:
+        request_ctx.reset(reset)
+    if name == "register_agent":
+        key, credential = mcp.test_pending
+        mcp.test_sessions[key] = mcp.test_last = credential
+    if name == "claim_request":
+        mcp.test_claims[arguments["request_id"]] = agent or arguments["holder"]
+    return result
+
+
+def build_agent_mcp(queue: Any, activity: Any, engine: Engine, **kwargs: Any) -> Any:
+    return with_agents(build_mcp(queue, activity, engine, **kwargs), engine)
 
 
 def _decode(raw: Any) -> Any:

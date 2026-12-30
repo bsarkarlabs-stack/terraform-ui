@@ -27,7 +27,7 @@ Use [local setup](../../docs/runbooks/LOCAL_TESTS.md) and [fixture rules](../../
 |---|---|---|
 | T-A01 | Ritu | Exercise loading, empty, denied, unavailable, demo and error states. Inspect mock badges and prove no fake live success button. |
 | T-A02 | Ritu | Verify each reviewed field and conditional section. Submit synthetic valid and invalid inputs. Confirm a secret value cannot be echoed or submitted. |
-| T-A03 | Ritu | Render narrow and wide layouts, navigate without a mouse and change targets mid-edit. Confirm focus and reset behavior without hidden stale selections. |
+| T-A03 | Ritu | Render the desktop layout (1280 px), navigate without a mouse and change targets mid-edit. Confirm focus and reset behavior without hidden stale selections. Mobile/390 px is optional and out of scope for this release (D-026). |
 
 ## B · Backend and database
 
@@ -58,7 +58,7 @@ Use [local setup](../../docs/runbooks/LOCAL_TESTS.md) and [fixture rules](../../
 | T-D02 | Zoya | Accept verified source with unknown deployment and no resource ID. Deny invalid revision, inactive connection, tag-only match or stale address. AWS-only stays import-only. |
 | T-D03 | Ritu | Change VPC, subnet, AZ, image and account. Reject overlap, wrong architecture, wrong VPC or group. Verify stale selections clear and registry callers still work. |
 | T-D04 | Ritu | Drive inventory refresh and provider failures during navigation. Verify stale data labels, import-only treatment, shared security-group impact and no cross-project bleed. |
-| T-D05 | Naina | Verify T-D10-01/02/03 equivalents, mobile and access coverage with correct fixtures. Record D local decision separately from external discovery. |
+| T-D05 | Naina | Verify T-D10-01/02/03 equivalents, desktop and access coverage with correct fixtures. Record D local decision separately from external discovery. Mobile is optional (D-026). |
 
 ## E · Private Cursor integration
 
@@ -144,7 +144,7 @@ These old references identify intent, not proof that an old test still exists. V
 | S-4 / T-C7 | Outage, reconnect, replay and target isolation | T-B06, T-C02 |
 | S-5 / T-C8 and T-C9 | Correct requester and auditor identities | T-B02, T-C03 |
 | S-6 / T-D10-01 through 03 | Inventory, refresh and supported selectors | T-D01, T-D03, T-D04 |
-| S-7 | Independent evidence including accessibility and mobile | T-A03, T-C04, T-D05 |
+| S-7 | Independent evidence including desktop accessibility. Mobile is optional and out of scope for this release (D-026) | T-A03, T-C04, T-D05 |
 | S-8 | Aarav records distinct C and D decisions after Meera's independent checks | T-C04, T-D05 |
 
 S-4 here is the historical replay test. The decision S4 in the master is the configuration-only modify rule. Verify that separately with T-D02.
@@ -152,7 +152,7 @@ S-4 here is the historical replay test. The decision S4 in the master is the con
 ## Mandatory final checks
 
 - API static analysis and type checking, complete test collection and all local unit and integration cases, PostgreSQL 16 migrations, runtime-role denials, concurrency, restart and replay.
-- Web dependency resolution, lint, types, unit tests, production build and Playwright against a fresh stack with at least desktop and mobile layouts. Check keyboard, wrong project, unauthorized identities, target switches and reconnect.
+- Web dependency resolution, lint, types, unit tests, production build and Playwright `--project=desktop` against a fresh stack at 1280 px. Collect and run every applicable desktop test. Check keyboard, wrong project, unauthorized identities, target switches and reconnect. Mobile Playwright (`--project=mobile`, `--project=mobile-acceptance`, `@mobile`) is optional and out of scope for this release (D-026).
 - Both request origins. S4, three forms, new root proposal, import, mock approvals, simulated application, partial failure, offboarding and two-tenant denial. Confirm zero cloud traffic and no embedded client secrets.
 - Review the offline runner and its failure behavior, enforce real check-only validation on trusted controlled fixtures when the stage requires it. Test gating when prerequisites are unavailable. Preserve a separate real Cursor acceptance hold.
 - Check the staged file list, executable modes where required, secrets, package lock integrity, container boundaries, migration head, startup and health. Reproduce the exact candidate in a fresh local clone before any remote write.

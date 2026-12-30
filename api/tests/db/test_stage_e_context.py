@@ -21,12 +21,12 @@ from sqlalchemy import Engine, insert, update
 
 from app.db.schema import repository_connections, requests, stacks
 from app.domain.secret_check import secret_rules_in
-from app.mcp_server import build_mcp
 from app.services.activity import ActivityLog
 from app.services.request_queue import NOT_IN_SCOPE, RequestQueue
 from tests.db.helpers import uid
 from tests.db.stage_b_support import (
     Clock,
+    build_agent_mcp,
     call_tool,
     make_project,
     make_source_repo,
@@ -46,7 +46,7 @@ def source(tmp_path: Path) -> Path:
 
 def _mcp(app_engine: Engine, tmp_path: Path, source: Path, slugs: list[str], clock: Clock) -> FastMCP:
     queue: RequestQueue = queue_for(app_engine, tmp_path / "work", source, frozenset(slugs), clock)
-    return build_mcp(queue, ActivityLog(tmp_path / "work"), app_engine)
+    return build_agent_mcp(queue, ActivityLog(tmp_path / "work"), app_engine)
 
 
 def _stack(
@@ -100,8 +100,8 @@ def _claimed_request(mcp: FastMCP, project: dict[str, Any], target: dict[str, An
         configuration=dict(GOOD_CONFIG),
         idempotency_key=key,
     )
-    claimed = call_tool(mcp, "claim_request", request_id=created["code"], holder="cursor-owner")
-    return {"code": created["code"], "token": claimed["lease_token"]}
+    call_tool(mcp, "claim_request", request_id=created["code"], holder="cursor-owner")
+    return {"code": created["code"]}
 
 
 def _keys(value: Any) -> set[str]:
@@ -159,12 +159,11 @@ def test_T_E4_01_request_stack_directory_is_read_only_for_the_claim_holder(
     with app_engine.begin() as conn:
         conn.execute(update(requests).where(requests.c.code == request["code"]).values(stack_id=stack_id))
 
-    result = call_tool(mcp, "get_request_stack_directory", request_id=request["code"], lease_token=request["token"])
+    result = call_tool(mcp, "get_request_stack_directory", request_id=request["code"])
     assert result == {"request_id": request["code"], "target_key": target["key"], "stack_directory": "network"}
 
-    with pytest.raises(ToolError) as wrong_token:
-        call_tool(mcp, "get_request_stack_directory", request_id=request["code"], lease_token=f"wrong-{uid()}")
-    assert "wrong-" not in str(wrong_token.value)
+    with pytest.raises(ToolError, match="No active lease"):
+        call_tool(mcp, "get_request_stack_directory", agent="other-agent", request_id=request["code"])
 
 
 def test_T_E4_02_response_has_no_state_or_secret_values(app_engine: Engine, tmp_path: Path, source: Path) -> None:
@@ -185,7 +184,7 @@ def test_T_E4_02_response_has_no_state_or_secret_values(app_engine: Engine, tmp_
         conn.execute(update(requests).where(requests.c.code == request["code"]).values(stack_id=stack_id))
 
     context = call_tool(mcp, "get_project_stack_context", project_slug=project["slug"])
-    stack_view = call_tool(mcp, "get_request_stack_directory", request_id=request["code"], lease_token=request["token"])
+    stack_view = call_tool(mcp, "get_request_stack_directory", request_id=request["code"])
 
     for response in (context, stack_view):
         assert secret_rules_in(repr(response)) == ()

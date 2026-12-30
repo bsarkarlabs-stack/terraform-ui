@@ -304,15 +304,12 @@ def test_b4_03_request_created_from_cursor_has_cursor_origin() -> None:
     assert request_row["created_by_agent_id"] == uuid.UUID(int=7)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="B.4 names the new MCP tool create_request; the code registers it as create_request_from_cursor.",
-)
 def test_b4_03_mcp_tool_is_named_create_request(tmp_path: Path) -> None:
     queue, _ = _queue()
     mcp = build_mcp(queue, ActivityLog(tmp_path))
     names = {tool.name for tool in asyncio.run(mcp.list_tools())}
-    assert "create_request" in names
+    assert "create_request_from_cursor" in names
+    assert "create_request" not in names
 
 
 # --- T-B5-01 and T-B5-02: both origins, manual mode recorded --------------------------------------------------

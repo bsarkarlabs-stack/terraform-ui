@@ -1,19 +1,66 @@
 import Link from "next/link";
+import { ChoiceGate } from "@/components/ChoiceGate";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { ResourceRequestForm } from "@/components/ResourceRequestForm";
-import { fetchResourceForm } from "@/lib/catalog-api";
+import { ResourceRequestForm, type RequestContext } from "@/components/ResourceRequestForm";
+import { listSelector } from "@/lib/api/inventory";
+import { listTargets } from "@/lib/api/projects";
+import { fetchResourceForm, type ResourceForm as FormDefinition } from "@/lib/catalog-api";
+import { resolveProject } from "@/lib/project-session";
+import { selectorKindFor, type SelectorKind } from "@/lib/selector-fields";
+
+type SearchParams = Promise<{ project?: string; target?: string }>;
 
 // Data is read inside Suspense so Cache Components can prerender the shell (Next 16 rule).
-export default function ResourceFormPage({ params }: { params: Promise<{ type: string }> }) {
+export default function ResourceFormPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ type: string }>;
+  searchParams: SearchParams;
+}) {
   return (
     <Suspense fallback={<p>Loading the form definition…</p>}>
-      <ResourceForm params={params} />
+      <ResourceForm params={params} searchParams={searchParams} />
     </Suspense>
   );
 }
 
-async function ResourceForm({ params }: { params: Promise<{ type: string }> }) {
+// The project's targets and the selector values of the chosen one.
+async function requestContext(search: Awaited<SearchParams>, form: FormDefinition) {
+  const resolved = await resolveProject(search.project);
+  if (resolved.kind !== "ok") return null;
+  const slug = resolved.project.slug;
+  const targets = await listTargets(slug);
+  if (!targets.ok) return null;
+  const target = targets.data.find((t) => t.key === search.target) ?? targets.data[0];
+  if (!target) return null;
+  const kinds = [
+    ...new Set(form.fields.map((f) => selectorKindFor(f.name)).filter((k): k is SelectorKind => k !== null)),
+  ];
+  const selectors: RequestContext["selectors"] = {};
+  await Promise.all(
+    kinds.map(async (kind) => {
+      const result = await listSelector(slug, target.key, kind);
+      selectors[kind] = result.ok ? result.data.options : null;
+    }),
+  );
+  const context: RequestContext = {
+    slug,
+    targetKey: target.key,
+    targetLabel: `${target.label} (${target.environment})`,
+    selectors,
+  };
+  return { context, targets: targets.data };
+}
+
+async function ResourceForm({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ type: string }>;
+  searchParams: SearchParams;
+}) {
   const { type } = await params;
   const result = await fetchResourceForm(type);
 
@@ -31,20 +78,53 @@ async function ResourceForm({ params }: { params: Promise<{ type: string }> }) {
   }
 
   const form = result.data;
+  const request = await requestContext(await searchParams, form);
+  const body = (
+    <>
+      <div className="notice warn" role="note">
+        <strong>Temporary.</strong> The prompt builder below the form is a stopgap for testing with Cursor. It creates no
+        request.
+      </div>
+
+      {/* Keyed by target, so choices made for another target are dropped. */}
+      <ResourceRequestForm
+        key={request ? `${request.context.slug}:${request.context.targetKey}` : "none"}
+        form={form}
+        context={request?.context}
+      />
+    </>
+  );
+
   return (
     <>
       <h1>{form.resource_type}</h1>
       <p className="subtitle">
-        Generated from AWS provider {form.provider_version}. Creating a request from this form is not connected yet. Use{" "}
-        <Link href="/requests/new">New change</Link> to create one.
+        Generated from AWS provider {form.provider_version}. Fill in the form, review it and submit the request. You can
+        also use <Link href="/requests/new">New change</Link>.
       </p>
 
-      <div className="notice warn" role="note">
-        <strong>Temporary.</strong> The prompt builder below is a stopgap for testing with Cursor. It creates no request.
-        Requests are stored, and Cursor claims them through the queue, when you use New change. This form does not create a request yet.
-      </div>
-
-      <ResourceRequestForm form={form} />
+      {request ? (
+        <ChoiceGate
+          key={request.context.targetKey}
+          action={`/catalog/${form.resource_type}`}
+          formLabel="Choose target"
+          submitLabel="Show values for this target"
+          hidden={{ project: request.context.slug }}
+          choices={[
+            {
+              name: "target",
+              id: "target",
+              label: "Target",
+              value: request.context.targetKey,
+              options: request.targets.map((t) => ({ value: t.key, label: `${t.label} (${t.environment})` })),
+            },
+          ]}
+        >
+          {body}
+        </ChoiceGate>
+      ) : (
+        body
+      )}
 
       {form.unsupported_required.length > 0 && (
         <p>

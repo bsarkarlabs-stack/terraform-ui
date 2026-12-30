@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from app.domain.iac_static_checks import RULE_LOCK_FILE, ChangedFile, check_stack_files
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 API_DIR = REPO_ROOT / "api"
 
@@ -72,14 +74,16 @@ def test_content_security_policy_is_set_on_every_web_response() -> None:
     assert "Referrer-Policy" in config
 
 
-@pytest.mark.xfail(strict=True, reason="T-SI-17 not implemented")
 def test_lock_file_added_changed_or_deleted_in_a_cursor_diff_is_rejected() -> None:
-    from app.domain.trusted_sources import check_lock_file_diff  # SI-9.3, not built
+    stack = "stacks/app"
+    lock = f"{stack}/.terraform.lock.hcl"
+    added = check_stack_files(stack, [ChangedFile(lock, "# lock added\n")])
+    changed = check_stack_files(stack, [ChangedFile(lock, "# lock changed\n")])
+    deleted = check_stack_files(stack, [ChangedFile(lock, "")])
 
-    lock = "stacks/app/.terraform.lock.hcl"
-    assert check_lock_file_diff(added=(lock,), changed=(), deleted=()).refusals
-    assert check_lock_file_diff(added=(), changed=(lock,), deleted=()).refusals
-    assert check_lock_file_diff(added=(), changed=(), deleted=(lock,)).refusals
+    assert [finding.path for finding in added if finding.rule == RULE_LOCK_FILE] == [lock]
+    assert [finding.path for finding in changed if finding.rule == RULE_LOCK_FILE] == [lock]
+    assert [finding.path for finding in deleted if finding.rule == RULE_LOCK_FILE] == [lock]
 
 
 @pytest.mark.xfail(strict=True, reason="T-SI-18 not implemented")

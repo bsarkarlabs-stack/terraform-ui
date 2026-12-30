@@ -1,18 +1,11 @@
 // Helpers for the change request list page (app/requests/page.tsx). They live here, not in the page file, because
 // a Next.js page may export only its page component and the route config names (Next 16 build rule).
 
+import { REQUEST_STATES } from "./request-view";
+
 export const PAGE_SIZE = 25;
 
-export const REQUEST_STATE_OPTIONS = [
-  "Pending",
-  "Claimed",
-  "CodeReady",
-  "NeedsCorrection",
-  "Validated",
-  "Completed",
-  "Failed",
-  "Rejected",
-] as const;
+export const REQUEST_STATE_OPTIONS = REQUEST_STATES;
 
 export function pageNumber(raw: string | undefined): number {
   const n = Number(raw);

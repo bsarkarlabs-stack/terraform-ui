@@ -18,6 +18,7 @@ crash.log
 
 # Platform work areas (disposable clones, artifacts)
 work/
+work-e2e/
 artifacts/
 # Local MOCK Terraform source repo for the test loop (scripts/make-mock-source.sh)
 .mock-source/

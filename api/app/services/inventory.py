@@ -282,6 +282,9 @@ class SourceFacts:
     metadata: dict[tuple[str, str], dict[str, str]] = field(default_factory=dict)
     # GAP-5: the root metadata of each root stack (version constraints, provider names, lock file presence).
     roots: tuple[RootMetadata, ...] = ()
+    # True only when this run actually read the Terraform source. A missing or unreadable source stays False, so a
+    # later modify is not treated as stale merely because the source was not scanned.
+    read: bool = False
 
 
 def _stack_scan_states(stacks: list[str], errors: list[Any]) -> dict[str, str]:
@@ -334,6 +337,7 @@ def _source_facts(scope: ReconcileScope, source_root: Path | None) -> SourceFact
         revision=read_source_revision(source_root),
         metadata=metadata,
         roots=tuple(discovered.roots),
+        read=True,
     )
 
 
@@ -505,6 +509,24 @@ def _upsert_item(conn: Connection, values: dict[str, Any]) -> None:
     )
 
 
+def _touch_unseen_roots(
+    conn: Connection, scope: ReconcileScope, run_id: uuid.UUID, facts: SourceFacts, observed_at: datetime
+) -> None:
+    """Advance observed_at on roots this source read did not see, including when the read found no stacks."""
+    seen = [root.stack for root in facts.roots]
+    conditions = [
+        terraform_roots.c.project_id == uuid.UUID(scope.project_id),
+        terraform_roots.c.target_id == uuid.UUID(scope.target_id),
+    ]
+    if seen:
+        conditions.append(terraform_roots.c.stack.notin_(seen))
+    conn.execute(
+        update(terraform_roots)
+        .where(*conditions)
+        .values(observed_run_id=run_id, observed_at=observed_at, source_revision=facts.revision)
+    )
+
+
 def _upsert_root(
     conn: Connection, scope: ReconcileScope, run_id: uuid.UUID, root: RootMetadata, values: dict[str, Any]
 ) -> None:
@@ -641,6 +663,10 @@ def _finish(
             root_values = {"source_revision": facts.revision, "observed_at": now}
             for root in facts.roots:
                 _upsert_root(conn, scope, run_id, root, root_values)
+            # A later source read that no longer saw a stack must still advance that target's source time, so a
+            # declaration that left the source is refused as stale_source (S4 / T-D02). Unseen rows are not deleted.
+            if facts.read:
+                _touch_unseen_roots(conn, scope, run_id, facts, now)
         conn.execute(
             update(discovery_runs)
             .where(discovery_runs.c.id == run_id)
@@ -1148,6 +1174,10 @@ MODIFY_REFERENCE_MESSAGES: Final[dict[str, str]] = {
     "not_verified": "the inventory item is not verified; reference a verified item",
     "no_observed_run": "the inventory item has no observed discovery run; run discovery again before referencing it",
     "already_referenced": "this request already references an inventory item",
+    "stale_source": "the latest source read no longer saw this resource; refresh discovery",
+    "not_importable": "only an unmanaged item with a clear identity can be imported",
+    "invalid_mapping": "the Terraform address does not fit this resource type",
+    "address_in_use": "the Terraform address is already declared in this stack",
 }
 
 
@@ -1245,6 +1275,7 @@ def resolve_modify_item(
             inventory_items.c.stack,
             inventory_items.c.terraform_address,
             inventory_items.c.source_revision,
+            inventory_items.c.observed_at,
             discovery_runs.c.status.label("run_status"),
         )
         .select_from(inventory_items.outerjoin(discovery_runs, _OBSERVING_RUN))
@@ -1258,6 +1289,9 @@ def resolve_modify_item(
         raise ModifyReferenceError("not_managed")
     if item.ownership_status != "managed":
         raise ModifyReferenceError("not_verified")
+    # 7.1 stale evidence: a later source read of this target that did not rewrite the row no longer saw its address.
+    if item.stack and _source_read_after(conn, project_id, target_id, item.observed_at):
+        raise ModifyReferenceError("stale_source")
     if item.deployment_status == "deployed" and item.observed_run_id is None:
         raise ModifyReferenceError("no_observed_run")  # a stored deployed item needs its observing run (409, as before)
     # DEF-10: the gate decides the deployment. A stored deployed value without a succeeded observing run is not_verified
@@ -1313,6 +1347,84 @@ def resolve_modify_item(
             terraform_address=address,
         )
     raise ModifyReferenceError("not_verified")
+
+
+def _source_read_after(conn: Connection, project_id: uuid.UUID, target_id: Any, seen_at: datetime) -> bool:
+    """A run writes its items and root rows with one timestamp, so a newer root means the item was not seen again."""
+    newest = conn.execute(
+        select(func.max(terraform_roots.c.observed_at)).where(
+            terraform_roots.c.project_id == project_id, terraform_roots.c.target_id == target_id
+        )
+    ).scalar_one()
+    return newest is not None and newest > seen_at
+
+
+_ADDRESS_RE: Final = re.compile(r"(aws_[a-z0-9_]+)\.[A-Za-z_][A-Za-z0-9_-]{0,63}")
+
+
+@dataclass(frozen=True)
+class ResolvedImportItem:
+    """The checked mapping of one AWS-only item for a controlled import (7.1)."""
+
+    item_id: uuid.UUID
+    repository_ref: str
+    stack: str
+    terraform_address: str
+    source_revision: str
+
+
+def resolve_import_item(
+    conn: Connection,
+    ctx: ProjectContext,
+    target_id: Any,
+    resource_type: str,
+    item_id: uuid.UUID,
+    *,
+    stack: str,
+    terraform_address: str,
+) -> ResolvedImportItem:
+    """Check an import item and the caller's explicit mapping (stack and address); nothing is written.
+
+    Names and tags are never used to choose either. The stack must have an active repository connection and a recorded
+    40-hex source revision, and the address must not already be declared there (never a duplicate)."""
+    eligibility = import_eligibility(conn, ctx, item_id)
+    item = get_item(conn, ctx, item_id)
+    # get_item has already applied project and target visibility; its view carries no target id.
+    item_target = conn.execute(
+        select(inventory_items.c.target_id).where(
+            inventory_items.c.id == item_id, inventory_items.c.project_id == ctx.project_id
+        )
+    ).scalar_one_or_none()
+    if eligibility is None or item is None or item_target != target_id:
+        raise ModifyReferenceError("not_found")
+    if INVENTORY_TYPE_FOR_RESOURCE.get(resource_type) != item["resource_type"]:
+        raise ModifyReferenceError("type_mismatch")
+    if eligibility.status != "eligible":
+        raise ModifyReferenceError("not_importable")
+    match = _ADDRESS_RE.fullmatch(terraform_address)
+    if match is None or match.group(1) != resource_type:
+        raise ModifyReferenceError("invalid_mapping")
+    repository = _verified_repository(conn, ctx.project_id, target_id, stack)
+    revision = conn.execute(
+        select(terraform_roots.c.source_revision).where(
+            terraform_roots.c.project_id == ctx.project_id,
+            terraform_roots.c.target_id == target_id,
+            terraform_roots.c.stack == stack,
+        )
+    ).scalar_one_or_none()
+    if repository is None or not revision or _SOURCE_REVISION_RE.fullmatch(revision) is None:
+        raise ModifyReferenceError("not_verified")
+    declared = conn.execute(
+        select(inventory_items.c.id).where(
+            inventory_items.c.project_id == ctx.project_id,
+            inventory_items.c.target_id == target_id,
+            inventory_items.c.stack == stack,
+            inventory_items.c.terraform_address == terraform_address,
+        )
+    ).first()
+    if declared is not None:
+        raise ModifyReferenceError("address_in_use")
+    return ResolvedImportItem(item_id, repository, stack, terraform_address, str(revision))
 
 
 def record_modify_reference(

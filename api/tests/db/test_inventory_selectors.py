@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy import Engine, insert
 
 from app.db.inventory import discovery_runs, inventory_items
+from app.db.schema import targets
 from tests.db.helpers import uid
 from tests.db.stage_b_support import make_project, make_user
 from tests.db.test_inventory_api import _client, _connected_target
@@ -168,3 +169,34 @@ def test_T_D6_01_every_selector_kind_is_served(app_engine: Engine, tmp_path: Pat
     response = client.get(f"/api/v1/projects/{project['slug']}/targets/{target['key']}/selectors/{kind}")
     assert response.status_code == 200
     assert response.json() == {"kind": kind, "target": target["key"], "options": []}
+
+
+def test_F1_local_vpc_selector_offers_the_catalog_mock_vpc_when_inventory_has_none(
+    app_engine: Engine, tmp_path: Path
+) -> None:
+    """F1: New change reads selectors/vpc. In local, that list must include the same mock VPC /vpcs returns."""
+    project = make_project(app_engine)
+    requester = make_user(app_engine, project, "requester")
+    with app_engine.begin() as conn:
+        conn.execute(
+            insert(targets).values(
+                project_id=project["id"],
+                key="unified-uat",
+                label="Unified UAT",
+                environment="uat",
+                region_label="mock-region",
+            )
+        )
+    client = _client(tmp_path, app_engine, requester["login"])
+    base = f"/api/v1/projects/{project['slug']}/targets/unified-uat"
+    vpcs = client.get(f"{base}/vpcs")
+    selectors = client.get(f"{base}/selectors/vpc")
+    assert vpcs.status_code == 200, vpcs.text
+    assert [row["id"] for row in vpcs.json()] == ["vpc-mock-01"]
+    assert selectors.status_code == 200, selectors.text
+    options = selectors.json()["options"]
+    assert options, "selectors/vpc must offer the VPCs the catalog can use"
+    values = [option["value"] for option in options]
+    assert "vpc-mock-01" in values
+    labelled = next(option for option in options if option["value"] == "vpc-mock-01")
+    assert "mock" in labelled["label"].lower()

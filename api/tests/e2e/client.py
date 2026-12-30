@@ -5,11 +5,13 @@
 - SimulatedAgent: the simulated Cursor side. It speaks MCP through the `mcp` SDK (streamable HTTP, bearer token)
   and writes the changes into the workspace folder that the API created on claim. This stands in for Cursor until
   Stage E. It is labelled "simulated agent (test client)" everywhere it is shown.
+  The session credential is made by this client and sent in the x-sbe-agent-session header (E23-1). It is never a
+  tool argument. The lease token stays on the server.
 
 Values come from the environment, with the local defaults of the acceptance stack:
   E2E_API_URL   default http://127.0.0.1:18000
   E2E_MCP_TOKEN default the fake token of stack.py (SBE_MCP_TOKEN in the e2e API)
-  E2E_WORK_DIR  default <repo>/work (bind-mounted to /var/lib/sbe/work in the API container)
+  E2E_WORK_DIR  default <repo>/work-e2e (bind-mounted to /var/lib/sbe/work in the e2e API container)
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from mcp.client.streamable_http import streamablehttp_client
 from mcp.types import TextContent
 
 from app.domain.agent_source import SIMULATED_SOURCE, SOURCE_HEADER
+from app.services.agent_session_auth import SESSION_HEADER, new_credential
 from tests.e2e.stack import LOCAL_DEFAULTS
 
 PROJECT = "proj-demo"
@@ -44,7 +47,7 @@ def mcp_token() -> str:
 
 
 def work_dir() -> Path:
-    return Path(os.environ.get("E2E_WORK_DIR", str(REPO_ROOT / "work")))
+    return Path(os.environ.get("E2E_WORK_DIR", str(REPO_ROOT / "work-e2e")))
 
 
 def new_key(prefix: str) -> str:
@@ -54,11 +57,14 @@ def new_key(prefix: str) -> str:
 
 def subnet_configuration() -> dict[str, str]:
     """A valid aws_subnet configuration with a CIDR that is unlikely to repeat (no two open requests may match)."""
-    third = uuid.uuid4().int % 200 + 20
+    n = uuid.uuid4().int
     return {
         "vpc_id": "vpc-mock-01",
-        "cidr_block": f"10.{third}.{uuid.uuid4().int % 250}.0/24",
+        "subnet_name": f"e2e-{uuid.uuid4().hex[:12]}",
+        # Inside the mock VPC (10.10.0.0/16) and clear of its two existing /24 subnets.
+        "cidr_block": f"10.10.{n % 250 + 3}.{n // 250 % 16 * 16}/28",
         "availability_zone": "mock-az-a",
+        "route_table_id": "rtb-mock-private",
     }
 
 
@@ -113,6 +119,9 @@ class ApiClient:
     def events_url(self) -> str:
         return f"{self.base}{self._path('/events/stream')}"
 
+    def create_enrollment(self) -> httpx.Response:
+        return self.http.post(self._path("/agent-enrollments"))
+
 
 class McpToolError(RuntimeError):
     """A tool refused the call. The text is the refusal the agent would see."""
@@ -126,9 +135,14 @@ def _first_text(content: list[Any]) -> str:
     return "tool error"
 
 
-async def _call_tool(name: str, arguments: dict[str, Any]) -> Any:
+async def _call_tool(name: str, arguments: dict[str, Any], credential: str) -> Any:
     # The declared source (A9): this client is the simulated test client, so every session it opens is labelled so.
-    headers = {"Authorization": f"Bearer {mcp_token()}", SOURCE_HEADER: SIMULATED_SOURCE}
+    # E23-1: the session credential is an HTTP header, never a tool argument.
+    headers = {
+        "Authorization": f"Bearer {mcp_token()}",
+        SOURCE_HEADER: SIMULATED_SOURCE,
+        SESSION_HEADER: credential,
+    }
     async with streamablehttp_client(f"{api_url()}/mcp/", headers=headers) as (read, write, _session_id):
         async with ClientSession(read, write) as session:
             await session.initialize()
@@ -160,24 +174,41 @@ class SimulatedAgent:
 
     def __init__(self, holder: str = HOLDER) -> None:
         self.holder = holder
-        self.tokens: dict[str, str] = {}
+        self.credential = new_credential()
+        self.registered = False
         self.workspaces: dict[str, str] = {}
 
+    def _ensure_registered(self) -> None:
+        if self.registered:
+            return
+        api = ApiClient()
+        try:
+            enrollment = api.create_enrollment()
+            if enrollment.status_code != 201:
+                raise McpToolError(f"enrollment refused: HTTP {enrollment.status_code}")
+            code = str(enrollment.json()["code"])
+        finally:
+            api.close()
+        self.call(
+            "register_agent",
+            project_slug=PROJECT,
+            agent_name=self.holder,
+            enrollment_code=code,
+        )
+        self.registered = True
+
     def call(self, name: str, **arguments: Any) -> Any:
-        return asyncio.run(_call_tool(name, arguments))
+        if name != "register_agent":
+            self._ensure_registered()
+        return asyncio.run(_call_tool(name, arguments, self.credential))
 
     def claim(self, code: str) -> dict[str, Any]:
         claimed = _as_dict(self.call("claim_request", request_id=code, holder=self.holder))
-        self.tokens[code] = str(claimed["lease_token"])
         self.workspaces[code] = str(claimed["workspace"])
         return claimed
 
     def progress(self, code: str, message: str, percent: int | None = None) -> dict[str, Any]:
-        return _as_dict(
-            self.call(
-                "report_progress", request_id=code, lease_token=self.tokens[code], message=message, percent=percent
-            )
-        )
+        return _as_dict(self.call("report_progress", request_id=code, message=message, percent=percent))
 
     def edit_workspace(self, code: str, files: Mapping[str, str | None]) -> None:
         """Write (str) or delete (None) files in the claimed workspace, as the Cursor IDE would. Paths are relative."""
@@ -195,12 +226,10 @@ class SimulatedAgent:
             target.write_text(content, encoding="utf-8", newline="\n")
 
     def submit_diff(self, code: str) -> dict[str, Any]:
-        return _as_dict(self.call("submit_code_diff", request_id=code, lease_token=self.tokens[code]))
+        return _as_dict(self.call("submit_code_diff", request_id=code))
 
     def fail(self, code: str) -> dict[str, Any]:
-        return _as_dict(
-            self.call("update_request_status", request_id=code, lease_token=self.tokens[code], target_state="Failed")
-        )
+        return _as_dict(self.call("update_request_status", request_id=code, target_state="Failed"))
 
     def create_from_cursor(
         self,

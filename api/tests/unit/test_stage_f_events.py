@@ -44,7 +44,8 @@ def test_T_F12_02_restart_during_run_marks_interrupted_and_removes_workspace() -
 def test_T_F12_03_secret_shaped_value_in_a_log_line_is_detected() -> None:
     log_line = f"terraform validate: token={FAKE_AWS_KEY} unexpected"
 
-    assert secret_rules_in(log_line) == ("aws-access-key-id",)
+    # "token=<value>" is also a labelled assignment, so both rules report it (as test_source_sanitizer expects).
+    assert secret_rules_in(log_line) == ("aws-access-key-id", "labelled-secret-assignment")
 
 
 @pending_F12

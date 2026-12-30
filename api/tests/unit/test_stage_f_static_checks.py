@@ -130,14 +130,16 @@ def test_T_F1_07_secret_looking_value_rejected_and_not_echoed() -> None:
     assert all(FAKE_AWS_KEY not in finding.message for finding in findings)
 
 
-pending_F1 = pytest.mark.xfail(strict=True, reason="F.1 not implemented")
+@pytest.mark.parametrize("text", ["", "# changed\n"], ids=["deleted-or-empty", "added-or-modified"])
+@pytest.mark.parametrize("path", [f"{STACK}/.terraform.lock.hcl", "other/.Terraform.lock.hcl"])
+def test_F1_1_lock_file_change_by_agent_is_refused_by_a_lock_rule(path: str, text: str) -> None:
+    """Any add, modify or delete of .terraform.lock.hcl is refused by a dedicated lock-file rule."""
+    findings = check_stack_files(STACK, [ChangedFile(path, text)])
+
+    assert [finding.path for finding in findings if finding.rule == "lock-file"] == [path]
 
 
-@pending_F1
-def test_F1_1_lock_file_change_by_agent_is_refused_by_a_lock_rule() -> None:
-    """Expected: any add, modify or delete of .terraform.lock.hcl is refused by a dedicated lock-file rule."""
-    lock = ChangedFile(f"{STACK}/.terraform.lock.hcl", "")
+def test_F1_1_other_files_are_not_reported_as_the_lock_file() -> None:
+    findings = check_stack_files(STACK, [ChangedFile(f"{STACK}/terraform.lock.hcl.tf", "# x\n")])
 
-    findings = check_stack_files(STACK, [lock])
-
-    assert any(finding.rule == "lock-file" for finding in findings)
+    assert "lock-file" not in {finding.rule for finding in findings}

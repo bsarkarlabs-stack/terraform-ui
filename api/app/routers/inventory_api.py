@@ -19,6 +19,7 @@ from sqlalchemy import Row
 
 from app.auth.identity import runtime_engine
 from app.auth.rbac import ProjectContext, require_project
+from app.registry.network_facts import target_vpcs
 from app.services.inventory import (
     IMPORT_REASON_MESSAGES,
     SCHEDULER_KEY_PREFIX,
@@ -276,10 +277,7 @@ def selector_values(
         if target_id is None:
             raise HTTPException(status_code=404, detail="not found")
         rows = selector_options(conn, ctx, target_id, kind)
-    return {
-        "kind": kind,
-        "target": target,
-        "options": [
+        options = [
             {
                 "id": str(row["id"]),
                 "value": str(row["identifier"]),
@@ -287,5 +285,17 @@ def selector_values(
                 "ownership_status": str(row["ownership_status"]),
             }
             for row in rows
-        ],
-    }
+        ]
+        # F1: New change reads this selector. When inventory has no usable VPC, local/test forms still use the labelled
+        # mock VPC that /vpcs returns (GAP-27). Production never invents that fixture.
+        if kind == "vpc" and not options:
+            for vpc in target_vpcs(conn, ctx, target_id, target, request.app.state.app_settings.app_env):
+                options.append(
+                    {
+                        "id": vpc.facts.vpc_id,
+                        "value": vpc.facts.vpc_id,
+                        "label": _selector_label(vpc.name, vpc.facts.vpc_id),
+                        "ownership_status": "unmanaged",
+                    }
+                )
+    return {"kind": kind, "target": target, "options": options}

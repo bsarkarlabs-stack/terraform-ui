@@ -1,12 +1,14 @@
 """Stage F context detection and trusted sources (phase 02f, F.6 and F.7).
 
 T-F6-01 to T-F6-03 test app/domain/stack_detection.py. T-F7-01 to T-F7-03 test app/domain/trusted_sources.py.
-T-F7-04 (init with the network disabled, mirror only) needs the validator runner and is pending.
+T-F7-04 asserts the current validator runner and worker contract: network disabled, and
+`terraform init -backend=false` from the offline `/opt/mirror` plugin directory only. The unit suite
+does not start a validator container; a missing mirror or an init without `-plugin-dir` fails the case.
 """
 
 from __future__ import annotations
 
-import pytest
+from pathlib import Path
 
 from app.domain.stack_detection import RefusalCode, detect_stack
 from app.domain.trusted_sources import (
@@ -21,7 +23,10 @@ from app.domain.trusted_sources import (
     check_providers,
 )
 
-pending_F7 = pytest.mark.xfail(strict=True, reason="F.7 not implemented")
+REPO_ROOT = Path(__file__).resolve().parents[3]
+VALIDATOR = REPO_ROOT / "validator"
+AWS_MIRROR_DIR = "registry.terraform.io/hashicorp/aws/5.100.0/linux_amd64"
+AWS_PROVIDER_BIN = "terraform-provider-aws_v5.100.0_x5"
 
 UAT_STACK = "stacks/uat/network"
 STAGING_STACK = "stacks/staging/app"
@@ -159,7 +164,55 @@ provider "registry.terraform.io/hashicorp/aws" {
     assert RefusalReason.LOCK_VERSION_MISMATCH in [refusal.reason for refusal in result.refusals]
 
 
-@pending_F7
+def _read(path: Path) -> str:
+    assert path.is_file(), f"missing {path.relative_to(REPO_ROOT)}"
+    return path.read_text(encoding="utf-8")
+
+
+def _compose_service(compose: str, name: str) -> str:
+    lines = compose.splitlines()
+    start = next((i for i, line in enumerate(lines) if line == f"  {name}:"), None)
+    assert start is not None, f"compose service {name} is missing"
+    end = next(
+        (i for i, line in enumerate(lines[start + 1 :], start + 1) if line and not line.startswith(" ")),
+        len(lines),
+    )
+    for i in range(start + 1, end):
+        if lines[i].startswith("  ") and not lines[i].startswith("    ") and lines[i].rstrip().endswith(":"):
+            end = i
+            break
+    return "\n".join(lines[start:end])
+
+
 def test_T_F7_04_init_succeeds_with_network_disabled_using_only_the_mirror() -> None:
-    """Expected: `terraform init -backend=false` with the network disabled succeeds from the offline mirror only."""
-    raise NotImplementedError("validator runner and offline provider mirror (F.7-4) are not built yet")
+    """`terraform init -backend=false` runs with the network disabled and uses only the offline mirror."""
+    run_sh = _read(VALIDATOR / "run.sh")
+    check_sh = _read(VALIDATOR / "check.sh")
+    worker_sh = _read(VALIDATOR / "worker.sh")
+    dockerfile = _read(VALIDATOR / "Dockerfile")
+    compose = _read(REPO_ROOT / "docker-compose.yml")
+    validator = _compose_service(compose, "validator")
+
+    assert "--network none" in run_sh
+    assert "network_mode: none" in validator
+    assert 'CHECK=/usr/local/bin/sbe-check' in worker_sh
+    assert '"$CHECK"' in worker_sh
+    assert "COPY --chmod=0555 check.sh /usr/local/bin/sbe-check" in dockerfile
+    assert "COPY --chmod=0555 worker.sh /usr/local/bin/sbe-worker" in dockerfile
+
+    assert "MIRROR=/opt/mirror" in check_sh
+    assert f'PROVIDER="$MIRROR/{AWS_MIRROR_DIR}/{AWS_PROVIDER_BIN}"' in check_sh
+    assert '[ -x "$PROVIDER" ] || die 3 "missing mirror entry: hashicorp/aws 5.100.0 linux_amd64"' in check_sh
+    assert "network interface is up" in check_sh
+    assert "network route present" in check_sh
+
+    init_lines = [line.strip() for line in check_sh.splitlines() if "terraform init" in line]
+    assert init_lines == [
+        'if run init terraform init -backend=false -input=false -no-color -lockfile=readonly -plugin-dir="$MIRROR"; then'
+    ]
+    assert "-plugin-dir=" in init_lines[0]
+    assert "registry.terraform.io" not in init_lines[0]
+
+    assert f"/out/mirror/{AWS_MIRROR_DIR}" in dockerfile
+    assert "COPY --from=fetch /out/ /opt/" in dockerfile
+    assert "USER 10001:10001" in dockerfile

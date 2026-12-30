@@ -16,6 +16,9 @@ from fastapi.testclient import TestClient
 
 from app.main import create_app
 from app.settings import McpSettings
+from tests.mcp_agent_support import stub_session  # noqa: F401 - fixture
+
+pytestmark = pytest.mark.usefixtures("stub_session")
 
 TOKEN = "test-token-not-a-secret-0123456789"  # noqa: S105 - test fixture, not a real token
 MCP_URL = "/mcp/"
@@ -78,13 +81,11 @@ def _call(client: TestClient, name: str, arguments: dict[str, Any]) -> tuple[boo
 def test_submit_with_a_secret_is_refused_and_nothing_is_stored(tmp_path: Path, source_repo: Path) -> None:
     work = tmp_path / "work"
     with TestClient(create_app(_settings(tmp_path, str(source_repo))), base_url="http://127.0.0.1:8000") as client:
-        _, claimed = _call(client, "claim_request", {"request_id": "req-0101", "holder": "agent-a"})
+        _call(client, "claim_request", {"request_id": "req-0101", "holder": "agent-a"})
         clone = work / "req-0101"
         (clone / "subnet.tf").write_text(f'key = "{FAKE_AWS_KEY}"\n', encoding="utf-8")
 
-        is_error, text = _call(
-            client, "submit_code_diff", {"request_id": "req-0101", "lease_token": claimed["lease_token"]}
-        )
+        is_error, text = _call(client, "submit_code_diff", {"request_id": "req-0101"})
 
         assert is_error
         assert "aws-access-key-id" in text
@@ -93,9 +94,7 @@ def test_submit_with_a_secret_is_refused_and_nothing_is_stored(tmp_path: Path, s
 
         # The refusal leaves the claim in place, so the agent can remove the value and submit again.
         (clone / "subnet.tf").write_text('resource "aws_subnet" "a" {}\n', encoding="utf-8")
-        is_error, submitted = _call(
-            client, "submit_code_diff", {"request_id": "req-0101", "lease_token": claimed["lease_token"]}
-        )
+        is_error, submitted = _call(client, "submit_code_diff", {"request_id": "req-0101"})
 
     assert not is_error
     assert submitted["state"] == "CodeReady"

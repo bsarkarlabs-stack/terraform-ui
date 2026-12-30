@@ -7,9 +7,8 @@ Tests only. No product code is changed here; a failing test goes back to the tas
 - T-K-11 (an AWS account ID in any onboarding field is refused, with the dashed and spaced forms, and an ARN) is checked
   on the request models with the same helper the routes run first. It passes on main: the D1 account-ID fix is merged.
   It is not an xfail, because nothing it checks is missing; an xfail here would pass unexpectedly and fail the suite.
-- T-K-12 (an AKIA or ASIA key shape is refused in every onboarding text field): the AKIA case passes on main. The ASIA
-  case is strict xfail: M3 does not detect ASIA temporary keys, and it waits on OWN-6 (pull M3 forward, or keep it xfail
-  until Stage I).
+- T-K-12 (an AKIA or ASIA key shape is refused in every onboarding text field): both pass. secret_check detects ASIA
+  temporary keys, so the earlier strict xfail is gone (master 11: a secret entered into an ordinary field is rejected).
 
 The K-5 gate also names OWN-9 (admin rules). That gate applies to T-K-10, which is outside this module.
 """
@@ -22,6 +21,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import BaseModel
 
+from app.discovery import terraform_source
 from app.routers import project_admin_api as api
 
 ACCOUNT_ID_SHAPES = ("123456789012", "1234-5678-9012", "1234 5678 9012", "arn:aws:iam::123456789012:role/stage-k")
@@ -112,7 +112,6 @@ def test_stage_k_05_t_k_12_an_akia_key_shape_is_refused_in_every_onboarding_text
     assert AKIA_VALUE not in str(refused.value.detail)
 
 
-@pytest.mark.xfail(strict=True, reason="K-5 waits on OWN-6 owner item")
 @pytest.mark.parametrize(("field", "check"), SECRET_FIELD_CHECKS, ids=[name for name, _ in SECRET_FIELD_CHECKS])
 def test_stage_k_05_t_k_12_an_asia_temporary_key_shape_is_refused_in_every_onboarding_text_field(
     field: str, check: Any
@@ -121,3 +120,14 @@ def test_stage_k_05_t_k_12_an_asia_temporary_key_shape_is_refused_in_every_onboa
         check(ASIA_VALUE)
 
     assert refused.value.detail == {"field": field, "reason": "Value looks like a secret."}
+
+
+@pytest.mark.parametrize(("field", "check"), SECRET_FIELD_CHECKS, ids=[name for name, _ in SECRET_FIELD_CHECKS])
+def test_stage_k_05_benign_reference_names_are_still_accepted(field: str, check: Any) -> None:
+    for value in ("uat-main", "owner/asia-infra", "states/asia-south/app"):
+        check(value)
+
+
+def test_stage_k_05_discovery_treats_a_temporary_key_shape_as_secret() -> None:
+    assert terraform_source._is_secret_like(ASIA_VALUE)
+    assert not terraform_source._is_secret_like("asia-south-app")

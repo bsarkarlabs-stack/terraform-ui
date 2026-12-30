@@ -17,13 +17,13 @@ from sqlalchemy import Engine, select
 
 from app.auth.identity import Identity
 from app.db.schema import jobs, platform_events, requests
-from app.mcp_server import build_mcp
 from app.services.activity import ActivityLog
 from app.services.requests_db import create_request, dashboard_actor, list_requests
 from tests.db.helpers import uid
 from tests.db.stage_b_support import (
     GOOD_CONFIG,
     Clock,
+    build_agent_mcp,
     call_tool,
     make_project,
     make_source_repo,
@@ -36,7 +36,7 @@ from tests.db.stage_b_support import (
 def _mcp(engine: Engine, tmp_path: Path, slugs: list[str]) -> FastMCP:
     source = make_source_repo(tmp_path)
     queue = queue_for(engine, tmp_path / "work", source, frozenset(slugs), Clock())
-    return build_mcp(queue, ActivityLog(tmp_path / "work"), engine)
+    return build_agent_mcp(queue, ActivityLog(tmp_path / "work"), engine)
 
 
 def _cursor_create(mcp: FastMCP, project_slug: str, target_key: str, key: str) -> dict[str, Any]:

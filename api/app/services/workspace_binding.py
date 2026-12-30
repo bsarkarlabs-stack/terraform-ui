@@ -1,0 +1,69 @@
+"""Per-request workspace binding (E03): source, stack directory and the claiming agent session.
+
+Read-only database lookups. The source follows H5 (resolve_project_source): a project with a repository connection
+never falls back to SBE_SOURCE_REPO, and the schema stores no source path for a connection yet, so such a claim is
+refused.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+from sqlalchemy import Engine, select
+
+from app.db.schema import leases, repository_connections, requests, stacks
+from app.discovery.config import resolve_project_source
+from app.services.workspace import WorkspaceError
+
+
+@dataclass(frozen=True)
+class SourceBinding:
+    source: Path
+    stack_dir: str  # "." when the target has no stack on record
+    session_id: str | None  # the agent session that holds the open lease
+
+
+BindingResolver = Callable[[str], SourceBinding]
+
+
+def database_resolver(engine: Engine, environ: Mapping[str, str]) -> BindingResolver:
+    settings = dict(environ)
+
+    def resolve(request_code: str) -> SourceBinding:
+        with engine.connect() as conn:
+            row = conn.execute(
+                select(requests.c.id, requests.c.project_id, requests.c.target_id, requests.c.stack_id).where(
+                    requests.c.code == request_code
+                )
+            ).first()
+            if row is None:
+                raise WorkspaceError("Workspace cannot be bound: unknown request.")
+            connected = conn.execute(
+                select(repository_connections.c.id)
+                .where(repository_connections.c.project_id == row.project_id)
+                .limit(1)
+            ).first()
+            query = select(stacks.c.source_dir).where(stacks.c.project_id == row.project_id)
+            if row.stack_id is not None:
+                query = query.where(stacks.c.id == row.stack_id, stacks.c.status == "active")
+            else:
+                query = query.where(stacks.c.target_id == row.target_id, stacks.c.status == "active")
+            directories = conn.execute(query).scalars().all()
+            session_id = conn.execute(
+                select(leases.c.agent_session_id).where(leases.c.request_id == row.id, leases.c.released_at.is_(None))
+            ).scalar()
+        source = resolve_project_source(
+            has_connection=connected is not None, connection_source=None, environ=settings
+        ).path
+        if source is None:
+            raise WorkspaceError("No Terraform source is configured for this request's project.")
+        if row.stack_id is not None and not directories:
+            raise WorkspaceError("The request's stack is not active.")
+        if len(directories) > 1:
+            raise WorkspaceError("The target has more than one stack and the request names none.")
+        stack_dir = directories[0] if directories else "."
+        return SourceBinding(source, stack_dir, None if session_id is None else str(session_id))
+
+    return resolve

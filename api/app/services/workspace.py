@@ -6,26 +6,54 @@ Rules:
   no path can escape the root.
 - The diff is produced by the backend from the clone (staged, never committed). The agent
   does not supply the diff or the file list.
+- E03: create() records the binding (source, base branch and commit, stack directory, agent session, diff reference).
+- The clone under the root is written by the agent, so it is DATA ONLY. No git command reads its `.git` folder:
+  its config, hooks and attributes could run commands as the API user. A submit builds its own git directory from
+  the trusted source in a temporary folder and points it at the clone's files (--git-dir / --work-tree).
+- Bindings live in the state folder, outside the root, where the agent cannot write.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import os
 import re
 import shutil
 import stat
 import subprocess
+import tempfile
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from app.discovery.config import ConnectionDetailError, local_source_path
 from app.domain.secret_check import secret_rules_in
+from app.domain.submission_rules import files_outside_stack, stack_parts
+
+if TYPE_CHECKING:
+    from app.services.workspace_binding import BindingResolver, SourceBinding
 
 logger = logging.getLogger("sbe.workspace")
 
 REQUEST_ID_PATTERN = re.compile(r"^req-[a-z0-9][a-z0-9-]{0,58}$")
 DIFFS_FOLDER = "_diffs"  # starts with "_", so it can never be a request folder
+BINDINGS_FOLDER = "bindings"
+STAGING_FOLDER = "staging"
+# Settings that could start a program are pinned off on every call (command line beats repository config).
+_GIT_SAFE_OPTIONS: tuple[str, ...] = (
+    "-c",
+    f"core.hooksPath={os.devnull}",
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.autocrlf=false",
+)
+_DIFF_SAFE_OPTIONS: tuple[str, ...] = ("--no-ext-diff", "--no-textconv", "--ignore-submodules=all")
+# The only variables git inherits. Tokens, database URLs and every other secret stay out of its environment.
+_GIT_ENV_KEEP: tuple[str, ...] = ("PATH", "SYSTEMROOT", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "LANG")
 GIT_TIMEOUT_SECONDS = 120
 MAX_CHANGED_FILES = 200
 # H4: file names that are never staged. Matched case-insensitively at any depth by git's own pathspec magic.
@@ -57,11 +85,33 @@ def _check_id(request_id: str) -> str:
     return request_id
 
 
-def _run_git(args: list[str], cwd: Path | None = None) -> str:
+@dataclass(frozen=True)
+class _Tree:
+    """A platform-owned git directory looking at the files of an agent-writable folder."""
+
+    git_dir: Path
+    work_tree: Path
+
+
+def _git_env() -> dict[str, str]:
+    env = {name: os.environ[name] for name in _GIT_ENV_KEEP if name in os.environ}
+    # HOME and the global config point nowhere. The system config is root-owned and holds safe.directory.
+    env.update(HOME=os.devnull, XDG_CONFIG_HOME=os.devnull, GIT_CONFIG_GLOBAL=os.devnull)
+    env.update(GIT_TERMINAL_PROMPT="0", GIT_ALLOW_PROTOCOL="file")
+    return env
+
+
+def _run_git(args: list[str], cwd: Path | _Tree | None = None) -> str:
+    """args[0] is the git subcommand. A _Tree runs it with --git-dir and --work-tree."""
+    options = list(_GIT_SAFE_OPTIONS)
+    if isinstance(cwd, _Tree):
+        options += [f"--git-dir={cwd.git_dir}", f"--work-tree={cwd.work_tree}"]
+        cwd = cwd.work_tree
     try:
         completed = subprocess.run(  # noqa: S603 - list arguments, no shell
-            ["git", *args],  # noqa: S607 - git is found on PATH by design
+            ["git", *options, *args],  # noqa: S607 - git is found on PATH by design
             cwd=cwd,
+            env=_git_env(),
             capture_output=True,
             text=True,
             timeout=GIT_TIMEOUT_SECONDS,
@@ -77,52 +127,129 @@ def _run_git(args: list[str], cwd: Path | None = None) -> str:
 
 
 class Workspaces:
-    def __init__(self, root: Path, source_repo: str | None) -> None:
+    def __init__(
+        self,
+        root: Path,
+        source_repo: str | None,
+        resolver: BindingResolver | None = None,
+        state_root: Path | None = None,
+    ) -> None:
+        """With a resolver, source and stack come from the request. Without one, source_repo and "." are used.
+
+        state_root must not be inside root or any other folder the agent can write.
+        """
         self._root = root
+        self._state = state_root if state_root is not None else root.parent / f"{root.name}-platform"
         self._source = source_repo
+        self._resolver = resolver
 
     @property
     def root(self) -> Path:
         return self._root
+
+    @property
+    def state_root(self) -> Path:
+        """Platform-owned folder outside the root: bindings, staging clones and the promotion repository."""
+        return self._state
 
     def path_for(self, request_id: str) -> Path:
         return self._root / _check_id(request_id)
 
     def create(self, request_id: str) -> str:
         """Clone the source into a fresh folder. Returns the folder name (relative to the root)."""
-        if not self._source or self._source.startswith("-"):
+        path = self.path_for(request_id)
+        bound = self._resolver(request_id) if self._resolver is not None else None
+        configured = str(bound.source) if bound is not None else self._source
+        if not configured or configured.startswith("-"):
             raise WorkspaceError("Source repository is not configured on the platform.")
         # D.1: the source is a local absolute path only. A URL or SSH address is refused before any git call.
         try:
-            source = local_source_path(self._source)
+            source = local_source_path(configured)
         except ConnectionDetailError as exc:
             raise WorkspaceError("Source repository must be a local absolute path on the platform.") from exc
         if source is None:
             raise WorkspaceError("Source repository is not configured on the platform.")
-        path = self.path_for(request_id)
         self._root.mkdir(parents=True, exist_ok=True)
         self.remove(request_id)  # a stale folder from an earlier crash is replaced, never reused
+        # Cloned and checked where the agent cannot write, then handed over.
+        staging = self._state / STAGING_FOLDER / request_id
+        _remove_tree(staging)
+        staging.parent.mkdir(parents=True, exist_ok=True)
         try:
             # --no-local: the clone is made by git's transport, not by copying or linking the source's object files.
             # A local clone's object copy missed the HEAD commit in the acceptance stack (intermittent claim failure).
-            _run_git(["clone", "--depth", "1", "--quiet", "--no-local", "--", str(source), str(path)])
-        except WorkspaceError:
+            _run_git(["clone", "--depth", "1", "--quiet", "--no-local", "--", str(source), str(staging)])
+            self._write_binding(request_id, source, staging, bound)
+            shutil.move(staging, path)
+        except (WorkspaceError, OSError):
+            _remove_tree(staging)
             self.remove(request_id)  # failure: never leave a half-made clone behind (T2-06)
             raise
         return path.name
 
-    def base_snapshot(self, request_id: str) -> tuple[str, str]:
-        """(base branch, base commit) of the clone made by create(). Read-only: no fetch, no commit.
+    def binding(self, request_id: str) -> dict[str, str | None] | None:
+        """What this request's last claim was bound to. Kept after the clone is removed, for validation."""
+        file = self._binding_file(request_id)
+        if not file.is_file():
+            return None
+        try:
+            data = json.loads(file.read_text(encoding="utf-8"))
+        except ValueError as exc:
+            raise WorkspaceError("Workspace binding cannot be read. Claim the request again.") from exc
+        if not isinstance(data, dict):
+            raise WorkspaceError("Workspace binding cannot be read. Claim the request again.")
+        return data
 
-        Returns the raw git values. The caller validates them (workspace_paths.repository_reference) before recording.
-        """
-        path = self.path_for(request_id)
-        if not path.is_dir():
-            raise WorkspaceError("Workspace for this request does not exist.")
+    def _binding_file(self, request_id: str) -> Path:
+        return self._state / BINDINGS_FOLDER / f"{_check_id(request_id)}.json"
+
+    def _write_binding(self, request_id: str, source: Path, path: Path, bound: SourceBinding | None) -> None:
         commit = _run_git(["rev-parse", "--verify", "HEAD^{commit}"], cwd=path).strip()
         # A detached HEAD reports "HEAD" here, which the validator records as the base branch.
         branch = _run_git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=path).strip()
-        return branch, commit
+        stack = bound.stack_dir if bound is not None else "."
+        if bound is not None:
+            if branch == "HEAD":
+                raise WorkspaceError("The configured source is not on a branch. Its base cannot be verified.")
+            folder = path.joinpath(*stack_parts(stack))
+            if not folder.is_dir() or not folder.resolve().is_relative_to(path.resolve()):
+                raise WorkspaceError("The request's stack directory is not a folder in the source.")
+        self._save_binding(
+            request_id,
+            {
+                "source": str(source),
+                "base_branch": branch,
+                "base_sha": commit,
+                "stack_dir": stack,
+                "session_id": bound.session_id if bound is not None else None,
+                "diff_ref": None,
+                "diff_sha256": None,
+            },
+        )
+
+    def _save_binding(self, request_id: str, data: dict[str, str | None]) -> None:
+        file = self._binding_file(request_id)
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps(data), encoding="utf-8")
+
+    def _verified_binding(self, request_id: str) -> dict[str, str | None]:
+        """The claim's binding, after checking that the same agent session is submitting."""
+        data = self.binding(request_id)
+        if data is None:
+            raise WorkspaceError("Workspace has no binding. Claim the request again.")
+        if self._resolver is not None and self._resolver(request_id).session_id != data["session_id"]:
+            raise WorkspaceError("Submission refused: the workspace belongs to another agent session.")
+        return data
+
+    def base_snapshot(self, request_id: str) -> tuple[str, str]:
+        """(base branch, base commit) recorded by create(). Reads the binding, never the agent's clone.
+
+        Returns the raw git values. The caller validates them (workspace_paths.repository_reference) before recording.
+        """
+        data = self.binding(request_id)
+        if not self.path_for(request_id).is_dir() or data is None:
+            raise WorkspaceError("Workspace for this request does not exist.")
+        return str(data["base_branch"]), str(data["base_sha"])
 
     def list_request_folders(self) -> list[str]:
         """Request-shaped folder names under the root. Used by the recovery pass to find orphans (B.6)."""
@@ -133,13 +260,10 @@ class Workspaces:
         )
 
     def remove(self, request_id: str) -> None:
-        path = self.path_for(request_id)
-        if path.exists():
-            # git marks object files read-only; Windows refuses to delete them unless they are made writable first.
-            shutil.rmtree(path, onexc=_make_writable_and_retry)
+        _remove_tree(self.path_for(request_id))
 
     def collect_diff(self, request_id: str) -> tuple[tuple[str, ...], str]:
-        """Stage everything in the clone and read the file list and patch. Nothing is committed.
+        """Read the file list and patch of the clone's files against the bound base. Nothing is committed.
 
         The patch is scanned for secrets before it is returned, so a refused patch never leaves this function.
         The caller stores exactly this returned string (save_diff), so the scanned text is the stored text.
@@ -147,21 +271,40 @@ class Workspaces:
         path = self.path_for(request_id)
         if not path.is_dir():
             raise WorkspaceError("Workspace for this request does not exist.")
-        secret_changes = _secret_file_changes(path)
-        if secret_changes:
-            raise WorkspaceError(
-                "Submission refused: a changed file has a secret-like name and cannot be submitted: "
-                f"{', '.join(secret_changes)}. Nothing was stored. Remove the change and submit again."
-            )
-        # The exclusion is git's own pathspec magic: git does not stage a secret-named file at all.
-        _run_git(["add", "-A", "--", ".", *_secret_pathspecs(exclude=True)], cwd=path)
-        names = _run_git(["diff", "--cached", "--name-only", "-z"], cwd=path)
-        files = tuple(name for name in names.split("\0") if name)
-        if len(files) > MAX_CHANGED_FILES:
-            raise WorkspaceError(f"Too many changed files (limit {MAX_CHANGED_FILES}).")
-        for name in files:
-            _check_relative(name)
-        patch = _run_git(["diff", "--cached", "--no-color", "--binary"], cwd=path)
+        # A link in place of the clone would make git read some other folder of the platform.
+        if path.is_symlink() or path.resolve().parent != self._root.resolve():
+            raise WorkspaceError("Workspace folder is a link and is refused. Claim the request again.")
+        bound = self._verified_binding(request_id)
+        _refuse_nested_repository(path)
+        stack_dir = str(bound["stack_dir"])
+        base_sha = str(bound["base_sha"])
+        with tempfile.TemporaryDirectory(prefix="sbe-diff-") as folder:  # outside every agent-writable mount
+            git_dir = Path(folder) / "repo.git"
+            _run_git(["clone", "--bare", "--quiet", "--no-local", "--", str(bound["source"]), str(git_dir)])
+            tree = _Tree(git_dir, path)
+            _run_git(["update-ref", "--no-deref", "HEAD", base_sha], cwd=tree)
+            _run_git(["read-tree", base_sha], cwd=tree)
+            secret_changes = _secret_file_changes(tree)
+            if secret_changes:
+                raise WorkspaceError(
+                    "Submission refused: a changed file has a secret-like name and cannot be submitted: "
+                    f"{', '.join(secret_changes)}. Nothing was stored. Remove the change and submit again."
+                )
+            # The exclusion is git's own pathspec magic: git does not stage a secret-named file at all.
+            _run_git(["add", "-A", "--", ".", *_secret_pathspecs(exclude=True)], cwd=tree)
+            names = _run_git(["diff", "--cached", *_DIFF_SAFE_OPTIONS, "--no-renames", "--name-only", "-z"], cwd=tree)
+            files = tuple(name for name in names.split("\0") if name)
+            if len(files) > MAX_CHANGED_FILES:
+                raise WorkspaceError(f"Too many changed files (limit {MAX_CHANGED_FILES}).")
+            for name in files:
+                _check_relative(name)
+            outside = files_outside_stack(files, stack_parts(stack_dir))
+            if outside:
+                raise WorkspaceError(
+                    f"Submission refused: {len(outside)} changed file(s) are outside the stack directory "
+                    f"'{stack_dir}'. Nothing was stored."
+                )
+            patch = _run_git(["diff", "--cached", *_DIFF_SAFE_OPTIONS, "--no-color", "--binary"], cwd=tree)
         _refuse_secret_patch(patch)
         return files, patch
 
@@ -172,12 +315,52 @@ class Workspaces:
         """
         _refuse_secret_patch(patch)
         folder = self._root / DIFFS_FOLDER
+        if folder.is_symlink():
+            raise WorkspaceError("The diff folder is a link. Nothing was stored.")
         folder.mkdir(parents=True, exist_ok=True)
-        name = f"{_check_id(request_id)}.patch"
-        # write_bytes, not write_text: text mode turns "\n" into "\r\n" on Windows, and the stored bytes must be
-        # the scanned and hashed text (diff_sha256 is computed over patch.encode("utf-8")).
-        (folder / name).write_bytes(patch.encode("utf-8"))
+        content = patch.encode("utf-8")
+        digest = hashlib.sha256(content).hexdigest()
+        name = _store_once(folder, (f"{_check_id(request_id)}.patch", f"{request_id}-{digest[:16]}.patch"), content)
+        bound = self.binding(request_id)
+        if bound is not None:
+            self._save_binding(request_id, {**bound, "diff_ref": f"{DIFFS_FOLDER}/{name}", "diff_sha256": digest})
         return f"{DIFFS_FOLDER}/{name}"
+
+
+def _store_once(folder: Path, names: tuple[str, ...], content: bytes) -> str:
+    """Write a patch without ever replacing one: a later, different submission gets its own file.
+
+    Binary mode keeps the bytes equal to the scanned and hashed text. Exclusive creation also refuses a link that
+    was planted under the expected name.
+    """
+    for name in names:
+        file = folder / name
+        try:
+            with file.open("xb") as handle:
+                handle.write(content)
+            return name
+        except FileExistsError:
+            if not file.is_symlink() and file.is_file() and file.read_bytes() == content:
+                return name
+    raise WorkspaceError("The diff could not be stored without replacing another one. Nothing was stored.")
+
+
+def _remove_tree(path: Path) -> None:
+    if path.is_symlink() or path.is_file():
+        path.unlink()  # the link or stray file itself, never what it points at
+    elif path.exists():
+        # git marks object files read-only; Windows refuses to delete them unless they are made writable first.
+        shutil.rmtree(path, onexc=_make_writable_and_retry)
+
+
+def _refuse_nested_repository(path: Path) -> None:
+    """A repository inside the clone has its own config. Only the clone's own top-level .git may exist."""
+    for folder, directories, files in os.walk(path):
+        nested = [name for name in (*directories, *files) if name.lower() == ".git"]
+        if Path(folder) == path:
+            directories[:] = [name for name in directories if name.lower() != ".git"]
+        elif nested:
+            raise WorkspaceError("Submission refused: the workspace holds a nested Git repository.")
 
 
 def _make_writable_and_retry(func: Callable[[str], object], path: str, exc: BaseException) -> None:
@@ -197,14 +380,23 @@ def _secret_pathspecs(*, exclude: bool) -> list[str]:
     return [f":({magic})**/{pattern}" for pattern in SECRET_FILE_PATTERNS]
 
 
-def _secret_file_changes(path: Path) -> tuple[str, ...]:
+def _secret_file_changes(tree: _Tree) -> tuple[str, ...]:
     """Paths of secret-named files that the agent created, changed or deleted (untracked files included).
 
     Unchanged tracked secret-named files are not listed: they are not a change, and git does not stage them.
     """
     output = _run_git(
-        ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", *_secret_pathspecs(exclude=False)],
-        cwd=path,
+        [
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--no-renames",
+            "--untracked-files=all",
+            "--ignore-submodules=all",
+            "--",
+            *_secret_pathspecs(exclude=False),
+        ],
+        cwd=tree,
     )
     # Porcelain v1 -z: each entry is "XY <path>" followed by NUL. Staging has not run yet, so no rename entries.
     return tuple(entry[3:] for entry in output.split("\0") if len(entry) > 3)

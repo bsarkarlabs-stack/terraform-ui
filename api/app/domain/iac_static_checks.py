@@ -35,6 +35,7 @@ RULE_ABSOLUTE_PATH = "absolute-path"
 RULE_PATH_OUTSIDE = "path-outside-stack"
 RULE_FILE_TYPE = "file-type"
 RULE_FILE_SIZE = "file-size"
+RULE_LOCK_FILE = "lock-file"
 RULE_SYMLINK = "symlink"
 RULE_ACCOUNT_ID = "aws-account-id"
 RULE_ARN = "aws-arn"
@@ -45,6 +46,7 @@ RULE_SECRET = "secret-value"  # noqa: S105 - a rule name, not a credential
 # its content being parsed.
 MAX_FILE_BYTES = 200 * 1024
 ALLOWED_SUFFIXES = (".tf", ".tfvars.example")
+LOCK_FILE_NAME = ".terraform.lock.hcl"
 _WINDOWS_REPARSE_POINT = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT: junctions and other reparse points
 
 _DRIVE = re.compile(r"[A-Za-z]:")
@@ -83,6 +85,7 @@ def check_stack_files(stack_dir: str, files: Sequence[ChangedFile]) -> list[Find
     findings: list[Finding] = []
     for changed in sorted(files, key=lambda item: item.path):
         findings.extend(_path_findings(stack, changed.path))
+        findings.extend(_lock_findings(changed.path))
         findings.extend(_type_findings(changed.path))
         if len(changed.text.encode("utf-8", errors="replace")) > MAX_FILE_BYTES:
             findings.append(Finding(RULE_FILE_SIZE, changed.path, 0, "file is over the per-file size limit"))
@@ -121,6 +124,13 @@ def symlink_findings(root: Path, paths: Sequence[str]) -> list[Finding]:
 def _is_link_or_reparse(info: os.stat_result) -> bool:
     attributes = getattr(info, "st_file_attributes", None)  # set on Windows only
     return stat.S_ISLNK(info.st_mode) or bool(attributes is not None and attributes & _WINDOWS_REPARSE_POINT)
+
+
+def _lock_findings(path: str) -> list[Finding]:
+    """Any change to a dependency lock file, a deletion included. The platform supplies the validated lock."""
+    if re.split(r"[\\/]", path)[-1].lower() != LOCK_FILE_NAME:
+        return []
+    return [Finding(RULE_LOCK_FILE, path, 0, "the dependency lock file cannot be added, changed or deleted")]
 
 
 def _type_findings(path: str) -> list[Finding]:

@@ -8,10 +8,6 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // Minimal server bundle for the Docker image (no node_modules copy).
   output: "standalone",
-  async redirects() {
-    // The old single settings page is now the project settings page of the default project.
-    return [{ source: "/settings", destination: "/projects/sbe/settings", permanent: false }];
-  },
   async headers() {
     // Baseline security headers. CSP is not set yet: inline style attributes in the pages would need a nonce plan first.
     return [

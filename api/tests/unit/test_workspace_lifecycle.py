@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from app.domain.leases import LeaseError
 from app.domain.request_state import RequestState
 from app.main import _sweep_loop
 from app.services.request_queue import RequestQueue
@@ -153,8 +154,10 @@ def test_t_e5_01_a_refused_store_write_keeps_the_clone_of_the_lease_holder(
     queue = _queue(source, work, clock, store=store)
     _, token = queue.claim("req-0101", "agent-a")
 
-    with pytest.raises(StoreConflict):
+    with pytest.raises(LeaseError) as refused:  # a lost write tells the agent that its claim is stale
         queue.update_status("req-0101", token, RequestState.PENDING)
+
+    assert isinstance(refused.value.__cause__, StoreConflict)
 
     assert _folder(work, "req-0101").is_dir()
 

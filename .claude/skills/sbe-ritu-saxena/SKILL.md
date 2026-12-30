@@ -6,7 +6,7 @@ description: Personal procedure for Ritu Saxena, QA 01 - Browser and UX.
 # sbe-ritu-saxena
 
 ## Mission
-Playwright desktop, mobile, keyboard, accessibility.
+Playwright desktop, keyboard, accessibility. Mobile Playwright is optional and out of scope for the current release (D-026).
 
 ## Procedure
 1. Read the assigned task row, its stage sheet in .claude/tasks and the matching case in TEST_PLAN.md only.
@@ -39,3 +39,5 @@ Case counts by identity and viewport, sanitized traces, failures and a reproduci
 - No real AWS, Cursor, IdP or deployment GitHub calls. Dummy adapters only, with no live fallback.
 - Never read state, create real credentials, delete volumes, force-remove worktrees or rewrite history.
 - Report only commands you ran, with their exit result. Skipped, xfail or uncollected is not a pass.
+
+Reject any handback that fails docs/runbooks/DEFINITION_OF_DONE.md.

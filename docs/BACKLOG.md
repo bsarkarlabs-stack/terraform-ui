@@ -13,3 +13,4 @@ Only the integrator edits `api/app/main.py`.
 | P6 | SG and subnet forms, inventory selectors | A02, D03 | ananya-reddy | api/app/registry/catalog_policy.py, routers/subnets.py, web forms and catalog | queued |
 | P7 | Validation UI; simulated plan/approval/apply | F06, G01-G04 | dev-patel | services/runs.py, routers/runs_api.py, web requests and deployments | after P2, P5 |
 | P8 | Connection test, activation, disconnect | K03-K05 | sana-khan | routers/project_admin_api.py, web onboarding, ManageForms | queued |
+| P10 | GitHub and Bitbucket source adapters on local Git (N04) | N04 | kabir-joshi (verifier aman-singh) | new adapter module under api/app/integrations | queued after N03 |

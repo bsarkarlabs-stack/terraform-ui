@@ -75,6 +75,13 @@ EVENT_TYPES = (
     "inventory.updated",  # D.8: a discovery run finished; project-scoped, payload has no AWS values
 )
 PAYLOAD_LIMIT_BYTES = 2048
+VALIDATION_RESULTS = ("passed", "failed", "unavailable")  # a missing tool is "unavailable", never "passed"
+CHECK_MODES = ("real", "simulated")
+RUN_KINDS = ("plan", "apply", "verify")
+RUN_ACTIVE = ("queued", "running")
+RUN_FINISHED = ("succeeded", "failed", "uncertain", "cancelled")
+APPROVAL_DECISIONS = ("approved", "rejected")
+SUMMARY_LIMIT_BYTES = 8192
 OPEN_REQUEST_STATES = tuple(s for s in REQUEST_STATES if s not in ("Completed", "Rejected"))
 
 
@@ -542,6 +549,7 @@ code_revisions = Table(
     Column("validation_status", _str(16), nullable=False, server_default="not_run"),
     _created(),
     UniqueConstraint("request_id", "sequence", name="uq_code_revisions_request_sequence"),
+    UniqueConstraint("id", "request_id", "diff_sha256", name="uq_code_revisions_binding"),
     ForeignKeyConstraint(
         ["request_id", "project_id"], ["requests.id", "requests.project_id"], name="fk_code_revisions_request"
     ),
@@ -577,6 +585,195 @@ idempotency_records = Table(
         name="fk_idempotency_result_request",
     ),
     CheckConstraint("char_length(key) BETWEEN 8 AND 128", name="ck_idempotency_key_len"),
+)
+
+
+# --- validation, local commit, simulated runs, plans and approvals (0010) ------------------------
+# Triggers in 0010 add the rules a constraint cannot express: only a passed validation is committed; only the latest,
+# unexpired plan is decided, never by the requester; an apply run needs a live approval of that plan.
+def _request_fk(table: str) -> ForeignKeyConstraint:
+    return ForeignKeyConstraint(
+        ["request_id", "project_id"], ["requests.id", "requests.project_id"], name=f"fk_{table}_request"
+    )
+
+
+def _when(name: str, nullable: bool = False) -> Column[Any]:
+    return Column(name, cast(Any, DateTime(timezone=True)), nullable=nullable)
+
+
+validation_results = Table(
+    "validation_results",
+    metadata,
+    _id(),
+    _project(),
+    Column("request_id", Uuid, nullable=False),
+    Column("code_revision_id", Uuid, nullable=False),
+    Column("diff_sha256", _str(64), nullable=False),
+    Column("base_sha", _str(40), nullable=False),
+    Column("status", _str(16), nullable=False),
+    Column("mode", _str(16), nullable=False),
+    Column("errors", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
+    _created(),
+    UniqueConstraint("id", "request_id", "code_revision_id", "diff_sha256", name="uq_validation_results_binding"),
+    _request_fk("validation_results"),
+    ForeignKeyConstraint(
+        ["code_revision_id", "request_id", "diff_sha256"],
+        ["code_revisions.id", "code_revisions.request_id", "code_revisions.diff_sha256"],
+        name="fk_validation_results_revision",
+    ),
+    CheckConstraint(f"pg_column_size(errors) <= {SUMMARY_LIMIT_BYTES}", name="ck_validation_results_errors_size"),
+    _in("validation_results", "status", VALIDATION_RESULTS),
+    _in("validation_results", "mode", CHECK_MODES),
+)
+
+local_commits = Table(
+    "local_commits",
+    metadata,
+    _id(),
+    _project(),
+    Column("request_id", Uuid, nullable=False),
+    Column("code_revision_id", Uuid, nullable=False),
+    Column("validation_result_id", Uuid, nullable=False),
+    Column("diff_sha256", _str(64), nullable=False),
+    Column("branch", _str(120), nullable=False),
+    Column("base_sha", _str(40), nullable=False),
+    Column("commit_sha", _str(40), nullable=False),
+    _created(),
+    UniqueConstraint("request_id", "code_revision_id", name="uq_local_commits_revision"),
+    UniqueConstraint("id", "request_id", name="uq_local_commits_id_request"),
+    UniqueConstraint("id", "request_id", "commit_sha", name="uq_local_commits_binding"),
+    _request_fk("local_commits"),
+    ForeignKeyConstraint(
+        ["validation_result_id", "request_id", "code_revision_id", "diff_sha256"],
+        [
+            "validation_results.id",
+            "validation_results.request_id",
+            "validation_results.code_revision_id",
+            "validation_results.diff_sha256",
+        ],
+        name="fk_local_commits_validation",
+    ),
+    CheckConstraint("branch LIKE 'req/%'", name="ck_local_commits_branch"),
+    CheckConstraint("commit_sha ~ '^[0-9a-f]{40}$' AND base_sha ~ '^[0-9a-f]{40}$'", name="ck_local_commits_sha"),
+)
+
+simulated_runs = Table(
+    "simulated_runs",
+    metadata,
+    _id(),
+    _project(),
+    Column("request_id", Uuid, nullable=False),
+    Column("local_commit_id", Uuid, nullable=False),
+    Column("kind", _str(16), nullable=False),
+    Column("status", _str(16), nullable=False, server_default="queued"),
+    Column("state_key_ref", _str(120), nullable=False),  # reference name only, never the state
+    Column("dispatch_key", _str(128), nullable=False),
+    Column("approval_id", Uuid, nullable=True),
+    Column("callback_id", _str(128), nullable=True),
+    Column("summary", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    _created(),
+    _when("finished_at", nullable=True),
+    UniqueConstraint("project_id", "dispatch_key", name="uq_simulated_runs_dispatch"),
+    UniqueConstraint("callback_id", name="uq_simulated_runs_callback"),
+    UniqueConstraint("approval_id", name="uq_simulated_runs_approval"),  # an approval is used once
+    UniqueConstraint("id", "request_id", "local_commit_id", "state_key_ref", name="uq_simulated_runs_binding"),
+    _request_fk("simulated_runs"),
+    ForeignKeyConstraint(
+        ["local_commit_id", "request_id"],
+        ["local_commits.id", "local_commits.request_id"],
+        name="fk_simulated_runs_commit",
+    ),
+    ForeignKeyConstraint(
+        ["approval_id", "request_id"],
+        ["approvals.id", "approvals.request_id"],
+        name="fk_simulated_runs_approval",
+        use_alter=True,
+    ),
+    CheckConstraint("(kind = 'apply') = (approval_id IS NOT NULL)", name="ck_simulated_runs_apply_approval"),
+    CheckConstraint(
+        f"(status IN ({', '.join(repr(s) for s in RUN_FINISHED)})) = (finished_at IS NOT NULL)",
+        name="ck_simulated_runs_finished_matches_status",
+    ),
+    CheckConstraint(f"pg_column_size(summary) <= {SUMMARY_LIMIT_BYTES}", name="ck_simulated_runs_summary_size"),
+    _in("simulated_runs", "kind", RUN_KINDS),
+    _in("simulated_runs", "status", RUN_ACTIVE + RUN_FINISHED),
+    Index(
+        "uq_simulated_runs_active_per_state",
+        "project_id",
+        "state_key_ref",
+        unique=True,
+        postgresql_where=text("status IN ('queued', 'running')"),
+    ),
+)
+
+plan_records = Table(
+    "plan_records",
+    metadata,
+    _id(),
+    _project(),
+    Column("request_id", Uuid, nullable=False),
+    Column("sequence", Integer, nullable=False),
+    Column("run_id", Uuid, nullable=False),
+    Column("local_commit_id", Uuid, nullable=False),
+    Column("commit_sha", _str(40), nullable=False),
+    Column("plan_digest", _str(64), nullable=False),
+    Column("target_id", Uuid, nullable=False),
+    Column("state_key_ref", _str(120), nullable=False),
+    Column("summary", JSONB, nullable=False, server_default=text("'{}'::jsonb")),  # sanitized, never a raw plan
+    _created(),
+    _when("expires_at"),
+    UniqueConstraint("request_id", "sequence", name="uq_plan_records_request_sequence"),
+    UniqueConstraint("run_id", name="uq_plan_records_run"),
+    UniqueConstraint("id", "request_id", "plan_digest", "commit_sha", name="uq_plan_records_binding"),
+    _request_fk("plan_records"),
+    ForeignKeyConstraint(
+        ["request_id", "target_id"], ["requests.id", "requests.target_id"], name="fk_plan_records_target"
+    ),
+    ForeignKeyConstraint(
+        ["run_id", "request_id", "local_commit_id", "state_key_ref"],
+        [
+            "simulated_runs.id",
+            "simulated_runs.request_id",
+            "simulated_runs.local_commit_id",
+            "simulated_runs.state_key_ref",
+        ],
+        name="fk_plan_records_run",
+    ),
+    ForeignKeyConstraint(
+        ["local_commit_id", "request_id", "commit_sha"],
+        ["local_commits.id", "local_commits.request_id", "local_commits.commit_sha"],
+        name="fk_plan_records_commit",
+    ),
+    CheckConstraint("sequence >= 1", name="ck_plan_records_sequence"),
+    CheckConstraint("char_length(plan_digest) = 64", name="ck_plan_records_digest_len"),
+    CheckConstraint("expires_at > created_at", name="ck_plan_records_expiry"),
+    CheckConstraint(f"pg_column_size(summary) <= {SUMMARY_LIMIT_BYTES}", name="ck_plan_records_summary_size"),
+)
+
+approvals = Table(
+    "approvals",
+    metadata,
+    _id(),
+    _project(),
+    Column("request_id", Uuid, nullable=False),
+    Column("plan_record_id", Uuid, nullable=False),
+    Column("plan_digest", _str(64), nullable=False),
+    Column("commit_sha", _str(40), nullable=False),
+    Column("approver_user_id", Uuid, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False),
+    Column("decision", _str(16), nullable=False),
+    Column("reason", _str(200), nullable=True),
+    _created(),
+    _when("expires_at"),
+    UniqueConstraint("plan_record_id", name="uq_approvals_plan"),  # one decision per plan
+    UniqueConstraint("id", "request_id", name="uq_approvals_id_request"),
+    _request_fk("approvals"),
+    ForeignKeyConstraint(
+        ["plan_record_id", "request_id", "plan_digest", "commit_sha"],
+        ["plan_records.id", "plan_records.request_id", "plan_records.plan_digest", "plan_records.commit_sha"],
+        name="fk_approvals_plan",
+    ),
+    CheckConstraint("expires_at > created_at", name="ck_approvals_expiry"),
+    _in("approvals", "decision", APPROVAL_DECISIONS),
 )
 
 # --- append-only history ----------------------------------------------------------------------
@@ -634,11 +831,26 @@ audit_events = Table(
     Index("ix_audit_events_request", "request_id"),
 )
 
-APPEND_ONLY_TABLES = ("request_events", "platform_events", "audit_events")
+APPEND_ONLY_TABLES = (
+    "request_events",
+    "platform_events",
+    "audit_events",
+    "validation_results",
+    "local_commits",
+    "plan_records",
+    "approvals",
+)
 # app/db/inventory.py adds its tables to this metadata after this module has loaded, so the derivation below never sees
-# them and they are named here. discovery_runs (run finish) and inventory_items (upsert on conflict) are updated by the
-# runtime. request_inventory_refs is insert-only (grant SELECT, INSERT), so it is not listed.
-INVENTORY_MUTABLE_TABLES = ("discovery_runs", "inventory_items")
+# them and they are named here. discovery_runs (run finish), inventory_items (upsert on conflict) and the two instance
+# type catalog tables (refresh claim and upsert) and terraform_roots (upsert) are updated by the runtime.
+# request_inventory_refs is insert-only (grant SELECT, INSERT), so it is not listed.
+INVENTORY_MUTABLE_TABLES = (
+    "discovery_runs",
+    "inventory_items",
+    "instance_type_catalog",
+    "instance_type_refresh_state",
+    "terraform_roots",
+)
 MUTABLE_TABLES = tuple(t.name for t in metadata.sorted_tables if t.name not in APPEND_ONLY_TABLES) + (
     INVENTORY_MUTABLE_TABLES
 )

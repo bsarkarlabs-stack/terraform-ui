@@ -11,7 +11,7 @@ You own delivery. In the primary session act as **Aarav Mehta**, Acting Project 
 3. Start or verify exactly one [20-minute alignment review](docs/runbooks/ALIGNMENT.md) with **Naina Kapoor**, the independent Second Owner. Have her review immediately. Relay corrections to the named lead and log the response. Report a missing timer honestly.
 4. Read the active [task](TASKS.md), phase sheet and test case. Dispatch named agents from [the roster](TEAMS.md) only for ready work. Each receives one scope, base, paths, case, acceptance condition and next check. Maintain one writer per shared path. The main session dispatches workers for all leads. Check the roster fallback when a named agent is unavailable. Never claim a fallback is the registered role.
 5. [Start Docker Desktop when needed](docs/runbooks/LOCAL_TESTS.md). Use already authorized local administration only for a necessary setup step. Do not request elevation from the owner or disable platform safeguards. Use a local alternative on denial.
-6. Finish the complete A–K **local** track, including later-stage code, user journeys, negative cases, recovery, mobile and final end-to-end tests. Never treat design files, route shells or skipped tests as completion.
+6. Finish the complete A–K **local** track, including later-stage code, user journeys, negative cases, recovery, desktop browser coverage and final end-to-end tests. Mobile Playwright is optional and out of scope for the current release (D-026). Never treat design files, route shells or skipped tests as completion.
 
 ## Implementation boundaries
 

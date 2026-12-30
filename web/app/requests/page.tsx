@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { StateBadge } from "@/components/StateBadge";
+import { stateLabel } from "@/lib/request-view";
 import { EmptyState, ErrorState, LoadingState, PageHeader, TableWrap } from "@/components/ui";
 import { listRequests } from "@/lib/api/requests";
 import type { RequestOut } from "@/lib/api/types";
@@ -58,7 +59,7 @@ async function RequestsContent({ searchParams }: { searchParams: SearchParams })
             <option value="all">All states</option>
             {REQUEST_STATE_OPTIONS.map((s) => (
               <option key={s} value={s}>
-                {s}
+                {stateLabel(s)}
               </option>
             ))}
           </select>

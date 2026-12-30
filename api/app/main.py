@@ -29,11 +29,15 @@ from app.routers import (
     projects_api,
     requests_api,
     subnets,
+    validation_api,
 )
 from app.services.activity import ActivityLog
 from app.services.inventory_scheduler import start_scheduler
+from app.services.lifecycle_store import ValidationPipeline
 from app.services.request_queue import RequestQueue
 from app.services.workspace import Workspaces
+from app.services.workspace_binding import database_resolver
+from app.services.workspace_validation import bound_validation
 from app.settings import McpSettings
 from app.store.postgres_requests import PostgresRequestStore
 from app.store.requests import InMemoryRequestStore, RequestStore, demo_records
@@ -89,16 +93,39 @@ def create_app(
     if engine is None and base.database_url:
         engine = make_engine(base.database_url)
     chosen = _select_store(store, engine, base, cfg)
+    # E03: with the persistent store, each claim resolves its own source and stack. H5: SBE_SOURCE_REPO is only the
+    # local default of a project without a repository connection.
+    resolver = None
+    if engine is not None and isinstance(chosen, PostgresRequestStore):
+        source_env = {"APP_ENV": os.environ.get("APP_ENV", ""), "SBE_SOURCE_REPO": cfg.source_repo or ""}
+        resolver = database_resolver(engine, source_env)
+    workspaces = Workspaces(cfg.work_dir, cfg.source_repo, resolver)
     queue = RequestQueue(
         store=chosen,
-        workspaces=Workspaces(cfg.work_dir, cfg.source_repo),
+        workspaces=workspaces,
         allowed_projects=cfg.projects,
         lease_ttl=cfg.lease_ttl,
         max_attempts=base.max_attempts,
         heartbeat_timeout=base.heartbeat_timeout,
     )
     # Cursor-origin requests and project context need the database. Without it they are refused, not faked.
-    mcp = build_mcp(queue, ActivityLog(cfg.work_dir), engine, session_ttl=timedelta(hours=base.agent_session_hours))
+    # Stage F: a stored submit is validated and, on a pass, committed to the local req/<code> branch.
+    validate = None
+    if engine is not None and resolver is not None:
+        pipeline = ValidationPipeline(
+            engine,
+            cfg.work_dir,
+            max_attempts=base.max_attempts,
+            promotion_root=workspaces.state_root / "promotion",
+        )
+        validate = bound_validation(pipeline, workspaces)
+    mcp = build_mcp(
+        queue,
+        ActivityLog(cfg.work_dir),
+        engine,
+        session_ttl=timedelta(hours=base.agent_session_hours),
+        validate=validate,
+    )
     mcp_ctx = mcp_lifespan(mcp)
 
     @asynccontextmanager
@@ -135,6 +162,7 @@ def create_app(
     app.include_router(projects_api.router)
     app.include_router(project_admin_api.router)
     app.include_router(requests_api.router)
+    app.include_router(validation_api.router)
     app.include_router(platform_api.router)
     app.include_router(events_api.router)
     app.include_router(inventory_api.router)

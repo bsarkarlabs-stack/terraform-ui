@@ -37,6 +37,19 @@ _BASE_BRANCH_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,100}")
 # Workflow definitions never travel in an ordinary request patch (master section 7.2).
 _PIPELINE_PREFIXES = (".github/", ".bitbucket/")
 _PIPELINE_FILES = ("bitbucket-pipelines.yml",)
+# The only platform variables git receives: no database URL, token or credential reaches git or a program it starts.
+_PASSED_ENV = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR")
+# Nothing configured in, or committed to, a repository may make git run a program.
+NO_EXEC_OPTIONS = (
+    "-c",
+    f"core.hooksPath={os.devnull}",
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    f"core.attributesFile={os.devnull}",
+    "-c",
+    "core.autocrlf=false",
+)
 
 
 class SourceProvider(StrEnum):
@@ -122,7 +135,9 @@ class _LocalGitAdapter:
             patch_file.write_bytes(patch.encode("utf-8"))
             _git(["apply", "--index", "--binary", str(patch_file)], clone, reason="patch_does_not_apply")
             _refuse_pipeline_changes(clone)
-            fingerprint = content_fingerprint(_git(["diff", "--cached", "--no-color", "--binary", base_sha], clone))
+            fingerprint = content_fingerprint(
+                _git(["diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color", "--binary", base_sha], clone)
+            )
 
             existing = _existing_branch(clone, branch, base_sha)
             if existing is None:
@@ -185,7 +200,7 @@ def _existing_branch(clone: Path, branch: str, base_sha: str) -> ExistingBranch 
     listed = _git(["for-each-ref", "--format=%(objectname)", f"refs/remotes/origin/{branch}"], clone).strip()
     if not listed:
         return None
-    diff = _git(["diff", "--no-color", "--binary", base_sha, listed], clone)
+    diff = _git(["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--binary", base_sha, listed], clone)
     if not diff.strip():
         raise SourceHostError("content_differs")
     return ExistingBranch(commit_sha=listed, content_fingerprint=content_fingerprint(diff))
@@ -198,19 +213,27 @@ def _refuse_pipeline_changes(clone: Path) -> None:
             raise SourceHostError("pipeline_file_in_patch")
 
 
+def git_env() -> dict[str, str]:
+    """A secret-free environment: the file protocol only, no prompt and no user configuration."""
+    return {
+        **{name: os.environ[name] for name in _PASSED_ENV if name in os.environ},
+        "GIT_ALLOW_PROTOCOL": "file",
+        "GIT_ATTR_NOSYSTEM": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+    }
+
+
 def _git(args: list[str], cwd: Path | None = None, *, reason: str = "git_failed") -> str:
     env = {
-        **os.environ,
-        "GIT_ALLOW_PROTOCOL": "file",
-        "GIT_TERMINAL_PROMPT": "0",
+        **git_env(),
         "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_AUTHOR_NAME": "SBE platform",
         "GIT_AUTHOR_EMAIL": "platform@sbe.invalid",
         "GIT_COMMITTER_NAME": "SBE platform",
         "GIT_COMMITTER_EMAIL": "platform@sbe.invalid",
     }
-    options = ["-c", f"core.hooksPath={os.devnull}", "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false"]
+    options = [*NO_EXEC_OPTIONS, "-c", "commit.gpgsign=false"]
     try:
         completed = subprocess.run(  # noqa: S603 - list arguments, no shell
             ["git", *options, *args],  # noqa: S607 - git is found on PATH by design

@@ -11,10 +11,10 @@
 // - The commit SHA must be a lowercase hex id of 7 to 40 characters. Any other value is not shown.
 // - The error state shows fixed text. A code from the caller is shown only when it has the code format.
 
-export const VALIDATION_STEP_STATES = ["pending", "running", "passed", "failed", "skipped"] as const;
+export const VALIDATION_STEP_STATES = ["pending", "running", "passed", "failed", "skipped", "unknown"] as const;
 export type ValidationStepState = (typeof VALIDATION_STEP_STATES)[number];
 
-export const VALIDATION_STATUSES = ["running", "validated", "needs_correction", "failed"] as const;
+export const VALIDATION_STATUSES = ["running", "validated", "needs_correction", "failed", "waiting", "unavailable"] as const;
 export type ValidationStatus = (typeof VALIDATION_STATUSES)[number];
 
 export interface ValidationStepInput {
@@ -31,6 +31,28 @@ export interface ValidationProgressData {
   maxAttempts: number;
   branchName: string | null;
   commitSha: string | null;
+  // Set from the validation report (F06). "simulated" is labelled so it is never read as a real check.
+  mode?: "real" | "simulated" | null;
+  baseSha?: string | null;
+  findings?: readonly FindingInput[];
+  findingsTotal?: number;
+  history?: readonly HistoryInput[];
+}
+
+export interface FindingInput {
+  code: string;
+  ruleId: string;
+  path: string;
+  line: number | null;
+  severity: string;
+}
+
+export interface HistoryInput {
+  revision: number;
+  status: "passed" | "failed" | "unavailable";
+  mode: "real" | "simulated";
+  findingsTotal: number;
+  at: string;
 }
 
 export type ValidationProgressSource =
@@ -78,6 +100,11 @@ export type ValidationProgressView =
       retryExhausted: boolean;
       branchText: string;
       commitText: string;
+      modeText: string | null;
+      baseText: string | null;
+      findings: FindingInput[];
+      findingsNote: string | null;
+      history: HistoryInput[];
     };
 
 const STATUS_VIEW: Record<ValidationStatus, { label: string; tone: BadgeTone; message: MessageView }> = {
@@ -101,6 +128,16 @@ const STATUS_VIEW: Record<ValidationStatus, { label: string; tone: BadgeTone; me
     tone: "bad",
     message: { tone: "error", text: "The request failed validation and cannot be retried automatically." },
   },
+  waiting: {
+    label: "Waiting",
+    tone: "neutral",
+    message: { tone: "info", text: "The latest submission has no validation result yet." },
+  },
+  unavailable: {
+    label: "Validator unavailable",
+    tone: "attention",
+    message: { tone: "warn", text: "The validator did not give a result. This is not a pass." },
+  },
 };
 
 const STEP_STATE_VIEW: Record<ValidationStepState, { label: string; tone: BadgeTone }> = {
@@ -109,6 +146,7 @@ const STEP_STATE_VIEW: Record<ValidationStepState, { label: string; tone: BadgeT
   passed: { label: "Passed", tone: "good" },
   failed: { label: "Failed", tone: "bad" },
   skipped: { label: "Skipped", tone: "neutral" },
+  unknown: { label: "No result", tone: "neutral" },
 };
 
 function isFailureCode(value: string): boolean {
@@ -169,10 +207,19 @@ function buildReadyView(data: ValidationProgressData): ValidationProgressView {
   const shown = valid.slice(0, MAX_DISPLAYED_FAILURE_CODES);
   const retry = formatRetryText(data.attempts, data.maxAttempts);
 
+  const findings = [...(data.findings ?? [])];
+  const unshown = (data.findingsTotal ?? findings.length) - findings.length;
+  const commitText = formatCommitSha(data.commitSha);
+  // A pass without a recorded commit must not say that one exists.
+  const message: MessageView =
+    data.status === "validated" && commitText === NOT_RECORDED
+      ? { tone: "success", text: "Validation passed. No local commit is recorded yet." }
+      : status.message;
+
   return {
     kind: "ready",
     status: { label: status.label, tone: status.tone },
-    message: status.message,
+    message,
     currentCheck: running ? running.label : "No check is running.",
     steps: data.steps.map((step) => ({
       id: step.id,
@@ -186,7 +233,17 @@ function buildReadyView(data: ValidationProgressData): ValidationProgressView {
     retryText: retry.text,
     retryExhausted: retry.exhausted,
     branchText: formatBranchName(data.branchName),
-    commitText: formatCommitSha(data.commitSha),
+    commitText,
+    modeText:
+      data.mode === "simulated"
+        ? "Simulated validator. This is not a real check."
+        : data.mode === "real"
+          ? "Real validator"
+          : null,
+    baseText: data.baseSha && COMMIT_SHA_PATTERN.test(data.baseSha) ? data.baseSha : null,
+    findings,
+    findingsNote: unshown > 0 ? `${unshown} more ${unshown === 1 ? "finding is" : "findings are"} not shown.` : null,
+    history: [...(data.history ?? [])],
   };
 }
 

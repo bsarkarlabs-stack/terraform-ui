@@ -58,12 +58,22 @@ export function newSummary(tag: string): string {
   return `E2E ${tag} ${RUN}${Math.floor(Math.random() * 1000)}`;
 }
 
-// A valid aws_subnet configuration with a CIDR that is unlikely to repeat (an identical open request is refused).
+// Mock VPC is 10.10.0.0/16. Seeded subnets occupy 10.10.1.0/24 and 10.10.2.0/24. Each call takes a distinct /24
+// inside that VPC so helper-created requests do not overlap each other or the seed. An identical open request is refused.
+let nextInVpcOctet = 40 + (Date.now() % 80);
+function cidrInsideMockVpc(): string {
+  const octet = nextInVpcOctet++;
+  return `10.10.${octet}.0/24`;
+}
+
+// A valid aws_subnet configuration matching SUBNET_FIELDS and the mock VPC contract used by flows.spec.ts.
 export function subnetConfiguration(): Record<string, string> {
   return {
     vpc_id: "vpc-mock-01",
-    cidr_block: `10.${Math.floor(Math.random() * 200) + 20}.${Math.floor(Math.random() * 250)}.0/24`,
+    subnet_name: `e2e-acc-${RUN}${Math.floor(Math.random() * 1000)}`,
+    cidr_block: cidrInsideMockVpc(),
     availability_zone: "mock-az-a",
+    route_table_id: "rtb-mock-private",
   };
 }
 

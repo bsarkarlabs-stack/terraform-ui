@@ -2,6 +2,7 @@
 
 // The persistent change form (C4-1, C4-2). The primary way to ask for a Terraform change. The values go to the
 // server action, which checks them and creates the request. The prompt builder stays on the catalog page only.
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 import { OperationChoice } from "@/components/OperationChoice";
@@ -33,6 +34,7 @@ export function NewChangeForm({
   modifyChoices,
   initialOperation,
   initialItemId,
+  dedicatedHref,
 }: {
   slug: string;
   targetKey: string;
@@ -44,6 +46,9 @@ export function NewChangeForm({
   initialOperation: "create" | "modify";
   // Set when the form was opened from an inventory row. The page checks it is one of modifyChoices.
   initialItemId: string | null;
+  // Subnets and security groups are created on their own forms, which know the VPC and apply the platform rules. The
+  // provider fields here cannot express them, so a create is not sent from this form.
+  dedicatedHref?: string;
 }) {
   const router = useRouter();
   const [summary, setSummary] = useState("");
@@ -109,6 +114,22 @@ export function NewChangeForm({
     } finally {
       if (!navigating) setPending(false);
     }
+  }
+
+  if (dedicatedHref && operation === "create") {
+    return (
+      <>
+        <OperationChoice operation={operation} onChange={setOperation} />
+        <p className="notice">
+          A new <code>{form.resource_type}</code> is requested on its own form, which lists the VPCs of {targetLabel}.
+        </p>
+        <p>
+          <Link className="btn primary" href={dedicatedHref}>
+            Open the {form.resource_type} form
+          </Link>
+        </p>
+      </>
+    );
   }
 
   return (
@@ -238,6 +259,14 @@ export function NewChangeForm({
               {field.description || "No description in the provider schema."}
               {kind ? " Choose from this target's inventory. Only deployed resources are offered." : ""}
             </small>
+            {kind && choices !== null && choices.length === 0 && (
+              <small style={{ display: "block" }}>
+                <Link href={`/inventory?project=${encodeURIComponent(slug)}&target=${encodeURIComponent(targetKey)}`}>
+                  Open the inventory of this target
+                </Link>{" "}
+                to run a discovery, then reload this page.
+              </small>
+            )}
             {message && (
               <span id={errorId} className="error" style={{ display: "block" }}>
                 {message}

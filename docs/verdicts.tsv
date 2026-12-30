@@ -1,0 +1,10 @@
+# case	result	revision	verifier	note
+T-N03	PASS	7baa3dd	zoya-mirza	44 passed 3 xfailed on git archive
+T-N04	PASS	9d6be53	aman-singh	local repositories only
+T-B01	PASS	working-tree	aman-singh	trigger fix, verified before the freeze; rerun on df700b45 due
+T-F01	PASS	working-tree	zoya-mirza	tree changed during testing
+T-F02	FAIL	working-tree	zoya-mirza	no worker wall limit
+T-F03	FAIL	working-tree	zoya-mirza	false passed
+T-F05	FAIL	working-tree	zoya-mirza	stale result promotes
+T-A02	FAIL	working-tree	ritu-saxena	browser findings, web fixes not re-verified
+T-A03	FAIL	working-tree	ritu-saxena	browser findings, web fixes not re-verified

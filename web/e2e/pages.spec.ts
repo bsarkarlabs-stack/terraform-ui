@@ -1,5 +1,5 @@
-// T-C10 to T-C14: every connected page loads, has no WCAG A/AA violations (axe), is captured for review, has no
-// horizontal page scroll at 390 px, and shows pending integrations as pending.
+// T-C10 to T-C14: every connected page loads, has no WCAG A/AA violations (axe), is captured for review, and shows
+// pending integrations as pending. The @mobile 390 px case is optional and out of scope for this release (D-026).
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { CONNECTED_PAGES, PROJECT, hasPageHorizontalScroll, shotPath } from "./helpers";
@@ -57,7 +57,10 @@ test("T-C14: integrations that are not built yet say so, and show no success", a
       ? page.locator("main [role='status'], main [role='alert']")
       : page.locator("main");
     const shown = await scope.allInnerTexts();
-    expect(shown.join("\n"), `${path} shows a success message`).not.toMatch(SUCCESS_TEXT);
+    // "No run has succeeded for this target yet" is a pending/failure sentence. Strip it so SUCCESS_TEXT still
+    // fails the test when a real success word (deployed, succeeded, success) remains.
+    const withoutPending = shown.join("\n").replace(/No run has succeeded for this target yet\.?/gi, "");
+    expect(withoutPending, `${path} shows a success message`).not.toMatch(SUCCESS_TEXT);
   }
 });
 

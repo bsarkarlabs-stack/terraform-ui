@@ -1,7 +1,7 @@
 """M8 (E23): a session credential is refused in any MCP tool argument, as a value or as a mapping key, at any depth.
 The refusal happens in the tool-audit wrapper, before the tool runs, and the activity log never holds the credential,
-even when the credential was passed as the request id. Only the argument side is covered here; the transport of the
-credential (E23-1) is still an open decision, so the E23-01 and E23-02 strict xfail tests stay as they are.
+even when the credential was passed as the request id. The credential itself travels in the x-sbe-agent-session
+header (E23-1), never as a tool argument.
 """
 
 from __future__ import annotations
@@ -9,11 +9,13 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
 from app.services.agent_session_auth import AgentSessionAuth, InMemorySessionStore
 from tests.contract.test_mcp_tools import LOCAL_BASE, _call, _settings
+from tests.mcp_agent_support import stub_session  # noqa: F401 - fixture
 
 REFUSAL = "Session credential refused in tool arguments."
 
@@ -57,7 +59,7 @@ def test_a_refused_call_is_logged_without_the_credential(tmp_path: Path) -> None
     work = tmp_path / "work"
     with TestClient(create_app(_settings(tmp_path, None)), base_url=LOCAL_BASE) as client:
         # The credential is in request_id here: the log must not take it from there.
-        _call(client, "get_request_configuration", {"request_id": CREDENTIAL, "lease_token": "not-a-token"})
+        _call(client, "get_request_configuration", {"request_id": CREDENTIAL})
         _call(client, "get_terraform_schema", {"resource_type": CREDENTIAL})
     log = (work / "_activity.log").read_text(encoding="utf-8")
     assert "refused" in log
@@ -66,6 +68,7 @@ def test_a_refused_call_is_logged_without_the_credential(tmp_path: Path) -> None
     assert CREDENTIAL[:40] not in log
 
 
+@pytest.mark.usefixtures("stub_session")
 def test_ordinary_arguments_still_reach_the_tool(tmp_path: Path) -> None:
     with TestClient(create_app(_settings(tmp_path, None)), base_url=LOCAL_BASE) as client:
         is_error, schema = _call(client, "get_terraform_schema", {"resource_type": "aws_subnet"})

@@ -1,7 +1,6 @@
-// F.12 (display part): validation progress panel. Presentational only. It takes the source state as a prop and
-// renders what buildValidationProgressView returns. It makes no API call and opens no event stream. Stub data is
-// passed in until the API and SSE wiring exist.
-import { Alert, DefinitionList, EmptyState, ErrorState, LoadingState } from "./ui";
+// F.12: validation progress panel. Presentational only. It takes the source state as a prop and renders what
+// buildValidationProgressView returns. The request page loads the report; LiveUpdates refreshes that page on events.
+import { Alert, DefinitionList, EmptyState, ErrorState, LoadingState, TableWrap } from "./ui";
 import { buildValidationProgressView, type ValidationProgressSource } from "../lib/validation-progress";
 
 export function ValidationProgress({ source }: { source: ValidationProgressSource }) {
@@ -45,6 +44,8 @@ export function ValidationProgress({ source }: { source: ValidationProgressSourc
 
       <Alert tone={view.message.tone}>{view.message.text}</Alert>
 
+      {view.modeText && <p className="hint">{view.modeText}</p>}
+
       <p>
         <strong>Current check:</strong> {view.currentCheck}
       </p>
@@ -71,10 +72,66 @@ export function ValidationProgress({ source }: { source: ValidationProgressSourc
       )}
       {view.failureNote && <p className="hint">{view.failureNote}</p>}
 
+      {view.findings.length > 0 && (
+        <TableWrap caption="Findings">
+          <table>
+            <thead>
+              <tr>
+                <th>Code</th>
+                <th>Rule</th>
+                <th>Location</th>
+                <th>Severity</th>
+              </tr>
+            </thead>
+            <tbody>
+              {view.findings.map((f, i) => (
+                <tr key={`${f.ruleId}-${f.path}-${i}`}>
+                  <td>{f.code}</td>
+                  <td>{f.ruleId}</td>
+                  <td>{f.line === null ? f.path : `${f.path}:${f.line}`}</td>
+                  <td>{f.severity}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableWrap>
+      )}
+      {view.findingsNote && <p className="hint">{view.findingsNote}</p>}
+
+      {view.history.length > 0 && (
+        <TableWrap caption="Submission history">
+          <table>
+            <thead>
+              <tr>
+                <th>Submission</th>
+                <th>Result</th>
+                <th>Validator</th>
+                <th>Findings</th>
+                <th>When</th>
+              </tr>
+            </thead>
+            <tbody>
+              {view.history.map((h, i) => (
+                <tr key={`${h.revision}-${h.at}-${i}`}>
+                  <td>{h.revision}</td>
+                  <td>{h.status}</td>
+                  <td>{h.mode}</td>
+                  <td>{h.findingsTotal}</td>
+                  <td>{h.at}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableWrap>
+      )}
+
+      <h3>Local branch</h3>
+      <p className="hint">The commit stays in a local repository. Nothing is pushed.</p>
       <DefinitionList
         items={[
           ["Retries", view.retryExhausted ? `${view.retryText}. No retries left.` : view.retryText],
           ["Branch", view.branchText],
+          ...(view.baseText ? [["Base", view.baseText] as [string, string]] : []),
           ["Commit", view.commitText],
         ]}
       />

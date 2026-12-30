@@ -37,7 +37,13 @@ GOOD_BODY: dict[str, Any] = {
     "operation": "create",
     "resource_type": "aws_subnet",
     "summary": "Private subnet for the app tier",
-    "configuration": {"vpc_id": "vpc-mock-01", "cidr_block": "10.10.3.0/24", "availability_zone": "mock-az-a"},
+    "configuration": {
+        "vpc_id": "vpc-mock-01",
+        "subnet_name": "app-private-a",
+        "cidr_block": "10.10.3.0/24",
+        "availability_zone": "mock-az-a",
+        "route_table_id": "rtb-mock-private",
+    },
 }
 
 

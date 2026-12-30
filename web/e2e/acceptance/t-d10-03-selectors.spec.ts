@@ -17,25 +17,25 @@ test("T-D10-03: a selector offers only verified inventory values, and no typed i
   await expectIdentity(request, "e2e-admin");
 
   // The API offers only deployed values, and the fixture deployment is not verified (its run is partial).
-  const selector = await request.get(`${API_URL}/api/v1/projects/${PROJECT}/targets/unified-uat/selectors/vpc`);
+  const selector = await request.get(`${API_URL}/api/v1/projects/${PROJECT}/targets/unified-uat/selectors/subnet`);
   expect(selector.status()).toBe(200);
   const apiValues = (await selector.json()).options.map((o: { value: string }) => o.value).sort();
   expect(apiValues).toEqual([]);
 
-  const response = await page.goto(`/requests/new?project=${PROJECT}&target=unified-uat&type=aws_subnet`);
+  const response = await page.goto(`/requests/new?project=${PROJECT}&target=unified-uat&type=aws_instance`);
   expect(response?.status()).toBe(200);
 
-  const vpc = page.locator("select#field-vpc_id");
-  await expect(vpc).toBeVisible();
-  await expect(page.locator("input#field-vpc_id")).toHaveCount(0);
+  const subnet = page.locator("select#field-subnet_id");
+  await expect(subnet).toBeVisible();
+  await expect(page.locator("input#field-subnet_id")).toHaveCount(0);
 
   // The select offers exactly the API's values (none), with only the empty placeholder.
-  const offered = await vpc.locator("option").evaluateAll((options) =>
+  const offered = await subnet.locator("option").evaluateAll((options) =>
     options.map((option) => (option as HTMLOptionElement).value).filter((value) => value !== ""),
   );
   expect(offered.sort()).toEqual(apiValues);
-  await expect(vpc.locator("option", { hasText: "e2e-shared-vpc" })).toHaveCount(0);
-  await expect(vpc.locator("option", { hasText: "e2e-mock-vpc" })).toHaveCount(0);
+  await expect(subnet.locator("option", { hasText: "e2e-shared-vpc" })).toHaveCount(0);
+  await expect(subnet.locator("option", { hasText: "e2e-mock-vpc" })).toHaveCount(0);
 });
 
 test("T-D10-03: the modify path offers the Git-defined fixture item as a configuration-only change", async ({
