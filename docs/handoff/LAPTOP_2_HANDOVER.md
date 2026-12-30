@@ -13,7 +13,7 @@ secrets, tokens, `.env` values, account IDs or long logs here.
 | I02-A | Completed | Database | NOT RUN | de108f25945b249b5e472b0fa74a0cd721623e04 | 2026-12-30 18:48 IST |
 | I01-A | Completed | Lead (Reliability agent not launched; memory under 2 GB) | NOT RUN | 1e291aaafb70a7b3107186a56e776a2669dcca05 | 2026-12-30 18:55 IST |
 | GRD-1 | Completed | Senior | NOT RUN | 4d391f6d02dc27136d9811e1ee127c2e7a1a9180 | 2026-12-30 18:42 IST |
-| K02 | Completed | Lead (gap close; agents not launched; free memory under 2 GB) | NOT RUN | pending this commit | 2026-12-30 19:00 IST |
+| K02 | Completed | Lead (gap close; agents not launched; free memory under 2 GB) | NOT RUN | f98cb747c2f8e5573b3e507cb66ac44bac834353 | 2026-12-30 19:00 IST |
 | K03 | Completed | Lead (Backend and Frontend agents not launched; free memory under 2 GB) | NOT RUN | bc6909968c4b60168596b2758e943a9b51789915 | 2026-12-30 18:51 IST |
 | PERF-01 | Completed | Lead (Reliability agent not launched; memory under 2 GB) | NOT RUN | 19187e2824bef470b6bafedafa6850463c20160f | 2026-12-30 18:58 IST |
 | I02-B | Blocked | - | - | - | 2026-12-30 18:54 IST |
@@ -38,7 +38,7 @@ Changes needed in a restricted file, scope questions, or blockers.
 Add the newest entry at the top. Copy this block.
 
 ### K02 gap · 2026-12-30 19:00 IST
-Code commit:            pending this commit
+Code commit:            f98cb747c2f8e5573b3e507cb66ac44bac834353
 Based on:               a532989e70c9027283aa5954877139b6ece512a2
 Developer / QA:         Lead / NOT RUN (development only; l2 agents not launched because free memory was under 2 GB)
 What works now:         The stack form can enter an optional dependency as target-key:source-folder. A self dependency or a cycle is refused on the form and on POST /stacks with 400 on field depends_on. GET stacks still returns the C7 fields and also depends_on.
