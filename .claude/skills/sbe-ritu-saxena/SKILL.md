@@ -40,4 +40,4 @@ Case counts by identity and viewport, sanitized traces, failures and a reproduci
 - Never read state, create real credentials, delete volumes, force-remove worktrees or rewrite history.
 - Report only commands you ran, with their exit result. Skipped, xfail or uncollected is not a pass.
 
-Reject any handback that fails docs/runbooks/DEFINITION_OF_DONE.md.
+Reject any handback that fails docs/runbooks/DEFINITION_OF_DONE.md. Under D-037, a browser PASS on matching hashes can support task VERIFIED. It is not formal milestone acceptance. Do not repeat an unchanged passing run.

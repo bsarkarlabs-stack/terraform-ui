@@ -520,3 +520,746 @@ Observed results only. Newest at the bottom.
 - `.env` is git-ignored and not in `f6f41ba`. Baseline commit contains Compose, Dockerfiles, agents and skills.
 - Wave 1 assigned: I03-A first, then K01, I02-A, I01-A, GRD-1. Wave 2 documented with its conditions.
 - Push authorized for `parallel-development` only. Laptop 1 dirty C–F files are not part of that baseline.
+- Pushed `origin/parallel-development` = `e90ef59a58b07f201eb0ea6a0164ae8fb7e8815f`. `git ls-remote` matched. `dev`, `staging`, `uat` and `main` were not pushed.
+
+## 2026-12-30 16:30 · F04 independent retest (Zoya)
+
+- Hashes matched before and after. HEAD is now `e90ef59` from the docs-only handover commit. Product hashes unchanged.
+- Focused **31 passed**. E.19 **3 passed**. Provider-block pair **2 passed**. No skip or xfail.
+- A base `provider-block` is left to the full run. A newly added provider block still fails the early check.
+- F04 not accepted. Dirty tree. F04 files released so F05 can start.
+
+## 2026-12-30 16:37 · Alignment review (Naina, read-only)
+
+- Checkpoint, not a timer. Verdict **NOT ALIGNED**.
+- Closed from 16:13: F02 ledger, L2-SETUP, `workspace.py` on F04.
+- Findings: `docs/LEDGER_CF.md` header still said 16:13 and do-not-push; F05 row did not show Karan active.
+- Held: C-F 0/19; `origin/parallel-development` = `e90ef59`; `dev` not pushed.
+
+## 2026-12-30 16:38 · Alignment corrections (Aarav)
+
+- Ledger header restamped to 16:38 and the 16:28 `parallel-development` push.
+- F05 row restamped: Karan active, not accepted.
+- Naina reread is the next check.
+
+## 2026-12-30 16:43 · D-037 and execution restart (Aarav)
+
+- User directive 16:41: optimize execution; mark tasks VERIFIED after targeted tests and independent QA on an identifiable revision; reserve formal acceptance for milestones, staging and UAT.
+- D-037 recorded. Ledger, task register, testing backlog, definition of done, release gate, QA skill and status updated.
+- F04 product hashes still match Zoya 16:30. F02 script hashes still match Ritu 16:24. C02 and C03 host hashes still match. None marked VERIFIED yet: required browser or remaining cases are still open, and Meera is checking case completeness.
+- Karan F05 still running; not interrupted. Laptop 2 handover still Pending; not interrupted.
+- Host free memory 1.05 GB. `origin/parallel-development` = `e90ef59`. `dev` not pushed. VERIFIED 0/19. Formal acceptance 0/19.
+- Dispatched, Karan F05 left running: Naina `77a6fbdf`, Meera `6a7fbb92`, Kavya `606d3dd8`, Isha `b5396d4c` (`support.ts` only), Zoya `1adb7d9d` read-only case map, Aman `b3f5034b` T-SI-19 and E.20 raw pytest, Vikram `db9b2394` stack readiness. Browser rebuild held: 1.05 GB free, no image build during a later browser run.
+- Kavya 16:43: Ready now are Isha `support.ts` and Aman T-SI-19. E.20 raw pytest waits for F05 because `test_request_store.py` and `test_agent_work_status.py` import `requests_db.create_request`. E02, F06, E03, G01 and C02 browser stay Waiting. Aman redirected to T-SI-19 only.
+
+## 2026-12-30 16:43 · Alignment review (Naina, read-only)
+
+- Verdict **NOT ALIGNED**. 16:37 corrections closed. D-037, DoD item 5, staging gate, F05, Laptop 2 and the push hold matched.
+- Findings: TASK_REGISTER still said Not accepted and cited a dirty tree on F04; TESTING_BACKLOG still deferred task verdicts until a commit and still showed F02/F04 as 14:40 FAIL; ledger mixed Not accepted with not VERIFIED.
+- Held: VERIFIED 0/19; formal C–F acceptance 0/19; Karan F05 and Laptop 2 not interrupted; `dev` not pushed.
+
+## 2026-12-30 16:45 · Alignment corrections (Aarav)
+
+- Register C02, C03, D04, F02, F04 restamped to not VERIFIED, with the real open case. Dirty tree is no longer a VERIFIED blocker.
+- Ledger remaining Not accepted rows restamped to not VERIFIED. E04 raw rerun recorded as waiting for F05.
+- Backlog task-verdict row now allows SHA or matching file hashes. F02 and F04 rows restamped to the 16:24 and 16:30 independent results, still not VERIFIED.
+- Naina reread is the next check.
+- 16:44: Naina reread `9034a3fe` aborted before a verdict. Not restarted. The 16:45 restamp remains unread by Naina. Aborted is not ALIGNED.
+
+## 2026-12-30 16:44 · Stack readiness (Vikram, read-only)
+
+- Docker Engine 29.6.2. Live `127.0.0.1:3000` and `:8000` 200. E2e `127.0.0.1:13000` and `:18000` 200. Identity `e2e-admin`. Bind localhost only.
+- Live and e2e API/web images are older than the working tree. `stack_conflict.py` is missing in both APIs. Browser C02/C03/D04/E04 stay NOT RUN until a rebuild.
+- Free memory about 1021 MB. Karan tests still running. No rebuild, restart or browser suite. Rebuild waits until F05 tests finish and free memory is safer than about 1 GB.
+
+## 2026-12-30 16:45 · T-SI-19 independent QA (Aman)
+
+- Hashes matched before and after: `events_api.py` `EF73B89C98B79493DCB8B2B8BF59524AD995813E4A1DC6C23E9307A07470E558`, `test_stage_i_event_hold.py` `9A856A6C881BD76BE18378BEF56126FEECA8B408C58CCA52DEAC451C02DE467B`. Aarav rechecked the same hashes after the return.
+- Command: `docker compose -p sbe-aarav-aman --profile test run --rm tests` pytest `tests/unit/test_stage_i_event_hold.py`. Raw summary: **1 passed in 12.10s**. Exit 0. No skip or xfail.
+- E.20 NOT RUN this wave; waits for F05. `sbe-aarav-aman` stopped; volumes kept; Karan left running.
+- T-SI-19 marked **VERIFIED** under D-037. Not formal C-F acceptance. C-F VERIFIED stays 0/19.
+
+## 2026-12-30 16:45 · C–F case completeness (Meera, read-only)
+
+- VERIFIED **0/19**. Formal C–F acceptance **0/19**. Named hashes still match. No tests run this turn.
+- F02 missing on current hashes: secrets, socket, checksum, unapproved module, limit breach, tool versions.
+- F04 missing: `test_mcp_validation_feedback.py`, `test_workspace_feedback.py`, no-HCL-fix assertion, web feedback consumer.
+- C02/C03/D04/E04 browser NOT RUN. D04 and E.20 raw output unseen. D01 independent T-D01 open. F03 F.2/F.7 independent verify open. F05 writer active. C04, D05, E02, E03, F06 blocked.
+- Next QA when a test slot opens: F04 both-consumers files, then F02 remaining T-F02 cases, then F03 independent rewrite verify. Do not start those while Karan and Aman already occupy the two test slots.
+
+## 2026-12-30 16:46 · C02 harness helper writer (Isha)
+
+- `support.ts` hash `17675E7DDA65EF48E2A52301D90DFE8452EF9EB5D21C37FD29755F3A96CD631B`. New `web/acceptance-support.test.ts` hash `8CC1EFE29B9492399CA23FE15E4ADC6B78D5340E87D897950197B15448DDF97E`. Aarav rechecked both hashes and the `fail` stdin branch.
+- Writer: before fix 1 failed, 1 passed; after fix **2 passed**, exit 0. tsc and eslint clean. Not independent.
+- Live `fail` and T-C02 browser NOT RUN. C02 not VERIFIED. Ritu assigned independent host QA.
+- 16:47: Ritu helper QA `98b38e5b` aborted after reading skills, before hashes or vitest. Aborted is not PASS. Superseded: restarted 18:39; Ritu 18:40 independent helper QA **PASS**, **2 passed**.
+
+## 2026-12-30 16:46 · F02/F04 case map (Zoya, read-only)
+
+- Hashes matched. No tests run. F02 and F04 cannot be recommended VERIFIED.
+- F02 PASS on current scripts: no egress, missing mirror, real tools. NOT RUN: secrets, host socket, checksum, unapproved module, limit breach. Next: `bash validator/test_worker.sh`. API T-F13-03 last ran on older `validation.py`. Neighbour file now has F05 edits.
+- F04 PASS: stable schema, safe messages, retry limits, terminal exhaustion, no platform HCL. NOT RUN: `tests/db/test_mcp_validation_feedback.py::test_mcp_submit_and_dashboard_share_feedback_shape` and `tests/unit/test_workspace_feedback.py`.
+- F03 still unverified on current files. F05 stays open while Karan writes.
+- Queued for the next free test slot: F04 both-consumers, then `validator/test_worker.sh`, then F03 independent selectors. Karan and Aman still occupy the two API test slots.
+
+## 2026-12-30 16:48 · F05 writer return (Karan)
+
+- Hashes match: `requests_db.py` `9AC4E413ED4F13C6E0361C77885114DA5EE1918F618DA0E562DBDDACAE45FA6B`, `stack_conflict.py` `9320CCBBC5823728EC37A976E14C1D26893BD73D7F543087819D10977D7F4FCC`, `test_stage_f_conflict_and_validator.py` `6247D88C3F4A32A476B3E7A8A14E47953F86B29D0CEE3A4BDCA8F9E64697C7F5`.
+- Writer: F.4 **5 passed**; F.4+F.11+promotion **35 passed**. Not independent.
+- Neighbour FAIL, still creating two open requests on one stack: `test_create_stores_the_matching_active_stack_and_replay_keeps_it`, `test_T_F10_03_two_concurrent_runs_on_one_stack_are_serialized`, `test_stale_and_foreign_tokens_are_refused_after_a_failure`, `test_t_e02_dashboard_to_cursor_and_cursor_to_dashboard`.
+- Handback rejected. F.4 stays. Neighbour tests must close the first request or use another stack, except T-F10-03 which must keep proving serialization without weakening F.4. `sbe-aarav-karan` stopped; volume kept.
+
+## 2026-12-30 16:49 · D01 independent QA (Aman)
+
+- Hashes matched before and after on the six discovery files. Command: aman compose pytest of `test_aws_discovery.py`, `test_terraform_discovery.py`, `test_discovery_config.py`. Raw summary: **155 passed in 47.35s**. Exit 0.
+- T-D01 **FAIL**. Required cases NOT RUN: two projects, two targets, multiple regions, cross-scope deny, stale deny, throttled deny, partial deny, zero state reads. Missing-role deny and zero AWS traffic PASS on moto.
+- D01 not VERIFIED. Aditya assigned to add the missing T-D01 assertions. `sbe-aarav-aman` stopped; volumes kept.
+
+## 2026-12-30 16:50 · F05 neighbour repair (Rohan, writer)
+
+- `api/tests/db/test_request_rules_both_origins.py` now rejects the dashboard request before the Cursor create. Replay and stack_id assertions kept. F.4 product code unchanged.
+- Writer container pytest: **20 passed in 28.16s**, exit 0. Not independent.
+- Rohan reported hash `11820b5a…` which is not SHA-256. Aarav SHA-256: `34E8D6410DBC4392CBA345552D2E994F0D5DE57A193FA59F24DF45707B26ABF9`.
+- Kabir and Priya neighbour repairs still open. F05 not VERIFIED.
+
+## 2026-12-30 16:51 · F05 neighbour repair (Priya, writer)
+
+- `api/tests/db/test_mcp_session_credential.py` SHA-256 `C483C6FD024F958C6BC07DC4BE6E2B2B1A28E4DD60D1B2CAE38BCA5D5C95D360`. Aarav rechecked the hash. Cursor create now uses a second target and stack. Dashboard-to-Cursor stays on the first stack. Credential and origin assertions kept. F.4 product code unchanged.
+- Writer container pytest: **6 passed in 25.47s**, exit 0. Not independent.
+- Kabir neighbour repair still running. F05 not VERIFIED.
+
+## 2026-12-30 16:53 · F05 neighbour repair (Kabir, writer) and D-038
+
+- Correction-loop hash `E42B476558543AFA45CA3866240A44DF53137967FCBB4DBE94C5AE566D468CCB`. Foreign-token test now uses a second stack. Writer: that test PASS.
+- `test_stage_f_retry_and_errors.py` unchanged `A0A37600FA465B9EA9E9826BADADED09113B8724455222BDE222BF7176B2B553`. T-F10-03 FAIL: second `claimed(target)` gets F.4 409. Both files: **24 passed, 1 failed**.
+- D-038: keep F.4. Rewrite T-F10-03 to prove stack-lock serialization without two open creates. Kabir assigned the rewrite. F05 not VERIFIED.
+
+## 2026-12-30 16:56 · D01 writer return (Aditya)
+
+- Hashes match: `interface.py` `1E2B1827…`, `terraform_source.py` `B39471AB…`, three discovery test files as reported.
+- Writer: **165 passed**, T-D01 subset **10 passed**. Not independent.
+- Handback rejected. `api/app/services/inventory.py` `collect_aws` still calls `discover_aws_inventory` directly. `run_scoped_discovery` is not on the live inventory path. DoD item 3. Aditya assigned the wire and one test through `collect_aws`. D01 not VERIFIED.
+
+## 2026-12-30 16:57 · T-F10-03 rewrite (Kabir, writer)
+
+- File: `api/tests/unit/test_stage_f_retry_and_errors.py`. Aarav SHA-256 `78C9045BABBD6DCC9023589589AFC196287A4C91FC9A8814C52810DBBBA35149`. Matches Kabir.
+- F.4 product hashes unchanged: `requests_db.py` `9AC4E413…`, `stack_conflict.py` `9320CCBB…`.
+- Writer: **9 passed in 24.08s**, exit 0. Not independent. Rewrite matches D-038: second create is 409; same-request second validation waits on the advisory lock. T-F10-04 unchanged.
+- Zoya assigned independent F05 QA. Aman assigned E.20 raw pytest. F05 not VERIFIED. C–F VERIFIED 0/19.
+
+## 2026-12-30 17:00 · E.20 independent API/DB (Aman)
+
+- Command: `pytest tests/db/test_request_store.py tests/db/test_agent_work_status.py tests/db/test_agent_session_list.py`
+- Raw: **20 passed in 32.24s**, exit 0. TREE_MOVED=no. Aarav rechecked hashes.
+- API/DB PASS. Browser NOT RUN. T-E20-04 fixme. E04 not VERIFIED.
+
+## 2026-12-30 17:00 · F05 case map (Meera, read-only)
+
+- Named T-F4-01/02 tests exist. T-F10-03 rewrite covers Cursor second-create 409 and same-stack wait.
+- Missing: cross-origin 409 (dashboard open then Cursor create, or reverse). Neighbours close or switch stack.
+- T-F05 independent status is older than current hashes.
+- Zoya PASS of the current files cannot close F05. F04 both-consumers and `test_workspace_feedback.py` still NOT RUN.
+- Writer for the missing cross-origin 409 test waits until Zoya's current F.4 run finishes, so hashes stay still.
+
+## 2026-12-30 17:02 · Naina 17:01 restamp
+
+- Naina 17:01 **NOT ALIGNED**. Six findings accepted.
+- `collect_aws` now calls `run_scoped_discovery`. D01 writer tests still running. `inventory.py` `4E990DE2…`.
+- Headers, ledger, register, backlog and status restamped. C–F VERIFIED 0/19. Formal acceptance 0/19.
+
+## 2026-12-30 17:04 · F05 F.4 independent QA (Zoya)
+
+- Hashes match Aarav recheck. TREE_MOVED=no.
+- F.4 file **13 passed in 26.11s**, exit 0. Neighbours **51 passed in 87.75s**, exit 0.
+- T-F10-03: second Cursor create refused; same-request second validation waits on advisory lock. T-F10-04 different stacks not blocked.
+- T-F05 NOT RUN. Cross-origin 409 unasserted. F05 not VERIFIED.
+
+## 2026-12-30 17:05 · F04 both-consumers independent QA (Aman)
+
+- Hashes match Aarav recheck. TREE_MOVED=no.
+- Command selectors: `test_mcp_submit_and_dashboard_share_feedback_shape` and `tests/unit/test_workspace_feedback.py`
+- Raw: **6 passed in 23.78s**, exit 0.
+- F04 not VERIFIED: web feedback consumer and case-completeness still open.
+
+## 2026-12-30 17:06 · Naina 17:05 restamp
+
+- Naina 17:05 **NOT ALIGNED**. Six findings accepted.
+- Free memory **966 MB**. Rebuild still held: images older than the tree; tests running.
+- `inventory.py` hash now `1A4BDEAEBE721B079FA8B83F19134BFC225388B1670BE1D0DFBCD27E6B790A72` while Aditya edits.
+- Aman 17:05 F04 both-consumers **6 passed** is now in ledger, register, backlog and status.
+- C–F VERIFIED 0/19. Formal acceptance 0/19.
+
+## 2026-12-30 17:06 · T-F05 independent QA (Zoya)
+
+- Hashes match Aarav recheck: `test_local_promotion.py` `3FF0F078…`, `local_promotion.py` `DF793C4E…`, `test_stage_f_local_branch.py` `81AA056E…`. TREE_MOVED=no.
+- Raw: **22 passed in 22.00s**, exit 0. Race, interrupt, stale refusal, no remote push PASS.
+- F05 not VERIFIED: cross-origin 409 still unasserted.
+
+## 2026-12-30 17:07 · Naina 17:06 restamp
+
+- Naina 17:06 **NOT ALIGNED**. Five findings accepted.
+- T-F05 independent PASS is now in status, ledger, register and backlog.
+- D01 hash restamped to `1A4BDEAE…`. Neighbour fail logged from Aditya transcript; raw pytest not yet returned.
+- Karan 17:04 assignment logged; he is writing and running the cross-origin F.4 tests.
+
+## 2026-12-30 17:07 · F04 case map (Meera, read-only)
+
+- F04 cannot be VERIFIED. Web consumer `api/tests/contract/test_web_api_contract.py` NOT RUN. Hash `B19A9D3E…`.
+- OpenAPI feedback schema `test_validation_api_feedback_schema.py` hash `DFB32CEE…` is writer-only.
+- Correction-loop file was in Zoya 17:04 neighbour **51 passed**.
+- Aman assigned independent runs of the two remaining F04 files.
+
+## 2026-12-30 17:08 · F05 cross-origin writer (Karan)
+
+- File `api/tests/unit/test_stage_f_conflict_and_validator.py` SHA-256 `8124F8514DA4C633FFC213EF5F570F1FF2F638AB97BCDD7AE669093329C15EE1`. Aarav rechecked.
+- Product hashes unchanged: `requests_db.py` `9AC4E413…`, `stack_conflict.py` `9320CCBB…`.
+- New tests: dashboard open then Cursor refused naming the code; Cursor open then dashboard 409 naming the code. First request stays Pending, `stack_id` set.
+- Writer: **15 passed**. Not independent. F05 not VERIFIED.
+
+## 2026-12-30 17:09 · F04 remaining independent QA (Aman)
+
+- Hashes match Aarav recheck. TREE_MOVED=no.
+- Command: `pytest tests/contract/test_web_api_contract.py tests/unit/test_validation_api_feedback_schema.py`
+- Raw: **10 passed in 13.51s**, exit 0. Whole repo is mounted at `/srv/repo`, so the web contract tests ran.
+- F04 not marked VERIFIED yet: Meera recheck and F01 dependency still open. Closed 17:13.
+
+## 2026-12-30 17:10 · F01 independent QA (Zoya) · VERIFIED
+
+- Hashes match Aarav recheck. TREE_MOVED=no.
+- Run 1: **81 passed in 32.05s**, exit 0. Run 2 F1.1: **5 passed, 8 deselected in 6.44s**, exit 0.
+- T-F01: off-root, symlink, binary, oversized, workflow, unexpected script, init count zero on rejection. F1.1 lock rule PASS.
+- F01 marked **VERIFIED** under D-037. Formal C–F acceptance stays **0/19**. C–F VERIFIED **1/19**.
+- Free memory **993 MB**.
+- Naina 17:07 reread aborted before a verdict; not restarted. Last completed alignment verdict remains 17:06 NOT ALIGNED.
+
+## 2026-12-30 17:12 · F04 case completeness (Meera, read-only)
+
+- Every T-F04 case independently PASS on current hashes. F01 VERIFIED. Recommend VERIFIED. Did not mark it.
+
+## 2026-12-30 17:13 · F04 VERIFIED (Aarav)
+
+- Aarav rehash match: `mcp_server.py` `B6DE3BE6…`, `validation.py` `7472ABD4…`, `request_queue.py` `B71A6532…`, `workspace.py` `AC8F6A99…`, `workspace_feedback.py` `1DC8A1D3…`, `validation_api.py` `F9568EC6…`, `web/lib/api/validation.ts` `21F9164D…`, `test_mcp_validation_feedback.py` `7BC077C9…`, `test_workspace_feedback.py` `12D424E1…`, `test_web_api_contract.py` `B19A9D3E…`, `test_validation_api_feedback_schema.py` `DFB32CEE…`, `test_stage_e_b_validation_loop.py` `E1364B6C…`, `test_stage_f_retry_and_errors.py` `78C9045B…`, `test_validation_correction_loop.py` `E42B4765…`.
+- T-F04: both consumers, web consumer, stable schema, safe messages, retry limits, terminal exhaustion, no platform-generated HCL. All independently PASS.
+- F04 marked **VERIFIED** under D-037. Formal C–F acceptance stays **0/19**. C–F VERIFIED **2/19**.
+
+## 2026-12-30 17:13 · F.4 independent QA (Zoya)
+
+- Hashes match Aarav recheck: `test_stage_f_conflict_and_validator.py` `8124F851…`, `requests_db.py` `9AC4E413…`, `stack_conflict.py` `9320CCBB…`. TREE_MOVED=no.
+- Raw: **15 passed in 36.15s**, exit 0. Cross-origin 409 both directions PASS.
+- Neighbour hashes still match 17:04 **51**. T-F05 hashes still match 17:06 **22**.
+- F05 not VERIFIED: F03 is not VERIFIED.
+
+## 2026-12-30 17:13 · D01 writer repair (Aditya)
+
+- Aarav rehash match: `inventory.py` `4A4896BBB59132FEFB994F9718F5EC1D20F9795888686D5E3F969E4B0638B7D2`, `interface.py` `1709C0CB8821FDBC34EE2ED4789163C7648F1DEA005A5F5083B542602664D2BA`, `test_aws_discovery.py` `C526F488E10A2A0D07943E97EF2C4CF3F27959F1507F0452EFD7FEF991F36559`.
+- Source: `collect_aws` calls `run_scoped_discovery`. `_execute_locked` passes run scope when the collector accepts it.
+- Writer: **274 passed**, ruff and mypy clean. Not independent. D01 not VERIFIED.
+
+## 2026-12-30 17:14 · Meera F05 case map aborted
+
+- Meera 17:13 F05 read-only case map aborted before a verdict. Not restarted.
+- F05 stays not VERIFIED: F03 is not VERIFIED. Zoya 17:13 F.4 independent **15 passed** still stands.
+
+## 2026-12-30 17:14 · F02 remaining validator cases (Ritu)
+
+- Aarav rehash match: `validator/check.sh` `7FF35CB113F7C444F3324E0CFC2FAF73FB88331C0F7B0DECF6F9FEDBCC89415D`, `validator/worker.sh` `A742F6E8CAB54FFB8673D8D1B3BD7462D09B30BFC261010588E008F67171B43C`, `validator/test_worker.sh` `A9B90B310D163772837748069E18904131B0B3580349416E4DDD73557D7D770B`.
+- Raw: **passed=31 failed=0**, exit 0. Secrets, host socket, checksum, unapproved module, limit breach PASS.
+- Sandbox hashes still match Ritu 16:20: `test_sandbox_real.py` `8FB90024…`, `sandbox.py` `F3EA8733…`, `test_validation_real_validator.py` `8E881A34…`.
+- Real API T-F13-03 16:20 used `validation.py` `FC19B309…`. Current hash is `7472ABD4…`. Independent rerun assigned. F02 not VERIFIED.
+- 17:16: Ritu real T-F13-03 rerun aborted after reading skills, before hashes or pytest. Not restarted. Aborted is not PASS. Real API T-F13-03 on current `validation.py` stays NOT RUN.
+
+## 2026-12-30 17:17 · F03 independent QA (Aman)
+
+- Aarav rehash match on the listed F03 files, including `validation.py` `7472ABD4…` and `test_stage_f_conflict_and_validator.py` `8124F851…`.
+- Run 1: **39 passed in 63.38s**, exit 0. Run 2 real benign/bad: **2 passed in 183.80s**, exit 0.
+- NOT RUN: `api/tests/db/test_validation_app_real.py`. F02 not VERIFIED. F03 not VERIFIED.
+
+## 2026-12-30 17:17 · T-D01 independent QA (Zoya)
+
+- Aarav rehash match: `inventory.py` `4A4896BB…`, `interface.py` `1709C0CB…`, `test_aws_discovery.py` `C526F488…`. TREE_MOVED=no.
+- Raw: **70 passed in 72.54s**, exit 0. Live throttle through `collect_aws` PASS.
+- Zero state reads NOT RUN: `test_T_D01_planted_terraform_tfstate_is_never_read` was not collected. D01 not VERIFIED.
+
+## 2026-12-30 17:20 · E01 independent QA (Aman)
+
+- Aarav rehash match on the 18 listed files, including `mcp_server.py` `B6DE3BE6C562501E78E46720BE636C6BE3CF24FF4121E6914D47CEC234D0BF77`. TREE_MOVED=no.
+- Raw: **164 passed, 7 deselected in 81.24s**, exit 0. The 7 deselected are `cursor_real` E.11 cases.
+- T-E01: reviewed tool set, unscoped/expired/stale refusal, secret refusal. Apply/shell/state tools are not in the reviewed set.
+- E01 not VERIFIED: D02 is not VERIFIED. Formal C–F acceptance stays **0/19**.
+
+## 2026-12-30 17:20 · T-D01 zero state reads (Zoya)
+
+- Aarav rehash match: `inventory.py` `4A4896BB…`, `interface.py` `1709C0CB…`, `test_terraform_discovery.py` `1B003BB08C6FE6E404F199BFA2EFC45735A1D22F3DA067381A46EBDA52EF0B83`. TREE_MOVED=no.
+- Collect listed `test_T_D01_planted_terraform_tfstate_is_never_read`. Raw: **15 passed in 8.78s**, exit 0.
+- Every T-D01 case now independently PASS on current hashes. D01 not VERIFIED: C01 is not VERIFIED.
+
+## 2026-12-30 17:37 · F03 real app/DB path (Aman)
+
+- Aarav rehash match: `validation.py` `7472ABD4…`, `test_validation_app_real.py` `937DB96E4BE67E59C29A3C168766F5BC926A7335A556C337E9E0027C2C8A923D`, `test_validation_real_validator.py` `8E881A34…`, `check.sh` `7FF35CB1…`, `worker.sh` `A742F6E8…`. TREE_MOVED=no.
+- Raw: **1 passed in 118.32s**, 0 skipped, exit 0. MCP submit, real validator, `CodeCommitted`, report `passed`/`real`.
+- F03 not VERIFIED: F02 is not VERIFIED. Formal C–F acceptance stays **0/19**.
+
+## 2026-12-30 17:38 · Naina 17:37 NOT ALIGNED restamp
+
+- Naina 17:37: **NOT ALIGNED**. Checkpoint, not a timer. Held facts: C–F VERIFIED **2/19** (F01, F04), formal acceptance **0/19**, F02/F03/D01/E01 stay unverified, aborts stay aborted, Laptop 2 handover is not PASS.
+- Restamp 17:38: ledger header; testing backlog F04/F.4/T-E17/T-F10/task-verdict rows; evidence 17:10 count; F04 register Effort and Commit SHA; Laptop 2 Docker limit in evidence, register and backlog; Meera F05 abort in status and F05 ledger row. Evidence 17:10 time order was not fixed at 17:38.
+- Laptop 2 17:36: no Docker Desktop. Development only there. Docker QA and handover Docker check stay on Laptop 1. Handover stays Pending. Do not mark Docker PASS from Laptop 2.
+- Meera 17:13 F05 case map aborted; not restarted. F05 stays not VERIFIED.
+- No task marked VERIFIED by this restamp. Formal C–F acceptance stays **0/19**.
+
+## 2026-12-30 17:43 · Naina 17:42 NOT ALIGNED restamp
+
+- Naina 17:42: **NOT ALIGNED**. Checkpoint, not a timer. Six of seven 17:37 findings closed. Remaining: `docs/EVIDENCE.md` still listed 17:10 F01 after 17:12 and 17:13.
+- Restamp 17:43: moved the 17:10 F01 block to sit after 17:09 and before 17:12. Count stays C–F VERIFIED **1/19** at 17:10.
+- Held facts unchanged: C–F VERIFIED **2/19** (F01, F04). Formal acceptance **0/19**. F02/F03/F05/D01/E01 stay unverified. Aborts stay aborted. Laptop 2 handover Pending. `dev` unpushed.
+- No task marked VERIFIED by this restamp.
+
+## 2026-12-30 17:44 · Naina 17:43 ALIGNED
+
+- Naina 17:43 reread: **ALIGNED**. Checkpoint, not a timer. 17:42 finding closed: 17:10 F01 block sits after 17:09 and before 17:12.
+- Held facts match: C–F VERIFIED **2/19** (F01, F04). Formal acceptance **0/19**. F02/F03/F05/D01/E01 stay unverified. Aborts stay aborted. Laptop 2 handover Pending. `dev` unpushed.
+- Host: **549 MB** free of 11,926 MB. Battery **6%** discharging. Docker Engine 29.6.2. Running stacks: `sbe-e2e` and `sbe-aarav-live`. Targeted Docker QA held: free memory below the ~1 GB concurrency note, and battery 6%.
+- No task marked VERIFIED by this review. Next timer due about 17:57.
+
+## 2026-12-30 17:49 · F02 real API T-F13-03 assigned (Zoya)
+
+- Host: **964 MB** free. Battery **11%** charging. Docker Engine 29.6.2.
+- Assigned Zoya independent real API T-F13-03 on current `validation.py` `7472ABD4…`. Ritu 17:16 abort stays aborted, not restarted.
+- One test-running agent. Rebuild held. F02 not VERIFIED until this run returns. `dev` unpushed.
+
+## 2026-12-30 17:57 · F02 independent T-F13-03 (Zoya) · VERIFIED
+
+- Aarav rehash match: `validation.py` `7472ABD4323AF11B4AF607A5B798B52A1BC74E09725BCE7DE949C4B00D4274B4`, `test_validation_real_validator.py` `8E881A342BA44FFA6A39B41D0CE08513DAAEB1BD9FD7E652FED4C717C57314E3`, `check.sh` `7FF35CB113F7C444F3324E0CFC2FAF73FB88331C0F7B0DECF6F9FEDBCC89415D`, `worker.sh` `A742F6E8CAB54FFB8673D8D1B3BD7462D09B30BFC261010588E008F67171B43C`, `sandbox.py` `F3EA8733F0A6576A7E4684109A71ACCAACF13ADDD3807027084630DD17384B00`, `test_sandbox_real.py` `8FB9002452BF76812D62A7BBE542D6D4C307B8B2CC26D9DD1EA3BA8596DD6BD7`, `test_worker.sh` `A9B90B310D163772837748069E18904131B0B3580349416E4DDD73557D7D770B`. TREE_MOVED=no.
+- Zoya raw: **3 passed in 292.94s**, 0 skipped, exit 0. Cases: tflint, validate, init. Outcome unavailable, never a pass.
+- Earlier independent PASS still on matching hashes: Ritu 16:20 sandbox **11 passed**; Ritu 17:14 `test_worker.sh` **31 passed**. Unchanged tests not repeated.
+- Ritu 17:16 abort stays aborted, not restarted.
+- F02 marked **VERIFIED** under D-037. C–F VERIFIED **3/19** (F01, F02, F04). Formal C–F acceptance stays **0/19**.
+- F03 case-completeness map assigned. D04 API container rerun assigned.
+
+## 2026-12-30 17:59 · D04 API independent rerun (Aman)
+
+- Aarav rehash match: `inventory.py` `4A4896BB…`, `inventory_api.py` `3D071971…`, `web/lib/api/inventory.ts` `4FC5B981…`, unit `AD91C9B0…`, db `589D6168…`, `interface.py` `1709C0CB…`. TREE_MOVED=no.
+- Raw: **31 passed in 23.03s**, 0 skipped, exit 0. `sbe-aarav-aman` stopped. Volumes kept.
+- D04 not VERIFIED: T-D04 browser NOT RUN. Formal C–F acceptance stays **0/19**.
+
+## 2026-12-30 18:00 · F03 case map (Zoya) · VERIFIED
+
+- Zoya 17:59 read-only map: every T-F03 clause independently PASS on current hashes. No tests rerun. Unchanged tests not repeated.
+- Aarav rehash match on the F03 files Zoya named, including `validation.py` `7472ABD4…` and `test_validation_app_real.py` `937DB96E…`.
+- F01 and F02 VERIFIED. F03 marked **VERIFIED** under D-037. C–F VERIFIED **4/19**. Formal C–F acceptance stays **0/19**.
+- F05 case-completeness map assigned.
+
+## 2026-12-30 18:00 · Zoya F05 case map aborted
+
+- Zoya 18:00 F05 read-only case map aborted before a verdict. Not restarted. Aborted is not PASS.
+- Meera 17:13 F05 case map abort stays aborted.
+- F05 stays not VERIFIED. F03 and F04 VERIFIED. C–F VERIFIED **4/19**. Formal C–F acceptance stays **0/19**.
+
+## 2026-12-30 18:12 · Accelerate dispatch
+
+- Host **1054 MB** free. Battery **41%** charging. `sbe-e2e` and `sbe-aarav-live` healthy. Images older than dirty tree. Rebuild still held pending Vikram.
+- Active: Aman F05 case map; Ritu C01 investigation; Rohan SG bypass; Arjun mutable creator; Neha F06 prep; Vikram rebuild hold; Naina alignment; Kavya remaining defects.
+- Zoya 18:00 and Meera 17:13 F05 aborts not restarted. `dev` unpushed. C–F VERIFIED **4/19**. Formal acceptance **0/19**.
+
+## 2026-12-30 18:13 · Naina alignment · NOT ALIGNED
+
+- Overdue checkpoint, not a timer. Last ALIGNED 17:43. Next due was about 17:57.
+- Held git and D-037 counts matched: `dev` `e90ef59`, C–F VERIFIED **4/19**, formal **0/19**. No task marked VERIFIED.
+- Findings: overdue review; `status.md` omitted D04; F05 register omitted Meera 17:13 abort and Aman 18:12 map; F06 still waited on VERIFIED F04; ledger header still 18:00.
+- Restamped 18:14. Naina reread assigned. This is not C–F acceptance.
+
+## 2026-12-30 18:13 · C01 desktop investigation (Ritu)
+
+- Read-only. No Playwright, rebuild, restart or file edits. `sbe-e2e` healthy as `e2e-admin`. Images 13:41–13:42, older than dirty tree.
+- 14:13 full desktop still **FAIL**: **76 collected, 48 passed, 5 failed, 23 skipped**, exit 1. T-C8/T-C9 identity legs; T-C10 last targeted PASS 14:26, not rerun.
+- No independent Aman T-C01 PASS on current hashes. C01 not VERIFIED. D01 stays held.
+- Next after rebuild: targeted T-C10, then requester T-C8, then auditor T-C9. Full desktop only after those legs.
+
+## 2026-12-30 18:13 · Remaining C–F defects (Kavya)
+
+- Read-only. C–F VERIFIED **4/19**. Formal **0/19**.
+- Ready now: Zoya T-D02 including eligible-import success; Tanvi T-E20-04 spec assertion. Browser cases wait for rebuild.
+- F06 implementation waits for F05 and C02. F04 is VERIFIED.
+- Rohan and Arjun already own the two security writers. No second writer on those paths.
+
+## 2026-12-30 18:14 · Next assignments after Naina restamp
+
+- Host **1078 MB** free. Battery **44%** charging. `sbe-aarav-rohan` and `sbe-aarav-arjun` test DBs running.
+- Assigned: Naina reread of 18:12 findings; Ritu browser rebuild prep, no full desktop, no rebuild; Tanvi T-E20-04 spec assertion only; Zoya T-D02 read-only map including eligible-import success.
+- Aman stays on F05 map. T-C01 waits for Aman. Rebuild still held pending Vikram. C–F VERIFIED **4/19**. Formal **0/19**.
+
+## 2026-12-30 18:15 · F05 case map (Aman) · VERIFIED
+
+- Aman read-only map: every T-F05 and T-F4 clause independently PASS on current hashes. No tests rerun. Unchanged tests not repeated.
+- Aarav rehash match: `requests_db.py` `9AC4E413ED4F13C6E0361C77885114DA5EE1918F618DA0E562DBDDACAE45FA6B`, `stack_conflict.py` `9320CCBBC5823728EC37A976E14C1D26893BD73D7F543087819D10977D7F4FCC`, `test_stage_f_conflict_and_validator.py` `8124F8514DA4C633FFC213EF5F570F1FF2F638AB97BCDD7AE669093329C15EE1`, `local_promotion.py` `DF793C4E6AB8C02A3D5A513214D530BA15E7652BA24C5B9B01996923114DE3F4`, `test_local_promotion.py` `3FF0F078EDA09B6EBBF89E26C547B52104119D71088555EE6F8AFA68CF35D081`, `test_stage_f_local_branch.py` `81AA056E0397EE29084219EAC74719D7B76F2B66B2F1C7A941DF47F17508D079`. TREE_MOVED=no.
+- Independent runs still on those hashes: Zoya 17:06 T-F05 **22 passed**; Zoya 17:13 F.4 **15 passed**; Zoya 17:04 neighbours **51 passed**.
+- Meera 17:13 and Zoya 18:00 maps stay aborted. F03 and F04 VERIFIED.
+- F05 marked **VERIFIED** under D-037. C–F VERIFIED **5/19**. Formal C–F acceptance stays **0/19**.
+
+## 2026-12-30 18:15 · SG bypass writer (Rohan)
+
+- Writer only. No files edited. Raw: **42 passed, 0 skipped, 0 xfailed in 32.87s**, exit 0. `sbe-aarav-rohan` stopped; volume kept.
+- Hashes: `resource_rules.py` `F57832DA…`, `security_group_rules.py` `228AB4F7…`, both-origins `34E8D641…`, `requests_db.py` `9AC4E413…`.
+- Writer run is not independent QA. Aman assigned independent rerun. Finding not closed.
+
+## 2026-12-30 18:15 · F06 prep (Neha)
+
+- Prep only. No product edits. F.12 unit **1 passed, 4 xfailed**. Display vitest **66 passed**. Browser NOT RUN. Xfail is not PASS.
+- F05 now VERIFIED. F06 implementation still waits for C02.
+
+## 2026-12-30 18:14 · Naina reread · ALIGNED
+
+- Checkpoint, not a timer. 18:12 findings closed on the 18:14 restamp. C–F VERIFIED then **4/19**. Formal **0/19**.
+- F05 VERIFIED 18:16 is after this reread. Next alignment about 18:32. This is not C–F acceptance.
+
+## 2026-12-30 18:16 · Rebuild hold (Vikram)
+
+- Rebuild needed, unsafe now. Free memory oscillating around 1 GB. `sbe-e2e` images 13:41–13:42. `stack_conflict.py` absent from running APIs.
+- Do not stop `sbe-aarav-live`. Do not delete volumes. Rebuild `sbe-e2e` only after writer tests stop and free memory is stably above 1 GB.
+
+## 2026-12-30 18:16 · Browser prep (Ritu) and T-D02 map (Zoya)
+
+- Ritu: `sbe-e2e` healthy as `e2e-admin`. `proj-modify` missing. Browser cases still NOT RUN. No Playwright.
+- Zoya T-D02 map: eligible-import success is asserted in current tests. No independent PASS on current product hashes. D02 not VERIFIED. Container run waits for a free test slot.
+
+## 2026-12-30 18:17 · T-E20-04 spec (Tanvi)
+
+- Writer only. Changed `web/e2e/acceptance/t-e-agent-views.spec.ts`. Aarav rehash match `2F1C968481BCA64428EF9D3A89077C40656404E1B7E8100AF01D80CC1BA1D5B2`. `agent-execution-status.ts` still `8E5A1246…`.
+- Assertion now: GET `/agents` `status_label` `connected` and `last_attempt_failed` true; Status badge Failed. Case stays `test.fixme`. Browser NOT RUN. Host vitest writer **55 passed**.
+- Independent helper QA abort 16:47 later restarted 18:39; Ritu 18:40 independent helper QA **PASS**. Meera assigned read-only spec review. E04 not VERIFIED.
+
+## 2026-12-30 18:17 · SG bypass independent QA (Aman)
+
+- Independent of Rohan 18:15 writer run. Raw: **42 passed in 28.89s**, 0 skipped, 0 xfailed, exit 0. TREE_MOVED=no.
+- Aarav rehash match: `resource_rules.py` `F57832DA…`, `security_group_rules.py` `228AB4F7…`, both-origins `34E8D641…`, `requests_db.py` `9AC4E413…`, `test_network_form_requests.py` `340DA16A…`, `test_security_group_rules.py` `BE7B14FF…`.
+- Finding closed on these hashes. `sbe-aarav-aman` stopped; volumes kept. Not formal C–F acceptance.
+- Aman assigned T-C01 independent QA. Zoya T-D02 container run still waits for a free test slot.
+
+## 2026-12-30 18:18 · Arjun stall check and T-D02 run
+
+- Arjun transcript last write 18:14:10. `sbe-aarav-arjun-db-1` still up; no tests container. Not interrupted. Mutable creator still unverified.
+- Zoya assigned independent T-D02 container run on the 18:16 hashes. D02 not VERIFIED until that run returns.
+
+## 2026-12-30 18:19 · T-D04 browser spec missing (Ritu prep)
+
+- Ritu browser prep already recorded 18:16. New blocker: no T-D04 Playwright spec in `web/e2e`. Component tests only.
+- Ananya assigned to write the T-D04 spec only. No Playwright. No rebuild. D04 not VERIFIED.
+- Arjun transcript still last wrote 18:14:10 at 18:19. Stall over 5 minutes. Not interrupted. Mutable creator unverified.
+
+## 2026-12-30 18:17 · F06 still closed (Neha return)
+
+- Neha prep already recorded 18:15. F05 is now VERIFIED. TASKS.md F06 still needs C02. C02 not VERIFIED. F06 implementation stays closed.
+
+## 2026-12-30 18:20 · Meera T-E20-04 spec review aborted
+
+- Meera 18:17 read-only spec review aborted before a verdict. Aborted is not PASS.
+- Restarted 18:38. Meera 18:39 independent spec review **PASS** on hash `2F1C9684…`. Case stays fixme. Browser NOT RUN. E04 not VERIFIED.
+
+## 2026-12-30 18:20 · Aman T-C01 QA aborted
+
+- Aman 18:17 T-C01 independent QA aborted before a verdict. Aborted is not PASS.
+- Restart queued 18:37. No pytest counts yet. C01 not VERIFIED. D01 stays held. 14:13 desktop FAIL stands.
+
+## 2026-12-30 18:20 · Zoya T-D02 container run aborted
+
+- Zoya 18:18 independent T-D02 container run aborted before a verdict. Aborted is not PASS.
+- Restarted 18:41. No pytest counts from the abort. D02 not VERIFIED. E01 stays held.
+
+## 2026-12-30 18:20 · Ananya T-D04 spec write aborted
+
+- Ananya 18:19 T-D04 Playwright spec write aborted before a file was added. Aborted is not PASS.
+- Restarted 18:38. D04 not VERIFIED.
+
+## 2026-12-30 18:25 · Arjun 0011 writer return
+
+- Writer container run: **29 passed in 23.41s**, exit 0. Not independent QA.
+- Hashes: `0011_approval_session_bind.py` `A6F0692611599DC99710142A1ED5FCF08FE881131C8CDBF7BDF418B4724026C9`; `test_lifecycle_records.py` `A417F449714BA68BFE28851475A315C6D04B7BFE15C0DD400163A54924FE4FE5`.
+- Finding stays open until independent QA.
+
+## 2026-12-30 18:37 · Naina alignment · NOT ALIGNED
+
+- Checkpoint, not a timer. Last ALIGNED 18:14.
+- Findings: overdue review; status frozen at 18:20; ledger header 18:16; evidence stopped at 18:20; T-F12 still said migration 0011; register partly stale; 0011 writer 29 passed is not independent QA.
+- C–F VERIFIED **5/19**. Formal acceptance **0/19**.
+
+## 2026-12-30 18:38 · INT-1 fetch
+
+- `origin/parallel-development` = `13f026615ff52e33c3c701e8a220769607602e7f`.
+- I03-A commit `f740fd9b2e3fb5ae782c5b03d9a6994abd5840a9` is an ancestor.
+- No overlap with current dirty `dev` files. Merge held. Laptop 2 worktree not touched.
+
+## 2026-12-30 18:38 · Ananya T-D04 spec restart
+
+- User 18:37 asked to restart the aborted spec write. Ananya restarted. Spec file not yet returned.
+
+## 2026-12-30 18:38 · Meera T-E20-04 spec review restart
+
+- User 18:37 asked to restart the 18:20 abort. Meera restarted independent spec review.
+
+## 2026-12-30 18:39 · C02 proj-modify seed
+
+- Applied `api/tests/e2e/inventory_fixture.sql` on `sbe-e2e-db-1`. `proj-modify` now exists. Browser still NOT RUN.
+
+## 2026-12-30 18:39 · Meera T-E20-04 spec review
+
+- Independent review **PASS** on hash `2F1C968481BCA64428EF9D3A89077C40656404E1B7E8100AF01D80CC1BA1D5B2`.
+- Case stays `test.fixme`. E04 not VERIFIED. Browser NOT RUN.
+
+## 2026-12-30 18:39 · Ritu C02 helper QA restart
+
+- User 18:37 asked to restart the 16:47 abort. Ritu restarted independent helper QA.
+
+## 2026-12-30 18:40 · Ritu C02 helper QA
+
+- Independent host QA **PASS**. `npx vitest run acceptance-support.test.ts`: **2 passed**, exit 0.
+- Hashes match writer 16:46: `support.ts` `17675E7DDA65EF48E2A52301D90DFE8452EF9EB5D21C37FD29755F3A96CD631B`; `acceptance-support.test.ts` `8CC1EFE29B9492399CA23FE15E4ADC6B78D5340E87D897950197B15448DDF97E`.
+- `GET /api/v1/projects/proj-modify` **200** as `e2e-admin`. Browser C02 NOT RUN. C02 not VERIFIED.
+
+## 2026-12-30 18:40 · Naina reread · NOT ALIGNED
+
+- Five of seven 18:37 findings closed. Finding 4 reopened: evidence order and missing restart blocks. Finding 7 stays open: 0011 independent QA.
+- C–F VERIFIED **5/19**. Formal acceptance **0/19**.
+
+## 2026-12-30 18:41 · Aarav restamp after Naina 18:37
+
+- Response: restamped `status.md`, ledger header, register, testing backlog T-F12 to migration 0012, and evidence.
+- 0011 independent QA remains open. Writer 29 passed is not a close.
+
+## 2026-12-30 18:41 · Zoya T-D02 container QA restart
+
+- Zoya restarted independent T-D02 container verification after the 18:20 abort.
+
+## 2026-12-30 18:41 · Ananya T-D04 spec write
+
+- New file `web/e2e/acceptance/t-d04-inventory-refresh.spec.ts`, SHA-256 `5DB5BBF9C409BE92A9804AE4AE1B30FD1E12845E173A8B90C33808F0E17C4D6F`.
+- Six T-D04 clauses mapped. Playwright NOT RUN. D04 not VERIFIED. Independent spec review assigned to Ritu.
+
+## 2026-12-30 18:42 · Aarav restamp after Naina 18:40 reread
+
+- Corrected evidence order, Ananya/Ritu restart blocks, and status helper line.
+- 0011 independent QA remains open.
+
+## 2026-12-30 18:42 · Naina reread · NOT ALIGNED
+
+- Five 18:40 record findings closed. New stale lines: Meera 18:20 abort, E04 helper wording, ledger header, register D02 restart, historical helper abort.
+- Finding 7 stays open: 0011 independent QA.
+- C–F VERIFIED **5/19**. Formal acceptance **0/19**.
+
+## 2026-12-30 18:43 · Aarav restamp after Naina 18:42 reread
+
+- Corrected Meera 18:20 abort to restarted / 18:39 PASS, E04 helper wording, ledger header, register D02 restart, and historical helper abort lines.
+- 0011 independent QA remains open.
+
+## 2026-12-30 18:43 · Naina reread · ALIGNED
+
+- Checkpoint, not a timer. Five 18:42 findings closed. Records match.
+- 0011 independent QA remains open until Aman independent QA on hashes `A6F06926…` / `A417F449…`.
+- C–F VERIFIED **5/19**. Formal acceptance **0/19**. This is not C–F acceptance.
+
+## 2026-12-30 18:44 · INT-1 fetch and memory
+
+- Fetched `origin/parallel-development` = `1e291aaafb70a7b3107186a56e776a2669dcca05`.
+- `f740fd9` I03-A and `13f0266` K01 are ancestors. Later L2 commits: `4d391f6` GRD-1, `de108f2` I02-A, `1e291aa` I01-A, `19187e2` PERF-01.
+- No overlap with current dirty `dev` files. Merge held: dirty tree 111 files, Laptop 1 QA of I03-A/K01 not run. Laptop 2 worktree not touched.
+- Free RAM about 999–1087 MB. Top consumers: Memory Compression ~1858 MB, Cursor ~1282 MB, node ~1168 MB, vmmemWSL ~1097 MB. Zoya test container running. Rebuild held. Volumes kept.
+- F06 next free Laptop 1 migration is **0012**. `0011_approval_session_bind.py` is present. F06 stays closed until C02 VERIFIED.
+
+## 2026-12-30 18:44 · Zoya T-D02 container QA · FAIL
+
+- Independent of the 18:20 abort. S4 `tests/db/test_s4_classification.py`: **17 passed**, exit 0.
+- T-D12-01 plus reconcile selectors: **1 failed, 7 passed**, exit 1. Reproduced GET: **1 failed**.
+- Defect: unmanaged verified item GET import-eligibility returned `status: unknown`, `reason: stale_evidence`. Expected `eligible`.
+- Hashes recorded. TREE_MOVED=no. `sbe-aarav-zoya` stopped; volume kept. D02 not VERIFIED. E01 stays held.
+
+## 2026-12-30 18:44 · Ritu T-D04 spec review · FAIL
+
+- Hash match `5DB5BBF9C409BE92A9804AE4AE1B30FD1E12845E173A8B90C33808F0E17C4D6F`.
+- Five clauses mapped. Shared security-group impact is not required: fixture `attributes` are `{}`, and the spec accepts `sharing === "unknown"`.
+- Browser NOT RUN. D04 not VERIFIED. Repair assigned to Ananya.
+
+## 2026-12-30 18:45 · Ananya T-D04 repair aborted
+
+- Ananya D04-S1 repair aborted after reading skills and files, before any edit.
+- Spec hash still `5DB5BBF9C409BE92A9804AE4AE1B30FD1E12845E173A8B90C33808F0E17C4D6F`. Fixture hash `E9BCF873FA1BA88A4DE97A2363FEAFC7CB07DE6F6193EA31D860FEEA03AB8D08`.
+- Aborted is not PASS. D04 not VERIFIED. Repair not restarted.
+
+## 2026-12-30 18:46 · Aditya T-D02 repair aborted
+
+- Aditya D02 `stale_evidence` repair aborted after reading skills and status, before any edit or pytest.
+- Hashes still match Zoya 18:44: `inventory.py` `4A4896BB…`, `test_import_eligibility.py` `4A9AAE6A…`.
+- Aborted is not PASS. D02 not VERIFIED. Repair not restarted. E01 stays held.
+
+## 2026-12-30 18:46 · Aman T-C01 QA aborted
+
+- Aman 18:45 T-C01 independent QA restart aborted after reading skills and T-C01, before hashes or pytest.
+- No `sbe-aarav-aman` test container from this restart. Older `sbe-aarav-aman-db-1` remains exited. Volumes kept.
+- Aborted is not PASS. C01 not VERIFIED. D01 stays held. 14:13 desktop FAIL stands. QA not restarted.
+
+## 2026-12-30 18:51 · User asked to start again
+
+- User: start again. Restarts: Ananya D04-S1 repair; Aditya D02 `stale_evidence` repair.
+- Aman T-C01 QA queued until the Aditya container stops. Free RAM about 1632 MB. Rebuild held.
+- Laptop 2 worktree not touched. C–F VERIFIED **5/19**. Formal acceptance **0/19**.
+
+## 2026-12-30 18:53 · Ananya D04-S1 writer repair
+
+- Spec `t-d04-inventory-refresh.spec.ts` SHA-256 `5DE4B4E31EB8F848DFCEDC76FCFCB3C9094EC05C870E0294782915704A7D82F0`.
+- Fixture `inventory_fixture.sql` SHA-256 `E350E64EABB308C64900D0DA07AED2890292CD8691EE84EAA52E58F57E3D4C18`.
+- Shared-impact clause now requires `sharing === "shared"`. Fixture stores `used_by_count` 2 and UPDATEs kept-volume rows.
+- Writer tsc/eslint PASS. Playwright NOT RUN. Live seed NOT RUN. Independent Ritu review assigned. D04 not VERIFIED.
+
+## 2026-12-30 18:55 · Ritu T-D04 spec review · PASS
+
+- Independent review **PASS** on hashes `5DE4B4E31EB8F848DFCEDC76FCFCB3C9094EC05C870E0294782915704A7D82F0` / `E350E64EABB308C64900D0DA07AED2890292CD8691EE84EAA52E58F57E3D4C18`.
+- D04-S1 closed: shared clause requires `used_by_count > 1`, `sharing === "shared"`, Shared badge, Shared: copy.
+- Browser NOT RUN. D04 not VERIFIED.
+
+## 2026-12-30 18:55 · D04 fixture seed on sbe-e2e
+
+- `E2E_COMPOSE_PROJECT=sbe-e2e python -m tests.e2e.stack seed-inventory` exit 0.
+- Kept-volume rows: `proj-demo sg-e2e-managed` used_by_count **2**; `proj-modify sg-e2e-modify-web` used_by_count **2**.
+- Browser still NOT RUN. Rebuild held. D04 not VERIFIED.
+
+## 2026-12-30 18:56 · Laptop 2 fetch and next assignment
+
+- Fetched `origin/parallel-development` = `a532989e70c9027283aa5954877139b6ece512a2`. Worktree `terraform-ui-l2` is clean at that SHA. Not interrupted.
+- Laptop 2 reports development complete for L2-SETUP, I03-A, K01, GRD-1, I02-A, I01-A, PERF-01, K02, K03. Independent QA, Docker, and browser NOT RUN.
+- I02-B stays closed: F04/F05 VERIFIED on dirty `dev`, but `request_queue.py` and `requests_db.py` are not on `parallel-development`.
+- Wave 3 stays closed: C03 not VERIFIED.
+- Next Laptop 2 assignment: close the K02 dependency-cycle gap on K02 files only.
+- No dirty-file overlap with current `dev`. INT-1 merge still held.
+
+## 2026-12-30 18:58 · Aditya T-D02 writer return
+
+- Cause claimed: TestClient scheduler starts a NotConfigured refresh; seeded item becomes stale. UUID mismatch disproved.
+- Changed only `api/tests/db/test_import_eligibility.py`. Hash `6D47DFDFC5DE8F7BB110122F3329D1BA765023E60681AC60E11C031F4ED32A93`. `inventory.py` still `4A4896BB…`.
+- Writer: eligibility **22 passed**, S4 **17 passed**. Writer PASS is not independent QA.
+- Zoya independent retest assigned. D02 not VERIFIED. E01 stays held.
+
+## 2026-12-30 19:01 · Laptop 2 K02 gap close fetch
+
+- Fetched `origin/parallel-development` = `ea595a7e34808fbc821db91e9ad47b8602dd84a8`.
+- K02 code commit `f98cb747c2f8e5573b3e507cb66ac44bac834353` is an ancestor. Worktree `terraform-ui-l2` clean at `ea595a7`. Not interrupted.
+- Code has `depends_on`, cycle refuse, form field, and migration `0020_stack_dependencies` revising `0010`. `web/lib/api/targets.ts` unchanged vs `e90ef59`.
+- No dirty-file overlap with current `dev`. INT-1 merge held. Laptop 1 dirty head is `0011`; integration must set one migration order.
+- Host checks reported by Laptop 2. Docker, DB pytest, Playwright, independent QA NOT RUN. K02 not VERIFIED.
+- Next Laptop 2 assignment: none eligible. I02-B waits for F04/F05 code return. Wave 3 waits for C03 VERIFIED.
+
+## 2026-12-30 19:03 · Zoya T-D02 independent retest · FAIL
+
+- Isolated eligibility **22 passed**, S4 **17 passed**, stale-hold **1 passed**. TREE_MOVED=no.
+- Unpatched product GET with scheduler on: after 2s `unknown` / `stale_evidence`. Immediate GET raced to `eligible`.
+- Turning `start_scheduler` off in the test hides the product path. T-D02 not closed.
+- Hashes: `inventory.py` `4A4896BB…`, `test_import_eligibility.py` `6D47DFDF…`.
+- `sbe-aarav-zoya` stopped; volume kept. D02 not VERIFIED. E01 stays held. Product repair assigned to Aditya.
+
+## 2026-12-30 19:06 · Accelerated execution start
+
+- User 19:06: move into accelerated execution. Branch `dev`, HEAD `e90ef59`. Dirty **112**. `origin/parallel-development` = `ea595a7`. Laptop 2 worktree not touched.
+- Last ALIGNED 18:43. Overdue checkpoint: Naina reread launched. Checkpoint, not a timer.
+- Free RAM about 1234 MB at start, later about 694 MB. Rebuild held. One container at a time.
+- Aarav host C01 contract: `tests/contract/test_web_api_contract.py` **3 passed in 4.59s**, exit 0. Not independent QA. C01 not VERIFIED.
+
+## 2026-12-30 19:10 · Aditya T-D02 writer product repair
+
+- Product rule: a finished `NotConfigured` run is not an observation refresh. Last real observation remains the evidence. A real failed refresh still labels unconfirmed items stale.
+- Changed `api/app/services/inventory.py` hash `6CEFFA5C0CCE7D6A13700D4862A5C683A4D8279506F812FDC6C86744E95653C0` (was `4A4896BB…`).
+- Changed `api/tests/db/test_import_eligibility.py` hash `24E090024A7041A9D7E44FB2C352D79CBA8AF945C788716485BAEF2CE1F6B2EA`. Autouse scheduler no-op removed. T-D12-01 waits for scheduler `NotConfigured`, then asserts eligible and freshness `current`.
+- Writer: T-D12-01 scheduler on **1 passed**; stale-hold **1 passed**; eligibility **22 passed**; D04 db+unit+S4 **48 passed**. Writer PASS is not independent QA.
+- `inventory.py` hash move invalidates earlier D01 and D04 API hash matches. Those independent PASSes must be rerun on `6CEFFA5C…` before VERIFIED.
+- Aarav rehash match. Host ruff on `inventory.py` and `test_import_eligibility.py` exit 0. Host mypy `inventory.py` exit 0.
+- Zoya independent T-D02 retest assigned. D02 not VERIFIED. E01 stays held.
+- C–F VERIFIED **5/19**. Formal acceptance **0/19**. `dev` not pushed.
+
+## 2026-12-30 19:09 · Naina Kapoor SBE-ALIGN-20 · NOT ALIGNED
+
+Checkpoint, not a timer. Last ALIGNED 18:43. Findings relayed unchanged:
+1. Overdue review. Last ALIGNED 18:43; read at 19:09. Next: restamp, then Naina reread.
+2. `status.md` header still 18:55; omitted Ritu 18:55 D04 spec PASS, Aditya 18:58 writer, Zoya 19:03 FAIL, L2 `ea595a7`, current D02 hashes.
+3. Ledger header 18:44 and L2 `13f0266`. D02 row stopped at 19:03 FAIL. D01/D04 still cited `inventory.py` `4A4896BB…`.
+4. Register D04 QA column still Spec review FAIL. D02 had no current hashes.
+5. Evidence delta stopped at 19:03. No writer hashes `6CEFFA5C…` / `24E09002…`.
+6. T-D02 writer vs independent QA. No Zoya retest yet on current hashes. Do not close on writer tests.
+7. D01/D04 hash identity moved. One writer on `inventory.py`. Do not treat old independent PASS as current.
+8. RAM and in-flight writer tests in the brief were stale. Rebuild stays held under 1 GB.
+
+Response 19:12: status, ledger, register and evidence restamped. D04 QA column is spec-review PASS, browser NOT RUN. D02 hashes recorded. `inventory.py` one writer: Aditya until Zoya returns. Zoya independent T-D02 retest already running. Writer PASS is not VERIFIED. Naina reread after this restamp.
+
+## 2026-12-30 19:13 · Naina 19:12 reread aborted
+
+- Naina reread of the 19:12 restamp aborted before a verdict. Aborted is not ALIGNED.
+- Last ALIGNED remains 18:43. Last verdict remains 19:09 **NOT ALIGNED**.
+- Not restarted. Zoya T-D02 independent retest still running. C–F VERIFIED **5/19**. Formal acceptance **0/19**.
+
+## 2026-12-30 19:14 · Zoya T-D02 independent retest · PASS
+
+- Independent PASS on hashes `inventory.py` `6CEFFA5C0CCE7D6A13700D4862A5C683A4D8279506F812FDC6C86744E95653C0`, `test_import_eligibility.py` `24E090024A7041A9D7E44FB2C352D79CBA8AF945C788716485BAEF2CE1F6B2EA`. TREE_MOVED=no.
+- Unpatched GET after scheduler `NotConfigured`: eligible; detail freshness `current`.
+- Raw: eligibility + S4 + D04 db/unit **70 passed in 38.92s**, exit 0. Genuine stale-hold still holds.
+- Aarav rehash match. D02 **VERIFIED**. Formal C–F acceptance stays **0/19**.
+- User 19:12 ordered rebuild and C01/C02 browser tests. `sbe-e2e` rebuild started. Live stack left running. Volumes kept.
+
+## 2026-12-30 19:15 · sbe-e2e rebuild
+
+- `python -m tests.e2e.stack up --identity admin` exit 0. Images: web 19:15, api 19:15. Validator image still 3 hours old.
+- Health: API `/health` 200, web `/` 200, `/api/v1/me` `e2e-admin`. Mounts match. `seed-inventory` exit 0. Volumes kept. Live stack left running.
+- RAM before rebuild about 1050 MB; after about 1079 MB.
+
+## 2026-12-30 19:46 · C01 and C02 browser on rebuilt e2e
+
+- Parallel start. RAM dropped to about 742 MB, later recovered. T-C3 first run **FAIL** with 1 ms remaining while the list was still loading. T-C3 retry alone **1 passed in 6.2s**. Parallel T-C3 FAIL is not the close.
+- T-C01 live API on rebuilt stack, Aarav: valid **201**, invalid JSON **400**, invalid schema **400**, missing **404**, concealed project **404**, OpenAPI 200. Not independent Aman QA. Host contract earlier **3 passed**. C01 not VERIFIED.
+- T-C02 desktop **6 collected, 3 passed, 3 failed**, exit 1. Failures: dashboard and cursor submit stayed `Claimed`; subnet modify timed out on the new-request URL.
+- Aarav repro `req-0c26cca1`: submit-diff exit 0, state `Claimed`. Validation `pre_init` failed: `file_mode` on `e2e/marker.tf` and `main.tf`. Container files are `-rwxrwxrwx` on the Windows bind mount. Kabir assigned. C02 not VERIFIED.
+- C–F VERIFIED **6/19** (includes D02). Formal acceptance **0/19**.
+
+## 2026-12-30 19:52 · T-D04 desktop on rebuilt e2e · FAIL
+
+- `npx playwright test e2e/acceptance/t-d04-inventory-refresh.spec.ts --project=desktop` against `sbe-e2e` 13000/18000. **6 collected, 2 passed, 4 failed**, 33.6s, exit 1.
+- Spec hash `5DE4B4E31EB8F848DFCEDC76FCFCB3C9094EC05C870E0294782915704A7D82F0` still matches Ritu 18:55 review.
+- Three refresh cases failed in `startRefreshFromPage`: `getByRole("status").filter({ hasText: "Discovery has started" })` matched both the last-run warn alert and the start hint.
+- `T-D04: inventory and impact stay inside the selected project`: `page.goto(/inventory/{demo-sg}?project=proj-modify)` returned **200**, expected **404**.
+- Passed: AWS-only import-only rows; security-group impact preview.
+- Ananya assigned. D04 not VERIFIED. Parallel T-C3 first run remains FAIL; retry alone **1 passed** is the C01 browser close for that case.
+
+## 2026-12-30 19:55 · T-C17 desktop on rebuilt e2e · PASS
+
+- User 19:24: RAM floor 200 MB approved; fix found issues in parallel.
+- `npx playwright test e2e/acceptance/t-c17-route-guard.spec.ts --project=desktop`. **2 passed in 1.1m**, exit 0.
+- Identity restored to `e2e-admin`. Health 200/200. C03 not VERIFIED: remaining S-1, S-5 and independent browser QA.
+- 19:56: T-C4 desktop **1 passed in 18.9s**, exit 0. Not independent Ritu QA. C03 not VERIFIED.
+- 19:56: T-C5 desktop **1 failed**, exit 1. `submit-diff` stayed `Claimed`, expected `CodeReady`. Same C02 `file_mode` path. Kabir already assigned. T-C5 not a close.
+- 19:56: E.20 desktop **9 collected, 5 passed, 1 failed, 3 skipped**, exit 1. T-E20-03 failed: submit stayed `Claimed`, expected `CodeReady`. Same C02 path. T-E20-04 stays fixme. E04 not VERIFIED.
+- 19:57: T-C7 live reconnect desktop **1 passed in 14.8s**, exit 0. Not independent Ritu QA. C03 not VERIFIED.
+- 19:57: T-C10 unknown-project desktop **1 passed in 3.2s**, exit 0. T-C14 desktop **1 passed in 4.9s**, exit 0. Not independent QA.
+- 19:58: T-C10 states desktop **3 passed in 35.4s**, exit 0. API recovered healthy as `e2e-admin`. Not independent Ritu QA. C03 not VERIFIED.
+
+## 2026-12-30 19:59 · Aman T-C01 independent QA · PASS · C01 VERIFIED
+
+- Independent PASS. TREE_MOVED=no. Aarav rehash match: `test_web_api_contract.py` `B19A9D3EFE2AA42A2416006FC3F749ABFC3132094E0705A2C574469863102EE9`, `main.py` `937B1A81B558A2FA8A3E4DF3B1CFC9BEC8133ABDC388528FB2285409D94E80C5`, `requests_api.py` `8A5984427E7DC460895AE159D4BAD4E83BA9E1E88B9893FA26F5C5FEFE5D0469`, `rbac.py` `DA33F90D0DA33BD12FF24D06749361EE971876D9DD74CECC8EA979416FE31D08`.
+- Host: `pytest tests/contract/test_web_api_contract.py` **3 passed in 4.55s**, exit 0.
+- Live `sbe-e2e` `e2e-admin`: valid **201**, invalid JSON **400**, invalid schema **400**, missing **404**, concealed **404**, OpenAPI **200**.
+- Residual: OpenAPI POST `/requests` lists 422; handler returns 400. Not a T-C01 fail.
+- C01 **VERIFIED**. C–F VERIFIED **7/19**. Formal acceptance **0/19**.
+- 19:59: T-C8 desktop as `e2e-requester` **1 passed in 4.0s**. T-C9 desktop as `e2e-auditor` **3 passed in 9.1s**. Identity restored to `e2e-admin`. Not independent Ritu QA. C03 not VERIFIED.
+- 20:00: T-D10-01 desktop **2 passed in 7.9s**, exit 0. Not independent QA. D04 still FAIL.
+- 20:01: T-D10-02 desktop **1 failed**, exit 1. Expected last run `failed (NotConfigured)`; page showed `failed (cross_scope)`. Live update without reload was not reached.
+- 20:02: T-D10-03 desktop **2 passed in 7.6s**, exit 0. Not independent Ritu QA. D03 still unsigned.
+- 20:03: T-C11/T-C13 desktop **21 passed in 53.6s**, exit 0. Axe WCAG A/AA, no violations. Screenshots captured; visual review is not this run. Not independent QA.
+
+## 2026-12-30 20:04 · Kabir C02 file-mode writer · partial
+
+- `workspace.py` `5879C9630F48E6E618CFFBA6BC706A0AB3D7E50CC0909D4A200B0D599C101DA1`. `test_workspace_filemode.py` `6EBC52C4F772196368EA68AB08D06C9038AED33F8BB5093B1607D4B109A2633E`. Aarav rehash match.
+- Writer: bind-mount `.tf` now stages `100644`; real `chmod 0755` still `100755`. Focused + neighbours **78 passed**, exit 0. Writer PASS is not independent QA.
+- T-C02 submit-diff still `Claimed`: `e2e/marker.tf` fails `path-outside-stack`. Validation allows only top-level files of the stack. Kabir assigned the harness path. C02 not VERIFIED.
+- F04 `workspace.py` hash moved from `AC8F6A99…`; F04 re-QA required.
+
+## 2026-12-30 19:25 · Ananya D04 writer · aborted
+
+- [Ananya](16b2ae45-caea-41b9-ac93-155ee1c060b8) aborted after read-only diagnosis. Spec hash still `5DE4B4E3…`. No writer return. Aborted is not PASS. Not restarted.
+- D04 remains FAIL / not VERIFIED.
+
+## 2026-12-30 19:29 · Aman D01 rerun · aborted
+
+- [Aman](47bdb597-0b59-426f-8b9a-1cf3088ee0a0) aborted after reading skills. No hashes, no pytest. Aborted is not PASS. Not restarted.
+- D01 remains not VERIFIED. Prior PASS is still on old `inventory.py` `4A4896BB…`.

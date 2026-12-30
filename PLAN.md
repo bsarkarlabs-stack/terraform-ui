@@ -34,7 +34,7 @@ Use the [master plan](SBE_AI_Terraform_Platform_Architecture.md) as the product 
 
 ## Local completion and genuine acceptance
 
-A task can be **locally complete** after real application tests and explicit simulations have passed. A genuine integration remains **built, awaiting real test** until its own evidence exists. A true external prerequisite blocks only its dependent operation. Never mark a simulated approval, cloud discovery, plan, apply, remote push or manual Cursor session as genuine.
+A task can be **VERIFIED** (D-037) after implementation, required targeted tests, dependency validation and independent QA on an identifiable revision. Formal milestone acceptance still needs the full regression in [RELEASE.md](docs/runbooks/RELEASE.md). A genuine integration remains **built, awaiting real test** until its own evidence exists. A true external prerequisite blocks only its dependent operation. Never mark a simulated approval, cloud discovery, plan, apply, remote push or manual Cursor session as genuine.
 
 The local completion goal includes the later independent product paths. It does not authorize opening the live gate or substituting fabricated facts. An unavailable required local check remains a local blocker. A real account is unnecessary for the simulated suite.
 

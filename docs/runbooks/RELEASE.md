@@ -42,7 +42,7 @@ parallel-development (Laptop 2) --> dev (Laptop 1) --> staging --> uat --> main
 
 | Step | Required on the exact commit | Decided by |
 |---|---|---|
-| `dev` -> `staging` | A milestone is complete. Every included task has an independent QA PASS, or its feature flag is off. One migration head; upgrade from an empty database and from the previous milestone works. Full API suite and full desktop suite (admin, requester, auditor) pass with unfinished features off | Aarav, after Meera's role |
+| `dev` -> `staging` | A milestone is complete. Every included task is VERIFIED (D-037: independent QA PASS on an identifiable revision), or its feature flag is off. One migration head; upgrade from an empty database and from the previous milestone works. Full API suite and full desktop suite (admin, requester, auditor) pass with unfinished features off. Task VERIFIED is not this gate | Aarav, after Meera's role |
 | `staging` -> `uat` | Workflow integration tests pass, with each accepted feature's flag on and also off. Security pack passes. No open high or critical defect. Alignment review done | Aarav, after Naina |
 | `uat` -> `main` | All approved phases accepted. Comprehensive security test, complete product E2E, and performance, load and resource tests pass. Only accepted features are on. Release evidence complete (T-Z01, T-Z02) | Aarav, after Meera's role and Naina on that SHA |
 

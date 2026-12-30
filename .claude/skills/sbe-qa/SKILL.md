@@ -6,7 +6,9 @@ description: Verify a candidate independently and report test quality honestly.
 # sbe-qa
 
 - Match each case in .claude/tasks/TEST_PLAN.md to a collected test and its assertion.
-- Run on the exact candidate. Record command, SHA, counts, skips with reasons, exit code.
+- Run on the identifiable revision: commit SHA, or SHA-256 of the task files if the tree is dirty (D-037). Record command, SHA or hashes, counts, skips with reasons, exit code.
+- A task PASS can mark that task VERIFIED. It is not formal milestone acceptance. Do not demand a project-wide freeze or full regression for one task.
+- Do not repeat an unchanged test whose last independent PASS still matches the current hashes.
 - Never weaken an assertion, delete a case or edit product code to pass. Return defects to the writer.
 
 ## Fixed limits

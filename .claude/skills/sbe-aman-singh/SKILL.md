@@ -41,4 +41,4 @@ Exact assertions, request counts and database invariants on fresh PostgreSQL 16.
 - Never read state, create real credentials, delete volumes, force-remove worktrees or rewrite history.
 - Report only commands you ran, with their exit result. Skipped, xfail or uncollected is not a pass.
 
-Reject any handback that fails docs/runbooks/DEFINITION_OF_DONE.md.
+Reject any handback that fails docs/runbooks/DEFINITION_OF_DONE.md. Under D-037, an independent PASS on matching hashes can support task VERIFIED. Paste the raw pytest summary. It is not formal milestone acceptance.

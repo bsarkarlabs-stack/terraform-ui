@@ -6,7 +6,7 @@ A handback that misses an item is rejected and goes back to the same developer, 
 2. **Tests:** each listed condition has a test that fails without the change. No stubbing of the security check or rule under test. Simulated parts are named.
 3. **Wired:** the behaviour is reachable through the real application path (router, `main.py`, UI or worker), proven by one test through that path. A module nothing calls is not done.
 4. **Neighbours:** run the existing test files that import the changed modules, not only your new file. Run lint and type checks.
-5. **Stable base:** verify on `git archive HEAD` plus only your files when others are editing; if that is impossible, say which foreign changes the result depends on.
+5. **Identifiable revision (D-037):** verify on a commit SHA, or on `git archive HEAD` plus only your files with SHA-256 of those files. A dirty tree does not block a task handback. Say which foreign changes the result depends on.
 6. **Finished runs only:** no handback while a test is still running, and no "no result" items.
 7. **Report:** a table of condition, test, PASS / FAIL / NOT RUN, then files changed. NOT RUN and FAIL items mean the task is not returned.
 

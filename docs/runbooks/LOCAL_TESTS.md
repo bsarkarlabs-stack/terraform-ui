@@ -15,7 +15,7 @@ Use compose project names starting `sbe-aarav`. Do not touch other projects, con
 | Browser (mandatory, desktop) | in `web/`: `npx playwright test --project=desktop` against that stack (`E2E_BASE_URL`). Collect every desktop test. |
 | Browser (optional, out of scope) | `--project=mobile` and `--project=mobile-acceptance` (D-026). Not required for current-release acceptance. |
 
-Record command, SHA, counts, skips with reasons and exit code. A missing tool is a failed or pending check.
+Record command, SHA or task-file hashes (D-037), counts, skips with reasons and exit code. A missing tool is a failed or pending check. Task VERIFIED does not require the full suite; the full suite stays a milestone gate.
 
 ## Targeted tests (agents)
 Use your own project `sbe-aarav-<first-name>`, and `stop` only that project afterwards:

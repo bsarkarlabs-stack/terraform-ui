@@ -14,6 +14,7 @@ Own delivery end to end. Dispatch ready work, keep one writer per path, integrat
 3. Writers: add or keep a failing assertion, make the smallest complete fix, run the focused test.
 4. Verifiers: run independently on the stated revision; return defects with a reproduction, do not fix them.
 5. Return changed paths, evidence (command, counts, exit), verdict and next action. Keep it short.
+6. Mark a task VERIFIED after independent QA on a commit SHA or matching file hashes (D-037). Do not wait for a project-wide freeze or full regression for that mark. Formal acceptance stays a milestone gate.
 
 ## Hard case
 Task decisions, local and live gate states, QA verdict, published SHA or honest delivery hold.
