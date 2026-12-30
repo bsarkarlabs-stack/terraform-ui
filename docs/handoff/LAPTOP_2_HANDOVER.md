@@ -16,7 +16,7 @@ secrets, tokens, `.env` values, account IDs or long logs here.
 | K02 | Completed | Backend and Frontend | NOT RUN | 55f1d9ee82b8c4a5afb668e5414b91afcddcade4 | 2026-12-30 19:05 IST |
 | K03 | Completed | Lead (Backend and Frontend agents not launched; free memory under 2 GB) | NOT RUN | bc6909968c4b60168596b2758e943a9b51789915 | 2026-12-30 18:51 IST |
 | PERF-01 | Completed | Lead (Reliability agent not launched; memory under 2 GB) | NOT RUN | 19187e2824bef470b6bafedafa6850463c20160f | 2026-12-30 18:58 IST |
-| I02-B | Pending | - | - | - | - |
+| I02-B | Blocked | - | - | - | 2026-12-30 18:54 IST |
 | K04 (wave 3, closed) | Pending | - | - | - | - |
 | K05 (wave 3, closed) | Pending | - | - | - | - |
 | I01-B (wave 3, closed) | Pending | - | - | - | - |
@@ -31,6 +31,7 @@ Changes needed in a restricted file, scope questions, or blockers.
 |---|---|---|---|---|---|
 | 1 | L2-SETUP | Docker Desktop / Laptop 1 QA | Run Docker, container pytest, Playwright and formal QA on Laptop 1 after Wave 1 code is pushed | No for development | Open |
 | 2 | L2-SETUP | Host ruff / tsc baseline | Two E501 hits and LayoutProps tsc error exist on `e90ef59`; Laptop 2 will not edit those restricted files | No | Open |
+| 3 | I02-B | F04 and F05 return | TASK_REGISTER still shows F04 files not released and F05 waiting on F04. I02-B stays closed until both are returned | Yes for I02-B | Open |
 
 ## Handovers
 
