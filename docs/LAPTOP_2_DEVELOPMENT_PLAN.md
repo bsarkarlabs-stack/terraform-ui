@@ -3,6 +3,10 @@
 You need no chat history. This file has the setup, tasks and rules; the few other files you need are named where they are
 used, and all are in the repository. Laptop 1 owns and edits this file; Laptop 2 reads it.
 
+**Approved 2026-12-30 16:28.** Laptop 1 assigned Wave 1. Start with I03-A. The start commit is the tip of
+`origin/parallel-development` after this handover. Product ancestor `98e85f1` must still be in that history.
+Laptop 1 keeps testing and bug fixing on `dev`. Do not wait for C–F acceptance.
+
 ## 1. The project
 
 **SBE AI Terraform Management Platform.** A web portal where a user picks a project and target, fills in a form for an
@@ -41,6 +45,7 @@ Product contract: `SBE_AI_Terraform_Platform_Architecture.md`. For your work rea
 | Item | Status |
 |---|---|
 | Product baseline | `98e85f10560b23d0792b31a95289e1e641b4e86c`, work in progress, **not accepted** |
+| Laptop 2 start commit | tip of `origin/parallel-development` after the 16:28 handover. It includes FLAG-1 (`f6f41ba`) and this plan. It does **not** include Laptop 1's uncommitted C–F edits |
 | C-F tasks accepted | 0 of 19. Many parts work and have targeted passes |
 | Last full API run (older candidate) | 2223 passed, 16 skipped, 7 deselected, 116 expected failures |
 | Expected failures in the baseline | 99: 16 in C-F for Laptop 1, 83 in later phases, including your I, J and K tasks |
@@ -252,8 +257,8 @@ git ls-remote --heads origin parallel-development; git rev-parse HEAD          #
 K02, K03 and PERF-01 open by themselves when their dependency in section 8 is met. The files of I02-B and of wave 3 stay
 restricted until Laptop 1 opens the task in `docs/TASK_REGISTER.md`.
 
-Laptop 1 releases `routers/extensions.py` and `db/extensions.py` when FLAG-1 is `PASS` in `docs/TASK_REGISTER.md`. Until then do not
-edit them; build the module and its tests first.
+FLAG-1 is `PASS`. `routers/extensions.py` and `db/extensions.py` are released to Laptop 2. Only the Lead edits
+`extensions.py`, and only to add a router.
 
 ### Restricted: ask Laptop 1
 
@@ -479,7 +484,7 @@ returns the integrated code. Laptop 1 later promotes `dev` to `staging`, `uat` a
 
 | Pending | Active | Completed |
 |---|---|---|
-| L2-SETUP. Wave 1: K01, I03-A, I02-A, I01-A, GRD-1. Wave 2: K02, K03, PERF-01, I02-B. Wave 3 (closed): K04, K05, I01-B, I04-PREP, J02 | none | none |
+| Wave 2: K02 after K01; K03 after K02 and I03-A; PERF-01 after L2-SETUP; I02-B after Laptop 1 returns F04 and F05. Wave 3 closed: K04, K05, I01-B, I04-PREP, J02 | L2-SETUP, then Wave 1: I03-A first, then K01, I02-A, I01-A, GRD-1 | none |
 
 This is the starting position. Live state is in `docs/handoff/LAPTOP_2_HANDOVER.md` (yours) and
 `docs/TASK_REGISTER.md` (Laptop 1).
@@ -502,8 +507,8 @@ These files are the full instructions. No earlier chat is needed.
 Then work without stopping:
 1. Confirm the branch is parallel-development, the tree is clean and commit 98e85f1 is an ancestor of HEAD.
 2. Check the hardware and free memory, choose the agent limit from section 3, and complete task L2-SETUP.
-3. Start the wave 1 tasks in parallel as memory allows: I03-A, K01, I02-A, I01-A, GRD-1. Use the l2-* agents. One writer
-   per file. Start a wave 2 or 3 task only when its condition in section 8 is met.
+3. Start the wave 1 tasks in parallel as memory allows. Priority: I03-A first, then K01, I02-A, I01-A, GRD-1. Use the
+   l2-* agents. One writer per file. Start a wave 2 or 3 task only when its condition in section 8 is met.
 4. For each task: read, build, self-test, independent QA by a different agent, desktop browser test, database and
    security checks, fix, commit, complete local Docker check from section 9, QA PASS, update the handover file, push to
    parallel-development.

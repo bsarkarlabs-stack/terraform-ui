@@ -1,16 +1,20 @@
 # Current status
 
-**Updated 2026-12-30 15:02 (Laptop 1).**
+**Updated 2026-12-30 16:13 (Laptop 1).**
 
 - Laptop 1 works on `dev`. Promotion: `dev` -> `staging` -> `uat` -> `main` (D-036). `origin/main` is still `9d6be53`.
 - C-F baseline `98e85f1`: work in progress, not accepted, no full regression on it. C-F accepted: **0/19**.
 - Work split after dependency analysis (D-034): `docs/DEPENDENCY_ANALYSIS.md`, `docs/TASK_REGISTER.md`. Tests: `docs/TESTING_BACKLOG.md`.
-- Feature flags are built and off by default (D-035). Independent QA open.
-- Nothing is pushed: GitHub branch rules, webhooks and connected apps could not be viewed from this laptop (D-033).
-- Built, independent QA open: C02 (Neha), E.20 with label clean-up active (Tanvi).
-- Active: F04 with E.17 and F.10 (Kabir), D04 (Ananya), C02 test tools (Priya), real validator proofs (Omkar).
+- Feature flags are built and off by default (D-035). FLAG-1 independent QA: **PASS** on `f6f41ba` (Ritu, 26 container + 3 web). Not C-F acceptance.
+- 16:28: the user approved Laptop 2 setup and Wave 1, and authorized a push of `parallel-development` only. `dev`, `staging`, `uat` and `main` stay unpushed.
+- Built, independent QA open: C02 host gaps PASS 16:01, 83 vitest confirmed. C03 host PASS 16:03, 55 vitest confirmed; browser S-1 to S-5 NOT RUN. E.20 API/DB PASS reported by Aman 16:02, 20 tests; raw pytest output not in the transcript; browser NOT RUN. C02 harness `proj-modify` and `fail` built 15:24; live seed and browser NOT RUN. Kavya 16:04: `simulatedAgent` sends no stdin, so `fail` exits 1.
+- Active 16:25: Zoya F04 independent QA. Kabir 16:25: early-check writer fix; E.19 3 passed; focused 31 passed. F04 not accepted. Ritu 16:24 F02 neighbour independent PASS. F02 not accepted on the dirty tree. Kabir 16:18: CRLF patch now applies; E.19 still 3 failed. Zoya 16:12 F04 FAIL. F04 files held. Omkar F02 writer returned 16:08: timeout fix reported; neighbour string test still expects the old `timeout "$T"`. Isha harness helper aborted 16:05; `support.ts` unchanged; not restarted. Aman T-SI-19 QA aborted 16:05; no verdict; not restarted. Accepted remains **0/19**. D04: 37 vitest confirmed 15:58. API container result reported, not rechecked. Browser NOT RUN. D04 not accepted.
+- Waiting, not launched: Naina next review about 16:33. Ritu browser and D04 API recheck after a free slot and a rebuilt stack. Karan F05 after F04 files are released. Neha F06 after F04, F05 and C02. Priya E02 after D04 and F04. Tanvi, Ananya and Arjun hold finished writer work. Nikhil and Vikram hold local platform and I04. Aditya and Dev wait on D04/C04 and G. Laptop 2 stays closed. Push is held.
 - Ritu 14:40 on 10 rewritten tests: 46 passed, 6 xfailed. T1-05 and T1-07 PASS; F04 and the validator group FAIL because three tests do not prove their behaviour.
-- Naina 14:45 and 15:00: NOT ALIGNED. The 15:00 points (onboarding links to Laptop 1 files, incomplete contracts, `main` wording) are corrected at 15:02 and not yet confirmed by her.
+- Naina 15:03: the two-laptop plan is **ALIGNED** and safe to share once FLAG-1 is `PASS` and the user has confirmed the GitHub settings. FLAG-1 is now PASS. 16:06: the user said do not push. Laptop 2 stays closed.
+- Naina 16:12: **NOT ALIGNED**. Checkpoint, not a timer. Findings: stale F02 ledger, stale headers, L2-SETUP still said branch push, `workspace.py` was outside the F04 file list. Restamped 16:13. Naina reread is the next check.
+- Naina 15:24: **NOT ALIGNED**. Git, push hold, FLAG-1, C-F 0/19, writer-versus-QA labels, the abort holds and the open C03 defect matched. `status.md` and `docs/LEDGER_CF.md` were stale. Both restamped 15:26.
+- Naina 15:51: **ALIGNED**. The 15:24 restamp is closed. Accepted stays **0/19**. This is not an acceptance of C-F.
 
 ## Earlier record, 14:27
 

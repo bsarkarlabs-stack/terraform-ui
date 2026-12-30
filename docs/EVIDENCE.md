@@ -282,4 +282,241 @@ Observed results only. Newest at the bottom.
 ## 2026-12-30 15:04 · FLAG-1 independent QA (Ritu) and test gaps closed
 
 - Ritu, container, flag files identical to `c87d35e`: behaviour points 1-8 hold (8 passed, 9 xfailed; Stage I split intact, every moved test fails for the intended reason). **Point 9 FAIL:** tests missed blank values, a missing `APP_ENV`, the test environment, secrets in the error, and sign-in and role with a flag on.
-- Added by Aarav: 7 unit cases and `tests/db/test_feature_flag_access.py` (8 cases with real memberships). Writer's run: **26 passed** including two migration files with `db/extensions.py` loaded; web flag tests 3 passed. No product code changed. Independent retest: open.
+- Added by Aarav: 7 unit cases and `tests/db/test_feature_flag_access.py` (8 cases with real memberships). Writer's run: **26 passed** including two migration files with `db/extensions.py` loaded; web flag tests 3 passed. No product code changed.
+- Ritu independent retest on `f6f41ba`: **PASS**. Container 26 passed, vitest 3 passed. Throwaway copies showed the role cases and the missing-`APP_ENV` case can fail. FLAG-1 files still match HEAD. This is not C-F acceptance. Extensions files can go to Laptop 2 after the push.
+
+## 2026-12-30 15:06 · E.20 second return and BUG-E20-F (Tanvi, writer's own run)
+
+- Old label `active` removed; T-E20-02 and T-E20-03 enabled in the browser spec, **NOT RUN** (needs rebuilt images). API 64 passed, focused web 137 passed, tsc, eslint, ruff and mypy clean.
+- **BUG-E20-F:** when an agent marks a request Failed, `_close_claim` stores the attempt as `released`, so the agent never shows Failed. `test_request_store.py` line 210 asserted that value. The master architecture (line 522) says "Failure records Failed and closes work", so the code and that one assertion are corrected. Assigned to Tanvi.
+- T-E20-04 also needs a `fail` command in the simulated agent (Priya, queued). T-E2-01 and T-E3-01 stay fixme.
+
+## 2026-12-30 15:13 · C02 harness first return (Priya, writer's own run)
+
+- `simulated_agent create` works. Focused harness tests 14 passed; the same file on HEAD without the change: 6 failed, 8 passed. Neighbours 133 passed, 11 skipped (the skips are older and unrelated).
+- She did not link the existing proj-demo rows. That was right: T-D10-01 and flows C4-5 depend on them, and a kept volume would not take an in-place edit. Decision: proj-demo stays as she left it. The modify cases use a new project `proj-modify`. Returned to Priya.
+- She also reported that the uncommitted F04 submit path can answer `validation_failed` for the simulated agent's marker file, while the older browser helper still expects `CodeReady`. Not checked by me yet. Raise with Kabir when he returns.
+
+## 2026-12-30 15:15 · C03 host check (Sana, writer's own run)
+
+- Existing C03 unit tests 67 passed. She added coverage for users, projects and the proxy: 88 passed, tsc and eslint clean. No product file changed in that pass. Browser S-1 to S-5: NOT RUN.
+- She reported that `/catalog/subnet` and `/catalog/security-group` show the form with no role gate. I checked: `/requests/new` refuses a viewer or auditor, and the three catalog form pages do not. Returned to Sana. The API still refuses the submit.
+
+## 2026-12-30 15:16 · C02 independent review (Isha, read-only)
+
+- **FAIL.** Focused vitest 92 passed, tsc and eslint clean. Six browser tests listed, NOT RUN.
+- Accepted as real gaps and returned to Neha: the refused live-update sentence is not asserted, and there is no test for an empty required security-group field or a VPC that is not on the target.
+- Not a C02 defect: reconnect replay is already `t-c7-live-reconnect.spec.ts`. Wrong role on the new-request page is C03. The modify fixture is Priya's. In local and test, target `unified-uat` already offers `vpc-mock-01` from the mock list when inventory has no usable VPC, so the fixture does not need its own VPC row.
+
+## 2026-12-30 15:17 · Validation feedback schema (Arjun, writer's own run)
+
+- `ValidationReportOut.feedback` is now a typed object matching `feedback_response`. ruff and mypy clean. His 7 unit tests passed on the host only after he stubbed `hcl2`, which must not stay: returned to remove the stub.
+- Contract test C0-2: NOT RUN. Free memory was 0.33 GB and four test containers were already running.
+- 15:18: the `hcl2` stub is gone and the imports are normal. ruff on the test file passed. SHA256 `DFB32CEE0383447D5EA018B610DF4683B5A515331A1F36ED02BE1BDB3EFF4105`. Pytest still NOT RUN: 0.49 GB free and three test containers still running.
+
+## 2026-12-30 15:18 · C03 catalog role gate (Sana, writer's own run)
+
+- The three catalog form pages now refuse a viewer or auditor with `ForbiddenState`. Hashes match her report. The list page has no role gate.
+- Her focused vitest 52 passed, tsc and eslint: writer's run, not independent. Browser NOT RUN.
+- Not accepted. Isha is reviewing. The type page still reads the form definition before the role check; that is for the review to judge.
+
+## 2026-12-30 15:19 · C02 test gaps (Neha, writer's own run)
+
+- Refused sentence, empty security-group `group_name`, and `VPC not found for this target.` now have tests. The component shows the label through `liveUpdatesStatusLabel`. Hashes match her report for the three changed files.
+- Her focused vitest 126 passed, tsc and eslint: writer's run, not independent. Browser NOT RUN. The independent retest was stopped at 15:22 before a verdict. The three changed files still match her hashes. C02 stays not accepted. Not restarted.
+- Contract test C0-2 still NOT RUN: two test containers (Omkar, Kabir) were already running, and the limit is two test-running agents.
+
+## 2026-12-30 15:20 · C03 catalog review (Isha, independent)
+
+- **FAIL** for T-C03. Hashes matched. Host vitest 52 passed, tsc and eslint clean, independently reproduced.
+- Role gate holds on the host: viewer and auditor get the forbidden state, create roles still see the form, unknown project gets no form, list page stays readable.
+- Remaining product defect, confirmed by reading `web/app/catalog/[type]/page.tsx`: `none` and `unavailable` still render the form. The follow-up writer was stopped at 15:21 before any edit. The four catalog files still match the hashes Isha reviewed. Defect open. Not restarted.
+
+## 2026-12-30 15:22 · BUG-E20-F (Tanvi, writer's own run)
+
+- `_close_claim` now ends a live Failed claim as `failed` and writes one `request.failed`. Release stays `released`. Expiry stays `expired`, also when the request then becomes Failed. Schema already allows attempt status `failed`. Hashes match her report.
+- Her container: neighbours 303 passed, 1 older xfail; focused 18 passed; ruff and mypy clean. Not independent. Independent retest waits: three test containers were already up, above the limit of two.
+- Older T-E20-02 copy in `stage-e-cursor.spec.ts` left in place. Browser NOT RUN. Running images do not include this store change.
+
+## 2026-12-30 15:24 · C02 harness second return (Priya, writer's own run)
+
+- `proj-modify` is in the fixture SQL: e2e-admin admin, target `unified-uat`, repository connection, stack `e2e-network`, managed `aws_security_group.web` and `aws_subnet.app`. `proj-demo` still has no repository connection. Hashes match. `stack.py` unchanged.
+- `simulated_agent fail` claims, prints `{code, state}`, waits for one stdin line, then marks Failed. Token is not printed on refusal.
+- Her focused 21 passed; neighbours 140 passed, 11 older skips. Live seed on sbe-e2e NOT RUN. Browser NOT RUN.
+- T-E20-04 stays fixme. The enabled label rule is `connected` with `last_attempt_failed`, not a Failed badge. The old spec still expects the badge `Failed`. That assertion must be corrected before the case is enabled.
+- Alignment review launched at 15:24; last confirmed review was 15:03.
+
+## 2026-12-30 15:24 · Alignment review (Naina, read-only)
+
+- **NOT ALIGNED.** Held checks matched: `dev`, nothing pushed, FLAG-1 not treated as C-F acceptance, accepted 0/19, writer runs labelled, abort holds, C03 type-page defect open, push held.
+- Findings: `status.md` still 15:20 and `docs/LEDGER_CF.md` still 15:02. Both restamped 15:26 with the 15:16–15:24 FAIL, stop and harness rows. Accepted stays 0/19.
+- Next review checks that restamp. Independent C02 and C03 QA stay open. Aborted runs were not restarted.
+
+## 2026-12-30 15:38 · F02 real proofs (Omkar, writer's own run)
+
+- Hashes match. T-F13-01 and T-F7-04 real sandbox proofs passed on his run. Not independent.
+- **T-F13-03 FAIL.** Confirmed by reading `validator/check.sh`: a step is started with `timeout`, and a late `terraform validate` can still log exit 0 and `RESULT: PASS`. `validation.py` treats a timeout only at exit 124 or more.
+- Product fix assigned to Omkar on `check.sh` and `worker.sh` only. `validation.py` stays with Kabir. F02 not accepted.
+
+## 2026-12-30 15:51 · Alignment review (Naina, read-only)
+
+- **ALIGNED.** The 15:24 restamp is closed. Accepted 0/19. Writer runs are not independent QA. Aborted Sana and Isha runs were not restarted. Nothing pushed. F02 timeout fix stays in F02 scope.
+- Header clocks restamped 15:53. Open, not alignment fails: independent C02, C03 and F02 QA, and the push hold.
+
+## 2026-12-30 15:55 · D04 writer return (Ananya)
+
+- Hashes match. Refresh, stale labels, import-only, impact and project isolation are in the inventory files. Writer: web 596 passed; API 2325 passed, 1 failed. Not independent. Browser NOT RUN.
+- The one failure is the validation `feedback` contract. She tested `git archive HEAD` plus only her files, so Arjun's uncommitted typed schema was not in that run. The working tree now has `ValidationFeedbackOut`. Contract retest still NOT RUN.
+- Known limits she left: selectors and the new-change form do not show freshness; MCP inventory read has no freshness; two API processes can race a refresh; `used_by` is same-stack direct references only.
+- Ritu is running independent host and API checks. D04 not accepted.
+
+## 2026-12-30 15:58 · D04 independent QA (Ritu) and host recheck
+
+- Hashes still match. I reran `npx vitest run lib/inventory-view.test.ts app/inventory/inventory-refresh.test.tsx`: **37 passed**, exit 0. Host half confirmed.
+- Ritu reported container **34 passed**, exit 0, including the three contract tests, and tsc/eslint clean. Her transcript does not contain the raw pytest output. Two test containers were already running, so the API half was not rerun. Browser NOT RUN.
+- D04 not accepted. Working tree, not a frozen candidate.
+
+## 2026-12-30 15:59 · Dispatch after the user asked to activate agents
+
+- Eight agents running, the session limit. Host-only work first. Omkar already holds the validator containers, so Aman and Rohan must not start another test container until a slot is free.
+- Launched: Sana C03 type-page fix, Isha C02 host retest, Kavya read-only review, Aman E.20 QA, Rohan T-SI-19, Meera evidence audit. Kabir and Omkar were already running.
+- Not launched: Laptop 2, because `parallel-development` is not pushed. Naina, because the 15:51 review is under 20 minutes old. Browser QA, because the stacks are not rebuilt and Omkar is using the validator.
+- Everyone else has a named wait in status.md. No new feature.
+
+## 2026-12-30 16:00 · QA evidence audit (Meera, read-only)
+
+- Records match the 15:16–15:58 evidence. Accepted stays **0/19**. Nothing marked Accepted.
+- One wording gap: status.md said D04 “host independent PASS”. The confirmed run is 37 vitest only. Wording corrected to “37 vitest confirmed”.
+- Next checks she named are already assigned or waiting: Isha C02 retest, Sana C03 fix, D04 API rerun with raw output, Aman E.20, Omkar then independent T-F13-03.
+
+## 2026-12-30 16:01 · C03 type-page writer fix (Sana)
+
+- `/catalog/[type]` now handles unavailable, unknown, none, then the role check. Hashes match. Writer vitest 24 passed, tsc and eslint clean. Not independent. Browser NOT RUN.
+- Ritu is running the independent host retest. C03 not accepted.
+
+## 2026-12-30 16:03 · C03 host retest (Ritu) and confirmation
+
+- Ritu: host checks PASS. Hashes match. She reported 55 vitest, tsc and eslint clean.
+- I reran the same four files from `web/`: **55 passed**, exit 0. Type page order is unavailable, unknown, none, role check, then the form.
+- C03 not accepted. Browser S-1 to S-5 NOT RUN.
+
+## 2026-12-30 16:01 · C02 host retest (Isha) and confirmation
+
+- Isha: host gaps PASS. Hashes match. She reported 83 vitest, tsc and eslint clean.
+- I reran the same six files from `web/`: **83 passed**, exit 0. A run from the repo root can fail `lib/live-events.test.ts` because that test reads `../api` from `process.cwd()`. That is the test's working directory, not a C02 product defect.
+- C02 not accepted. Browser NOT RUN.
+
+## 2026-12-30 16:02 · E.20 independent API/DB QA (Aman)
+
+- Hashes still match. Collected tests are 11 + 7 + 2 = 20, which matches his reported count.
+- He reported **20 passed**, exit 0, on PostgreSQL 16. His transcript shows the compose command, not the raw pytest output. Kabir and Omkar test containers are running now, so the run was not repeated.
+- Browser NOT RUN. E.20 not accepted. Working tree, not a frozen candidate.
+
+## 2026-12-30 16:04 · Kavya read-only review
+
+- None of the five returns is accepted. Writer counts are not acceptance.
+- C02 host gaps are closed. Browser still waits on the harness seed and a rebuilt stack.
+- C03: Kavya read the type page while it was still changing. After that, Ritu's host retest PASS and 55 vitest were confirmed at 16:03. Browser NOT RUN.
+- D04 named limits stand: selectors, the new-change form and the MCP read omit freshness; two API processes can start two refreshes. API raw output unseen. Browser NOT RUN.
+- E.20 store fix matches the Failed-claim rule. Aman later reported 20 passed. Browser NOT RUN.
+- Harness defect confirmed: `simulated_agent.py` `fail` waits for a stdin line. `web/e2e/acceptance/support.ts` `simulatedAgent` sends no stdin, so `fail` exits 1. Live seed NOT RUN. T-E20-04 stays fixme; the spec still expects badge `Failed`.
+- Type page still reads the form definition before the role check. The page does not render the form for a viewer. The host test does not assert that the form read is skipped.
+
+## 2026-12-30 16:04 · T-SI-19 writer (Rohan)
+
+- `events_api.py` unchanged, hash `EF73B89C98B79493DCB8B2B8BF59524AD995813E4A1DC6C23E9307A07470E558`.
+- `test_stage_i_event_hold.py` rewritten, hash `9A856A6C881BD76BE18378BEF56126FEECA8B408C58CCA52DEAC451C02DE467B`. The missing `EventHoldSimulator` xfail is gone. The test uses real PostgreSQL and `stream_events`.
+- Writer reported **1 passed**, exit 0. The transcript shows the compose command, not the raw pytest output.
+- Not independent. Not accepted. Aman is assigned the independent rerun.
+
+## 2026-12-30 16:05 · Harness fail helper aborted (Isha)
+
+- Isha's helper task was stopped before a return. `web/e2e/acceptance/support.ts` is unchanged. Hash `A7F919826C84D7F4F7FFACE548233C8BFB7EB0CA2567D3B948A9957C22032D9C`.
+- `simulatedAgent` still sends no stdin. `fail` still exits 1 from the browser helper. Not restarted.
+
+## 2026-12-30 16:05 · T-SI-19 independent QA aborted (Aman)
+
+- Aman's T-SI-19 rerun was stopped before a return. Hashes still match Rohan's writer files.
+- No `sbe-aarav-aman` test container is running. No independent verdict. Not restarted. T-SI-19 stays unaccepted.
+
+## 2026-12-30 16:06 · Push held; work stays on Laptop 1
+
+- The user said do not push. Remaining work continues on this laptop.
+- Laptop 2 is not started. Kabir F04 and Omkar F02 stay active. Aborted Isha and Aman runs stay stopped.
+
+## 2026-12-30 16:07 · F04 writer return (Kabir)
+
+- Eight hashes match his report. `sbe-aarav-kabir` is stopped. Volume kept.
+- Writer: focused **34 passed**. Neighbour **402 passed, 3 failed** (T-E19-01 to T-E19-03). Full API **5 failed, 2403 passed, 19 skipped, 89 xfailed**. Extra failures named: `test_T_D12_03` and `test_T_F13_03`.
+- Transcript shows the compose commands. Raw pytest summary lines were not in the grepped transcript.
+- `workspace.py` `_run_git` still uses `text=True`. Kabir says that drops CR and the E.19 patch does not apply on this checkout.
+- Writer counts are not acceptance. F04 files stay held. Zoya is assigned independent QA.
+
+## 2026-12-30 16:08 · F02 timeout writer return (Omkar)
+
+- `check.sh` and `worker.sh` hashes match. Image `sbe-aarav-validator:local` is `sha256:abcabaf6b359ad90ae33853b47bdf918ebdc55f7c7d63c9e35cca6aa9cd21a2d`. In-image `sbe-check` and `sbe-worker` hashes match the working tree.
+- Writer reported T-F13-03 pass on the real sandbox: overrun is killed, exit 143, never `RESULT: PASS`. `validation.py` was not edited.
+- `api/tests/unit/test_stage_f_conflict_and_validator.py` still asserts `timeout "$T"` in the scripts. That file was not in the timeout edit set. Likely FAIL until the assertion is updated.
+- Live and e2e validator containers were left as they were. Writer counts are not acceptance. Ritu is assigned independent QA.
+
+## 2026-12-30 16:12 · F04 independent QA (Zoya)
+
+- Hashes still match after her run. `sbe-aarav-zoya` stopped. Volume kept.
+- Focused: **28 passed**, exit 0. E.19: **3 failed**, exit 1. Each case stayed `Claimed` instead of `CodeReady`.
+- `_run_git` still uses `text=True`. Verdict **FAIL**. F04 not accepted. Files held.
+- Kabir is assigned the smallest CRLF patch fix in `workspace.py`. Naina alignment checkpoint launched; last review was 15:51.
+
+## 2026-12-30 16:12 · Alignment review (Naina, read-only)
+
+- Checkpoint, not a timer. Verdict **NOT ALIGNED**.
+- Held: 16:06 no-push recorded in status, evidence and D-033; C-F 0/19; aborts not restarted; Laptop 2 closed.
+- Findings: F02 ledger stale; status and ledger headers stale; L2-SETUP still said branch push; `workspace.py` was outside the F04 authorized files.
+
+## 2026-12-30 16:13 · Alignment corrections (Aarav)
+
+- F02 ledger restamped to writer 16:08, neighbour `timeout "$T"` open, Ritu QA assigned.
+- Headers restamped to 16:13. 15:03 push-open line closed against 16:06.
+- L2-SETUP now says Laptop 2 closed and push held.
+- `workspace.py` added to F04 for the CRLF patch fix only. Kabir is the one writer. E03 stays closed until E02.
+- Naina reread of these four corrections is the next check. Not launched again in this checkpoint.
+
+## 2026-12-30 16:18 · CRLF patch writer fix (Kabir)
+
+- `workspace.py` hash `AC8F6A993B7679CB1D339050475DB8B25F17B005430225AD7ED649AD19ADAC47`. `_run_git` now decodes bytes and keeps CR.
+- `test_workspace_binding.py` hash `2CAB4A23A9A50C0C6ADD27F7D20931BF306028B3D51D35FEC864C6851192C135`. Writer: CRLF test failed first, then **1 passed**. Focused F04 **28 passed**.
+- E.19 still **3 failed**. Requests stay `Claimed`. Kabir says the patch now applies, and the early check reports `provider-block` on fixture `main.tf` line 15. The BEFORE fixtures already contain that `provider "aws"` block.
+- Writer counts are not acceptance. F04 not accepted. Next: early check must leave a finding that is already on the base to the full run. A newly added provider block must still fail.
+
+## 2026-12-30 16:20 · F02 independent QA (Ritu)
+
+- Hashes and image matched before and after. `sbe-aarav-ritu` stopped. Volume kept.
+- Real sandbox: **11 passed**, exit 0. Real T-F13-03: **3 passed**, exit 0. Tested late validate did not emit `RESULT: PASS`.
+- Neighbour string test **1 failed**: still requires `timeout "$T"` in `check.sh`.
+- F02 not accepted. Dirty tree. Omkar is assigned the neighbour assertion only.
+
+## 2026-12-30 16:22 · F02 neighbour assertion writer (Omkar)
+
+- `test_stage_f_conflict_and_validator.py` hash `AD38149EBD7BD578C02FD826BC424A0E74401A3054D929A7A17A124074EB2BED`. `check.sh` and `worker.sh` hashes unchanged.
+- The neighbour test now requires `limit()`, TERM, KILL, and 124 or more, and fails if `timeout "$T"` returns. CHECK_TIMEOUT and the simulated timeout-is-not-a-pass checks remain.
+- Writer reported **1 passed**, exit 0. Not independent. F02 not accepted. Ritu is assigned the neighbour retest.
+
+## 2026-12-30 16:24 · F02 neighbour independent retest (Ritu)
+
+- Hashes matched before and after. Neighbour test **1 passed**, exit 0. The test still requires the hard limit and still fails if `timeout "$T"` returns.
+- Real sandbox and real T-F13-03 were not rerun; they passed independently at 16:20 on the same script hashes.
+- F02 not accepted. Working tree dirty.
+
+## 2026-12-30 16:25 · F04 early-check writer fix (Kabir)
+
+- `validation.py` hash `7472ABD4323AF11B4AF607A5B798B52A1BC74E09725BCE7DE949C4B00D4274B4`. `test_stage_e_b_validation_loop.py` hash `E1364B6C1F51887345761EF61A981B45437ED2F469721A8DA291B8E2962003B0`. `workspace.py` unchanged.
+- Early check drops a finding whose path and rule already appear on the base. A newly added provider block still fails. Empty early findings stay a non-pass.
+- Writer: new tests failed first, then passed. E.19 **3 passed**. Focused F04 **31 passed**.
+- Not independent. F04 not accepted. Zoya is assigned the independent rerun.
+- F02 timeout QA used the previous `validation.py` hash. The timeout scripts did not change.
+
+## 2026-12-30 16:28 · Laptop 2 Wave 1 approved
+
+- Repo `bsarkarlabs-stack/terraform-ui`. Public rulesets empty. Actions workflows: 0. No `.github` workflows. `main` unprotected on the public branches list. Webhooks returned 401 without sign-in.
+- `.env` is git-ignored and not in `f6f41ba`. Baseline commit contains Compose, Dockerfiles, agents and skills.
+- Wave 1 assigned: I03-A first, then K01, I02-A, I01-A, GRD-1. Wave 2 documented with its conditions.
+- Push authorized for `parallel-development` only. Laptop 1 dirty C–F files are not part of that baseline.

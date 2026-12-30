@@ -16,6 +16,8 @@ A task goes to Laptop 2 only when every answer is yes. Otherwise it is split, or
 
 Laptop 1 repeats the check before opening each wave and writes the date here.
 
+**16:28 recheck.** Wave 1 files are not in Laptop 1's current dirty C–F edits. FLAG-1 is PASS, so `extensions.py` and `db/extensions.py` are released. C03 is not closed: K01 uses `ProjectForms` and `ManageForms` and must not edit them. Wave 2 stays closed until its own conditions. I02-B stays closed until F04 and F05 are returned.
+
 ## Result
 
 | Work | Depends on | Files shared with Laptop 1 | Decision |

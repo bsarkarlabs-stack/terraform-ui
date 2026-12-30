@@ -7,6 +7,8 @@ cases in [TEST_PLAN.md](../.claude/tasks/TEST_PLAN.md), deferred tests in [TESTI
 Product baseline for both laptops: `98e85f10560b23d0792b31a95289e1e641b4e86c`. It is a work-in-progress baseline and
 is not accepted. No full regression has been run on it.
 
+16:28: the user approved Laptop 2 setup and Wave 1. Push only `parallel-development`. Do not push `dev`, `staging`, `uat` or `main`.
+
 ## Rules
 
 - **Status:** `Ready`, `Active`, `Waiting` (dependency named), `Built` (writer finished, QA open), `Accepted`.
@@ -24,19 +26,19 @@ is not accepted. No full regression has been run on it.
 
 | Task ID | Phase | Laptop | Priority | Dependency | Assigned Team | Authorized Files | Status | QA Status | Effort | Commit SHA |
 |---|---|---|---|---|---|---|---|---|---|---|
-| FLAG-1 | - | 1 | P1 | - | Aarav / QA Aman's role | `feature_flags.py`, `features_api.py`, `routers/extensions.py` and `db/extensions.py` (both go to Laptop 2 after PASS), `config.py`, `main.py`, `web/lib/features.ts` | Built | Open | S | - |
-| C02 | C | 1 | P1 | C01, B06 | Neha / QA Ritu | `web/app/page.tsx`, `web/app/requests/**`, `web/app/api/events/**`, `LiveUpdates`, `RequestSubnav`, `StateBadge`, `DiffView`, `NewChangeForm`, `web/lib/api/requests.ts`, `request-view`, `live-events`, `diff`, `change-payload`, `change-reference` | Built 14:57; browser cases 5 and 6 wait for the `proj-modify` fixture (C02 harness) | Targeted PASS (T-C4, C5, C7, C14, C15), before these changes | M | - |
-| C02 harness | C | 1 | P1 | - | Priya / QA Ritu | `api/tests/e2e/simulated_agent.py`, e2e inventory fixture | Active | Open | S | - |
-| E04 (E.20) | E | 1 | P1 | E03, B05 | Tanvi / QA Aman's role | `platform_api.py`, `web/components/agent-*`, `web/lib/agent-*`, `web/app/agents/page.tsx`, `web/app/integrations/session-table.tsx`, `AgentStatusLabel` in `web/lib/api/types.ts`, `test_agent_session_list.py`, T-E20 browser spec, tests | Active: built 14:58, label clean-up open | Open | M | - |
-| F04 (E.17, F.10) | F | 1 | P1 | F01 | Kabir / QA Zoya's role | `request_queue.py`, `mcp_server.py`, `workspace_feedback.py`, `validation.py`, `validation_api.py`, retry and feedback domain files | Active | Open | L | - |
+| FLAG-1 | - | 1 | P1 | - | Aarav / QA Ritu | `feature_flags.py`, `features_api.py`, `routers/extensions.py` and `db/extensions.py` (both go to Laptop 2 after PASS), `config.py`, `main.py`, `web/lib/features.ts` | Built | PASS Ritu on `f6f41ba` (26 + 3). Not C-F acceptance | S | f6f41ba |
+| C02 | C | 1 | P1 | C01, B06 | Neha / QA Isha (web review), Ritu (browser) | `web/app/page.tsx`, `web/app/requests/**`, `web/app/api/events/**`, `LiveUpdates`, `RequestSubnav`, `StateBadge`, `DiffView`, `NewChangeForm`, `web/lib/api/requests.ts`, `request-view`, `live-events`, `diff`, `change-payload`, `change-reference` | Host gaps PASS 16:01 (Isha); 83 vitest confirmed 16:02; browser cases 5 and 6 wait for the `proj-modify` seed and a rebuilt stack | Host PASS. Not accepted | M | - |
+| C02 harness | C | 1 | P1 | - | Priya / QA Ritu | `api/tests/e2e/simulated_agent.py`, e2e inventory fixture, seed loader only if needed | Built 15:24: `proj-modify` and `fail` in the fixture and agent; live seed and browser NOT RUN. Kavya 16:04: `simulatedAgent` sends no stdin, so `fail` exits 1. Isha helper task aborted 16:05; `support.ts` unchanged; not restarted | Writer run 21 + 140. Not independent | S | - |
+| E04 (E.20) | E | 1 | P1 | E03, B05 | Tanvi / QA Aman's role | `platform_api.py`, `web/components/agent-*`, `web/lib/agent-*`, `web/app/agents/page.tsx`, `web/app/integrations/session-table.tsx`, `AgentStatusLabel` in `web/lib/api/types.ts`, `test_agent_session_list.py`, T-E20 browser spec, `store/postgres_requests.py`, `test_request_store.py`, tests | Built 15:22: Aman API/DB PASS reported 16:02, 20 tests; raw pytest output not in the transcript; browser after rebuild | API/DB reported PASS. Not accepted | M | - |
+| F04 (E.17, F.10) | F | 1 | P1 | F01 | Kabir / QA Zoya's role | `request_queue.py`, `mcp_server.py`, `workspace_feedback.py`, `validation.py`, retry and feedback domain files. `validation_api.py` is with Arjun for the feedback schema only. 16:13: `workspace.py` added for the CRLF patch fix only; Kabir is the one writer. E03 stays closed until E02 | Kabir 16:25 writer: early check leaves a base `provider-block` to the full run; E.19 3 passed; focused 31 passed. Zoya independent QA assigned. Files not released | Writer run. Not independent |
 | F05 (F.4) | F | 1 | P1 | F03, F04 files released | Karan / QA Zoya's role | `requests_db.py`, `local_promotion.py`, new conflict-check service, tests | Waiting: F04 files | Targeted PASS (F.11) | M | - |
 | F06 (F.12) | F | 1 | P1 | F05, C02, F04 | Neha / QA Ritu | validation events, startup recovery, log excerpt, `web/lib/validation-*`, `ValidationProgress.tsx`, migration 0011 | Waiting: F04, F05, C02 | Open | L | - |
-| D04 | D | 1 | P1 | D02, D03, C02 | Ananya / QA Ritu | `web/app/inventory/**`, `web/lib/api/inventory.ts`, `inventory_api.py`, `services/inventory.py`, `api/app/discovery/**` | Active | Open | M | - |
+| D04 | D | 1 | P1 | D02, D03, C02 | Ananya / QA Ritu | `web/app/inventory/**`, `web/lib/api/inventory.ts`, `inventory_api.py`, `services/inventory.py`, `api/app/discovery/**` | Built 15:55; host independent PASS 15:58; API container result reported, raw output not seen; browser after rebuild | Host 37 vitest confirmed. Not accepted | M | - |
 | E02 | E | 1 | P1 | E01, D04 | Priya / QA Zoya's role | MCP context and request flow files, after F04 releases them | Waiting: D04, F04 files | Targeted PASS (T-C15) | M | - |
 | E03 | E | 1 | P1 | E02 | Kabir / QA Zoya's role | `workspace.py`, `workspace_binding.py`, tests | Waiting: E02 | Open | S | - |
-| F02 (T-F13-01, 03, T-F7-04) | F | 1 | P1 | - | Omkar / QA Ritu | `test_validation_real_validator.py` and the three named tests | Active | FAIL 14:40 | M | - |
+| F02 (T-F13-01, 03, T-F7-04) | F | 1 | P1 | - | Omkar / QA Ritu | `test_validation_real_validator.py`, the three named tests, and now `validator/check.sh` and `validator/worker.sh` for the timeout defect | Ritu 16:24: neighbour assertion independent PASS, 1 passed. Real timeout cases passed 16:20. Dirty tree. Not accepted | Targeted independent PASS. Not accepted | M | - |
 | C01, D01-D03, E01, F01, F03 | C-F | 1 | P1 | as in TASKS.md | QA lanes | read-only checks; fixes go to the listed writer | Built | Targeted PASS in part | M | - |
-| C03, C04 | C | 1 | P1 | C02 | Sana, Meera's role / Ritu, Naina | `web/proxy.ts`, `web/next.config.ts`, `web/app/projects/**`, `settings/**`, `users/**` until C03 closes; tests; evidence | Waiting: C02 | Targeted PASS (T-C8, C9, C10) | M | - |
+| C03, C04 | C | 1 | P1 | C02 | Sana, Meera's role / Ritu, Naina | `web/proxy.ts`, `web/next.config.ts`, `web/app/projects/**`, `settings/**`, `users/**`, and the three catalog form pages; tests; evidence | Host PASS 16:03: type page handles none and unavailable; 55 vitest confirmed; browser S-1 to S-5 after the stack rebuild | Host PASS. Not accepted | M | - |
 | D05 | D | 1 | P1 | D04, C04 | Meera's role / Naina | evidence only | Waiting: D04, C04 | Open | S | - |
 | R, A, B verdicts | R-B | 1 | P2 | - | QA lanes | evidence only | Built | Targeted PASS in part | M | - |
 | I03-B | I | 1 | P1 | F04, I03-A (Laptop 2) | Priya / QA Zoya's role | live token rotation in `mcp_server.py`, `agent_session_auth.py`; flag `token_rotation` | Waiting: F04, I03-A | Open | M | - |
@@ -47,7 +49,7 @@ is not accepted. No full regression has been run on it.
 | G04 | G | 1 | P1 | G03, F06 | Isha / QA Ritu | `web/app/deployments/**`, plan and approval components | Waiting: G03, F06 | Open | L | - |
 | H01, H02, H03 | H | 1 | P2 | G04, D05 | Ananya, Aditya, Dev / Ritu, QA | pilot services and tests, existing fixtures only | Waiting: G04, D05 | Open | L each | - |
 | J01 | J | 1 | P2 | H01-H03 | Kabir / QA Zoya's role | `api/app/services/background_runs.py`, its tests | Waiting: H | Open | M | - |
-| T-SI-19 (part of I02) | I | 1 | P2 | B06 | Rohan / QA Aman's role | `api/app/routers/events_api.py`, `test_stage_i_event_hold.py` | Ready | Open | S | - |
+| T-SI-19 (part of I02) | I | 1 | P2 | B06 | Rohan / QA Aman's role | `api/app/routers/events_api.py`, `test_stage_i_event_hold.py` | Writer 16:04: real PostgreSQL hold-and-order test; writer reported 1 passed; raw pytest output not in the transcript. Aman independent QA aborted 16:05; not restarted | Writer run. Not independent |
 | INT-1 | - | 1 | P1 | first Laptop 2 handover | Aarav, Kavya, QA | integration on `dev`, conflicts, migration order | Waiting: Laptop 2 | Open | M per handover | - |
 | Z01-Z04 | Z | 1 | P1 | all accepted, PERF-01 | Aarav, Meera's role, Vikram, Naina | release evidence | Waiting: all | Open | L | - |
 
@@ -57,12 +59,12 @@ Exact files, requirements and tests: [LAPTOP_2_DEVELOPMENT_PLAN.md](LAPTOP_2_DEV
 
 | Task ID | Phase | Laptop | Priority | Dependency | Assigned Team | Authorized Files | Status | QA Status | Effort | Commit SHA |
 |---|---|---|---|---|---|---|---|---|---|---|
-| L2-SETUP | - | 2 | P1 | branch pushed | Reliability | local files only | Waiting: branch push | Open | M plus downloads | - |
-| K01 | K | 2 | P1 | C01, B02 built | Frontend / QA, Browser | K01 set | Wave 1 | Open | M | - |
-| I03-A | I | 2 | P1, first | B02 built | Backend / QA | I03-A set | Wave 1 | Open | L | - |
-| I02-A | I | 2 | P1 | B02 built | Database / QA | I02-A set, migrations 0020-0029 | Wave 1 | Open | M | - |
-| I01-A | I | 2 | P1 | R03 built | Reliability / QA | I01-A set | Wave 1 | Open | M | - |
-| GRD-1 | I | 2 | P2 | - | Senior / QA | GRD-1 set | Wave 1 | Open | S | - |
+| L2-SETUP | - | 2 | P1 | `parallel-development` pushed | Reliability | local files only | Assigned 16:28 | Open | M plus downloads | - |
+| K01 | K | 2 | P1 | C01, B02 built | Frontend / QA, Browser | K01 set | Assigned 16:28, Wave 1 | Open | M | - |
+| I03-A | I | 2 | P1, first | B02 built | Backend / QA | I03-A set | Assigned 16:28, Wave 1, first | Open | L | - |
+| I02-A | I | 2 | P1 | B02 built | Database / QA | I02-A set, migrations 0020-0029 | Assigned 16:28, Wave 1 | Open | M | - |
+| I01-A | I | 2 | P1 | R03 built | Reliability / QA | I01-A set | Assigned 16:28, Wave 1 | Open | M | - |
+| GRD-1 | I | 2 | P2 | - | Senior / QA | GRD-1 set | Assigned 16:28, Wave 1 | Open | S | - |
 | K02 | K | 2 | P1 | K01, D01 built | Frontend, Backend / QA, Browser | K02 set | Wave 2: after K01 | Open | L | - |
 | K03 | K | 2 | P2 | K02, I03-A | Backend / QA | K03 set, flag `connection_tests` | Wave 2: after K02, I03-A | Open | L | - |
 | PERF-01 | Z | 2 | P2 | L2-SETUP | Reliability / QA | `tests/performance/**` | Wave 2: any free lane | Open | M | - |
