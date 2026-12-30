@@ -12,6 +12,7 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 # Registers the discovery tables (app/db/inventory.py) on the same metadata, so alembic check sees them.
+import app.db.extensions  # noqa: E402,F401  registers its tables on the shared metadata
 from app.db import inventory as _discovery_models  # noqa: E402,F401
 from app.db.schema import metadata as target_metadata  # noqa: E402
 

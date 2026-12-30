@@ -259,3 +259,21 @@ Observed results only. Newest at the bottom.
 - Feature flag code, connection points and the split of shared Stage I test files, writer's own run in a container (`sbe-aarav`, working tree): flag tests, owner configuration, Stage I, security and contract files: **191 passed, 16 xfailed, 1 failed**. mypy clean, web flag tests 3 passed. Independent QA: open.
 - The failure is an existing F04 defect, not from the flags: `feedback` in `validation_api.py` is an untyped `dict`, so the web contract test finds 12 fields missing from the API schema. Both files are unchanged since `98e85f1`. Assigned to Kabir with F04.
 - Not run: full API suite, browser tests, image rebuild. Nothing pushed.
+
+## 2026-12-30 14:57 · C02 second return (Neha, writer's own run, working tree)
+
+- Users with no project see "Live updates are off" and the page stops retrying; real outages still reconnect. Security group and subnet changes now use the target's own VPC list; before this a security group change could not be sent.
+- `npm test`: 66 files, 631 passed. tsc and eslint clean. New spec `t-c02-connected-dashboard.spec.ts`: 6 tests listed, **NOT RUN**.
+- Cases 5 and 6 need a separate `proj-modify` fixture project (Priya). Independent QA open; needs rebuilt images.
+
+## 2026-12-30 14:58 · E04 / E.20 first return (Tanvi, writer's own run, `98e85f1` plus only her files)
+
+- `GET /agents` returns `connected`, `busy`, `disconnected`, `ended`, `background_not_configured`. T-E20-01, 02 and 04 pass with unchanged assertions and the xfail markers removed.
+- Focused API 25 passed. Neighbours **1 failed, 38 passed**: `test_agent_session_list.py` line 57 still expects the old label `active`. Returned to Tanvi.
+- Web 586 passed isolated, 631 on the shared tree. Full API suite and browser: NOT RUN. T-E20-04, T-E2-01 and T-E3-01 stay fixme.
+
+## 2026-12-30 15:02 · Alignment review 15:00: NOT ALIGNED, corrections applied
+
+- Valid and corrected: K01 links to `ProjectForms` and `ManageForms` (contract C9), start-up and secrets contracts incomplete (C4, C5), shared function list (C6), `schema.py` had two writers (new `api/app/db/extensions.py`, C10), T-I03 accepted too early, browser case list for K01, D-028 and `CLAUDE.md` wording, backlog and ledger rows.
+- Checked and kept: the D04 edits do not change `configured_source_root` or the arguments of `discover_terraform_source`. `test_stage_i_hardening.py` has one owner, Laptop 2.
+- Still open: 14:13 desktop FAIL, 16 C-F expected failures, no full regression, C-F 0/19.

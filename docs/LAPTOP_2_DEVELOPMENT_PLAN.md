@@ -177,7 +177,7 @@ Push-Location web; npm test; npx tsc --noEmit; npm run lint; Pop-Location
 
 # Browser. Starts a separate stack on 13000 and 18000, then runs one desktop spec in Edge.
 Push-Location api; .venv\Scripts\python.exe -m tests.e2e.stack up --identity admin; Pop-Location
-Push-Location web; npx playwright test --project=stages --grep "@stage-k"; Pop-Location
+Push-Location web; npx playwright test --project=stages stage-k-onboarding-forms --grep "K-2"; Pop-Location
 # Other logins: tests.e2e.stack identity requester | auditor | admin
 # After web or API changes, run "up" again so the images contain your code.
 ```
@@ -235,19 +235,19 @@ git ls-remote --heads origin parallel-development; git rev-parse HEAD          #
 
 | Set | Wave | Files |
 |---|---|---|
-| **K01** | 1 | `web/app/onboarding/**`; `web/components/OnboardingSteps*`; `web/lib/onboarding.ts`; `api/app/routers/project_admin_api.py` (K02 takes it over after K01); `api/tests/unit/test_stage_k_01*`, `02*`, `04*`, `05*`, `test_stage_k_support.py`; `web/e2e/stages/k/**` |
+| **K01** | 1 | `web/app/onboarding/**`; `web/components/Onboarding*` (new parts too); `web/lib/onboarding.ts`; `api/app/routers/project_admin_api.py` (K02 takes it over after K01); `api/tests/unit/test_stage_k_01*`, `02*`, `04*`, `05*`, `test_stage_k_support.py`; `web/e2e/stages/k/stage-k-onboarding-forms.spec.ts` (K02 takes it over after K01) |
 | **I03-A** | 1 | new `api/app/secrets/**`, `api/app/security/**`, `api/app/auth/token_rotation.py`, `api/app/routers/secrets_api.py`; `web/app/secrets/**`, new `web/lib/api/secrets.ts`; `api/tests/unit/test_stage_i_secrets.py`, `test_stage_i_security.py`; `web/e2e/stages/i/secrets-no-echo.spec.ts` |
 | **I02-A** | 1 | `api/app/startup_checks.py`, `api/app/db/engine.py`; new `api/app/db/tls.py`, `api/app/ops/**`; migrations `0020`-`0029`; `api/tests/unit/test_stage_i_database.py` |
-| **I01-A** | 1 | `web/Dockerfile`, `api/Dockerfile`, `api/Dockerfile.test`; new `api/requirements.lock`; `api/tests/unit/test_stage_i_hardening.py` (keep T-SI-16 and T-SI-17 unchanged) |
+| **I01-A** | 1 | `web/Dockerfile`, `api/Dockerfile`, `api/Dockerfile.test`; new `api/requirements.lock`; `api/tests/unit/test_stage_i_hardening.py` (keep T-SI-16 and T-SI-17 unchanged; T-SI-15 in it is built in I01-B) |
 | **GRD-1** | 1 | new `api/app/guardrails.py`; `api/tests/unit/test_stage_i_guardrail.py` |
 | **K02, K03** | 2 | `api/app/routers/project_admin_api.py`, `projects_api.py`, `api/app/services/stack_admin.py`; new `api/app/services/connections.py`; `web/app/accounts/**`, `environments/**`; `web/components/TargetForms*`; `web/lib/target-stack-form*`, `web/lib/actions/targets*`; new `web/lib/api/stacks.ts`, `connections.ts`; `api/tests/unit/test_stage_k_03*`, `api/tests/db/test_target_stack_admin.py`, `test_stage_k_project_admin.py`, `api/tests/unit/test_project_admin_account_ids.py` |
 | **I02-B** | 2 | new `api/app/store/coordination.py`; `api/tests/unit/test_stage_i_concurrency.py` |
 | **PERF-01** | 2 | new `tests/performance/**` |
-| **K04, K05** | 3 | new `api/app/services/project_activation.py`; `api/app/routers/owner_config_api.py`; `web/app/projects/**`, `settings/**`, `users/**`; `web/components/ManageForms*`, `ProjectForms*`, `OwnerSettings*`; `web/lib/actions/manage*`; `api/tests/unit/test_owner_config_api.py` |
+| **K04, K05** | 3 | new `api/app/services/project_activation.py`; `api/app/routers/owner_config_api.py`; `web/app/projects/**`, `settings/**`, `users/**`; `web/components/ManageForms*`, `ProjectForms*`, `OwnerSettings*`; `web/lib/actions/manage*`; `api/tests/unit/test_owner_config_api.py`; `web/e2e/stages/k/stage-k-security.spec.ts` |
 | **I01-B** | 3 | `web/next.config.ts`, `web/proxy.ts`, `web/proxy.test.ts`; `web/e2e/stages/i/security-headers.spec.ts` |
 | **I04-PREP** | 3 | `docs/reviews/stage-i-local-review.md` |
 | **J02** | 3 | new `api/app/auth/oidc.py`, `api/app/services/offboarding.py`, `clients.py`, `client_onboarding.py`; `api/tests/unit/test_stage_j_*` except `test_stage_j_background_runs.py`; `web/e2e/stages/j/**` |
-| **Always** | | `api/app/routers/extensions.py` (only the Lead edits it, to add a router); new test files for your own work; `docs/handoff/LAPTOP_2_HANDOVER.md` |
+| **Always** | | `api/app/routers/extensions.py` (only the Lead edits it, to add a router); new test files for your own work; `api/app/db/extensions.py`; `docs/handoff/LAPTOP_2_HANDOVER.md` |
 
 K02, K03 and PERF-01 open by themselves when their dependency in section 8 is met. The files of I02-B and of wave 3 stay
 restricted until Laptop 1 opens the task in `docs/TASK_REGISTER.md`.
@@ -259,7 +259,7 @@ restricted until Laptop 1 opens the task in `docs/TASK_REGISTER.md`.
 | `api/app/main.py`, `config.py`, `feature_flags.py`, `web/lib/features.ts` | Shared. Use the contracts below; you should not need to edit them |
 | `api/app/mcp_server.py`, `services/request_queue.py`, `requests_db.py`, `validation*.py`, `local_promotion.py`, `workspace*.py`, `agent_session_auth.py` | Active C-F work |
 | `api/app/auth/rbac.py`, `auth/identity.py` | Security rules shared by every route |
-| `api/app/db/schema.py`, migrations `0001`-`0019` | Shared. You may only append new tables at the end of `schema.py` |
+| `api/app/db/schema.py`, migrations `0001`-`0019` | Laptop 1. Put new tables in `api/app/db/extensions.py` (contract C10) and list their names in the handover |
 | `api/app/routers/` other than your listed files | Laptop 1 |
 | `docker-compose*.yml`, `validator/**`, `api/tests/e2e/**`, `api/tests/conftest.py`, `test_stage_i_audit.py`, `test_stage_i_event_hold.py`, `test_stage_i_signoff.py`, `db/init/**` | Shared test environment |
 | Existing files in `web/lib/api/`, `web/components/Nav.tsx`, `web/app/requests/**`, `inventory/**`, `agents/**`, `integrations/**`, `deployments/**`, `web/app/page.tsx` | Laptop 1 |
@@ -275,11 +275,13 @@ These names and shapes are fixed. Ask Laptop 1 before changing one.
 | C1 | Flags: `Depends(require_feature("<name>"))` in the API, `await featureEnabled("<name>")` in the web | Laptop 1, built |
 | C2 | New routes: add your router to `ROUTERS` in `api/app/routers/extensions.py`; `main.py` mounts it | Laptop 1, built |
 | C3 | `app.auth.token_rotation`: `rotate_mcp_token(current)` returns `new_token` and `old_agent_sessions_refused`; `verify_mcp_token(token) -> bool`. It must not import `mcp_server.py`. Laptop 1 connects it to the live token | You |
-| C4 | `run_startup_checks(settings, engine)` in `api/app/startup_checks.py` raises to refuse the start; `main.py` already calls it. `make_engine(url)` keeps working with one argument | You fill it |
-| C5 | `app.secrets`: `write_secret_value(reference=, value=, provider=None)` returns only `fingerprint`; `resolve_reference(name)`, `revoke_reference(name)`, `ReferenceRevokedError` | You |
-| C6 | Laptop 1 will not change: `configured_source_root()`, `contains_account_id(value)`, `check_repo_ref`, `check_default_branch`, `require_project`, `services.audit.record` | Laptop 1 |
+| C4 | `app.startup_checks`: `run_startup_checks(settings, engine)`, `check_database_role(role=, privileges=)` and `StartupRefusedError`; `app.db.tls.database_connect_args(environment=, url=, ca_bundle=)`. The run function raises to refuse the start; `main.py` already calls it. `make_engine(url)` keeps working with one argument | You fill it |
+| C5 | `app.secrets.write_only`: `write_secret_value(reference=, value=, provider=None)` returns only `fingerprint`; `PayloadTooLargeError`. `app.secrets.reference`: `resolve_reference(name)`, `revoke_reference(name)`, `ReferenceRevokedError`. `app.security.secret_scan.scan` | You |
+| C6 | Laptop 1 will not change the name, arguments or meaning of: `configured_source_root()`, `discover_terraform_source(root)`, `contains_account_id(value)`, `has_account_id`, `contains_secret`, `check_repo_ref`, `check_default_branch`, `validate_region`, `validate_role_ref`, `require_project`, `services.audit.record` | Laptop 1 |
 | C7 | `GET /api/v1/projects/{slug}/stacks` returns a list of the existing `StackOut`. Others get the same 404 as an unknown project | You |
 | C8 | Connection test answer: `status` (`available`, `unavailable`, `not_tested`), `reason` (safe fixed text or null), `checked_at` | You |
+| C9 | `withProject(path, slug)` and `isProjectSlug` in `web/lib/onboarding.ts` keep their name, arguments and result, because `ProjectForms.tsx` uses them. Laptop 1 keeps the props of `ProjectCreateForm` and `MemberAddForm` | Both |
+| C10 | New tables go in `api/app/db/extensions.py`, using `metadata` from `app.db.schema`. Alembic already loads the file | Laptop 1, built |
 
 ### Feature flags
 
@@ -313,18 +315,22 @@ and downloads.
 3. Commit the updated handover file and push. This also proves branch access.
 
 ### K01 · Onboarding screens and drafts · P1 · M · wave 1
-1. Check existing K-1 and K-2 behaviour before changing anything.
+1. Check existing K-1 and K-2 behaviour before changing anything. Use `ProjectForms` and `ManageForms` as they are; do not
+   edit them. Put new form parts in new `web/components/Onboarding*` files.
 2. Create and reopen a local draft, required inputs, safe cancel, conflict when two people edit.
 3. Refuse edits by users without the right role, on the API as well as the screen.
 4. Remove the outdated "There is no endpoint" texts in `web/lib/onboarding.ts` (decision D-031).
-- **Accept:** T-K01, stage K test T-K-09, existing K-1 and K-2 tests, `stage-k-onboarding-forms.spec.ts` cases that apply.
+- **Accept:** T-K01, stage K test T-K-09, existing K-1 and K-2 API and web tests, and the four `K-2` browser cases:
+  `npx playwright test --project=stages stage-k-onboarding-forms --grep "K-2"`. Update the first of them when the list of
+  pending integrations changes.
 
 ### K02 · Target, branch, backend and stack mapping · P1 · L · wave 2, needs K01
 1. A target's environment must match its AWS account's environment. A mismatch is refused with 400, naming the field
    `environment`, with no row and no audit entry (D-031).
 2. Add read-only `GET /api/v1/projects/{slug}/stacks` for project members, limited to that project (D-031).
 3. Forms for target, branch, backend and stack. Handle missing pairs, duplicate keys, wrong target and a dependency cycle.
-- **Accept:** T-K02, stage K tests T-K-04, 05, 06 (database), `test_target_stack_admin.py`.
+- **Accept:** T-K02, stage K tests T-K-04, 05, 06 (database), `test_target_stack_admin.py`, and the `GAP-2` and `GAP-3` cases
+  of `stage-k-onboarding-forms.spec.ts`, including its four fixme cases that belong to target and stack.
 
 ### K03 · Connection references and simulated tests · P2 · L · wave 2, needs K02, I03-A · flag `connection_tests`
 1. References for Git, AWS, workflow and MCP. Store a reference name, never a value.
@@ -360,7 +366,7 @@ and downloads.
 4. The rotation module of contract C3: an old token and old agent sessions are refused. Laptop 1 connects it to the live
    MCP server, so do not claim live rotation.
 5. Real-looking secrets are blocked. Normal token counts and lifetimes stay valid.
-- **Accept:** T-I03, T-SI-12, 13, 14, 21, `secrets-no-echo.spec.ts`.
+- **Accept:** T-SI-12, 13, 14, 21 and `secrets-no-echo.spec.ts`. T-I03 stays open until Laptop 1 has wired live rotation (I03-B).
 
 ### I02-A · Database role, TLS and migration checks · P1 · M · wave 1
 1. The API refuses to start with an owner role. Outside local development it refuses a database connection without verified

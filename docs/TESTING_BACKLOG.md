@@ -54,10 +54,10 @@ Agent time to run or build the test. Run-only figures marked * are measured. S =
 | Full desktop suite, separate admin, requester and auditor legs | Regression | P1 | C-F code complete, rebuilt stack | Milestone 1 | C-F complete | 8 min* plus two short legs | Deferred | Milestone test |
 | T-K04, T-K05, T-K09 (stage K numbering), T-K01..T-K05 | Onboarding and mapping | P1 | K code | K | Laptop 2 task returned | M | Deferred to Laptop 2 | Behaviour does not exist |
 | T-SI-15, T-SI-18, T-I01 | Browser security header, Python lock, runtime user | P1 | I01 code | I | Laptop 2 task returned | M | Deferred to Laptop 2 | Behaviour does not exist |
-| T-SI-12, 13, 14, 21, T-I03 | Write-only secrets, leak scan, token rotation | P1 | I03 code | I | Laptop 2 task returned | M | Deferred to Laptop 2 | Behaviour does not exist |
+| T-SI-12, 13, 14, 21; T-I03 | Write-only secrets, leak scan, token rotation | P1 | I03-A; T-I03 also I03-B | I | Laptop 2 task returned; T-I03 after Laptop 1 wires rotation | M | Deferred to Laptop 2 | Behaviour does not exist |
 | T-SI-01..08, T-I02 | Two-process safety, database roles, TLS, restore | P1 | I02 code | I | Laptop 2 task returned | L | Deferred to Laptop 2 | Behaviour does not exist |
 | T-SI-19 | Events held by a long transaction | P2 | event code | I | Laptop 1 change returned | S | Deferred | Behaviour does not exist |
-| T-SI-20 | No unapproved component | P2 | I04-PREP | I | Laptop 2 task returned | S | Deferred to Laptop 2 | Behaviour does not exist |
+| T-SI-20 | No unapproved component | P2 | GRD-1 (wave 1) | I | Laptop 2 task returned | S | Deferred to Laptop 2 | Behaviour does not exist |
 | T-I04, comprehensive security test | Whole-platform security review | P1 | I01-I03, F02 | I | I integrated into `dev` | L | Deferred | Needs all of Stage I |
 | G cases (41) and `request.completed` | Plan, approval, simulated apply | P1 | G code | G | Matching G task returned | L | Deferred | Phase not started. T5-01 must be rewritten to D-012 before use |
 | T-G01..T-G04, T-H01..T-H03, H-IMP (4) | Deployment controls and pilots | P1 | G, D05 | G, H | Task returned | L | Deferred | Phase not started |

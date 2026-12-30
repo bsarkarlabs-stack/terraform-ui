@@ -1,15 +1,16 @@
 # Current status
 
-**Updated 2026-12-30 14:55 (Laptop 1).**
+**Updated 2026-12-30 15:02 (Laptop 1).**
 
 - Laptop 1 works on `dev`. Promotion: `dev` -> `staging` -> `uat` -> `main` (D-036). `origin/main` is still `9d6be53`.
 - C-F baseline `98e85f1`: work in progress, not accepted, no full regression on it. C-F accepted: **0/19**.
 - Work split after dependency analysis (D-034): `docs/DEPENDENCY_ANALYSIS.md`, `docs/TASK_REGISTER.md`. Tests: `docs/TESTING_BACKLOG.md`.
 - Feature flags are built and off by default (D-035). Independent QA open.
 - Nothing is pushed: GitHub branch rules, webhooks and connected apps could not be viewed from this laptop (D-033).
-- Active: E.20 (Tanvi), C02 follow-up (Neha), F04 with E.17 and F.10 (Kabir), D04 (Ananya), C02 test tools (Priya), real validator proofs (Omkar).
+- Built, independent QA open: C02 (Neha), E.20 with label clean-up active (Tanvi).
+- Active: F04 with E.17 and F.10 (Kabir), D04 (Ananya), C02 test tools (Priya), real validator proofs (Omkar).
 - Ritu 14:40 on 10 rewritten tests: 46 passed, 6 xfailed. T1-05 and T1-07 PASS; F04 and the validator group FAIL because three tests do not prove their behaviour.
-- Naina 14:45: NOT ALIGNED (shared files, missing rows, outdated records). Corrected at 14:55; closure is checked at the next review.
+- Naina 14:45 and 15:00: NOT ALIGNED. The 15:00 points (onboarding links to Laptop 1 files, incomplete contracts, `main` wording) are corrected at 15:02 and not yet confirmed by her.
 
 ## Earlier record, 14:27
 
