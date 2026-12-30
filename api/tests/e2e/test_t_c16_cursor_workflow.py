@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.e2e.client import ApiClient, SimulatedAgent, marker_files, new_key, subnet_configuration
+from tests.e2e.client import ApiClient, SimulatedAgent, new_key, subnet_configuration
 
 pytestmark = [pytest.mark.simulated, pytest.mark.usefixtures("identity")]  # simulated MCP client, not Cursor
 
@@ -38,7 +38,7 @@ def test_T_C16_cursor_request_is_created_claimed_submitted_and_visible_on_the_da
 
     agent.claim(code)
     agent.progress(code, "Editing files (simulated agent)", 60)
-    agent.edit_workspace(code, marker_files(code))
+    agent.edit_marker(code)
     submitted = agent.submit_diff(code)
     assert submitted["state"] == "CodeReady"
 

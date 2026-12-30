@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.e2e.client import ApiClient, SimulatedAgent, marker_files
+from tests.e2e.client import ApiClient, SimulatedAgent, marker_paths
 
 pytestmark = [pytest.mark.simulated, pytest.mark.usefixtures("identity")]  # simulated MCP client, not Cursor
 
@@ -19,19 +19,20 @@ def test_T_C5_submitted_diff_lists_changed_files_and_the_diff(api: ApiClient, ag
 
     agent.claim(code)
     agent.progress(code, "Editing files (simulated agent)", 50)
-    agent.edit_workspace(code, marker_files(code))
+    main_path, marker_path = marker_paths(agent.stack_directory(code))
+    agent.edit_marker(code)
     submitted = agent.submit_diff(code)
     assert submitted["state"] == "CodeReady"
-    assert sorted(submitted["changed_files"]) == ["e2e/marker.tf", "main.tf"]
+    assert sorted(submitted["changed_files"]) == sorted([main_path, marker_path])
 
     response = api.diff(code)
     assert response.status_code == 200, response.text
     diff = response.json()
     assert diff["code"] == code
     assert diff["revision"] == 1
-    assert sorted(diff["changed_files"]) == ["e2e/marker.tf", "main.tf"]
+    assert sorted(diff["changed_files"]) == sorted([main_path, marker_path])
     assert f"+# e2e marker {code}" in diff["diff"]
-    assert "+++ b/e2e/marker.tf" in diff["diff"]
+    assert f"+++ b/{marker_path}" in diff["diff"]
     assert diff["truncated"] is False
     assert diff["redacted_lines"] == 0
     assert diff["made_by"] == "Cursor Agent"

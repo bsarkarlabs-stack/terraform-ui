@@ -256,11 +256,41 @@ class SimulatedAgent:
     def list_pending(self) -> list[dict[str, Any]]:
         return _as_list(self.call("list_pending_requests"))
 
+    def stack_directory(self, code: str) -> str:
+        """The folder submit is held to. '.' means the repository root."""
+        found = _as_dict(self.call("get_request_stack_directory", request_id=code))
+        stack = found.get("stack_directory")
+        if stack is None or str(stack).strip() in ("", ".", "./"):
+            return "."
+        return str(stack).strip().replace("\\", "/")
 
-def marker_files(code: str) -> dict[str, str]:
-    """The change the simulated agent makes: one new file and one edit. The marker text is checked on the diff page."""
+    def edit_marker(self, code: str) -> None:
+        """Write the simulated change as top-level files of the request stack."""
+        self.edit_workspace(code, marker_files(code, self.stack_directory(code)))
+
+
+def stack_top_level(stack: str | None, name: str) -> str:
+    """A file at the top of the request stack. '.' (or empty) means the repository root."""
+    folder = "." if stack is None else str(stack).strip().replace("\\", "/")
+    if folder in ("", ".", "./"):
+        return name
+    return f"{folder.strip('/')}/{name}"
+
+
+def marker_paths(stack: str | None = ".") -> tuple[str, str]:
+    """(main.tf, marker.tf) paths for the request stack."""
+    return stack_top_level(stack, "main.tf"), stack_top_level(stack, "marker.tf")
+
+
+def marker_files(code: str, stack: str | None = ".") -> dict[str, str]:
+    """The change the simulated agent makes: one new top-level stack file and one main.tf edit in that stack.
+
+    Validation allows only top-level files of the stack (`dirname(path) == stack`). A nested path such as
+    `e2e/marker.tf` is refused as path-outside-stack when the stack is `.`.
+    """
+    main_name, marker_name = marker_paths(stack)
     return {
-        "e2e/marker.tf": f'# e2e marker {code}\nlocals {{\n  e2e_marker = "{code}"\n}}\n',
-        "main.tf": (Path(REPO_ROOT / "tests/fixtures/hcl/valid-subnet/main.tf").read_text(encoding="utf-8"))
+        marker_name: f'# e2e marker {code}\nlocals {{\n  e2e_marker = "{code}"\n}}\n',
+        main_name: (Path(REPO_ROOT / "tests/fixtures/hcl/valid-subnet/main.tf").read_text(encoding="utf-8"))
         + f"\n# e2e marker {code}\n",
     }

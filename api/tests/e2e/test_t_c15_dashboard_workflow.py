@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.e2e.client import ApiClient, McpToolError, SimulatedAgent, marker_files
+from tests.e2e.client import ApiClient, McpToolError, SimulatedAgent
 
 pytestmark = [pytest.mark.simulated, pytest.mark.usefixtures("identity")]  # simulated MCP client, not Cursor
 
@@ -31,7 +31,7 @@ def test_T_C15_dashboard_request_submits_a_diff_to_code_ready(api: ApiClient, ag
     assert claimed["request_id"] == code
     progress = agent.progress(code, "Cloned the source (simulated agent)", 20)
     assert progress["recorded"] is True
-    agent.edit_workspace(code, marker_files(code))
+    agent.edit_marker(code)
     submitted = agent.submit_diff(code)
     assert submitted["state"] == "CodeReady"
 
