@@ -13,6 +13,7 @@
 | SBE_MAX_ATTEMPTS               | Claims per request before it is Failed (bounded retries)       | 3              |
 | SBE_DISCOVERY_MINUTES          | Scheduled discovery interval per target; 0 disables it, else 1 to 10080 | 60    |
 | SBE_AGENT_SESSION_HOURS        | Agent session lifetime (E.12); expired sessions are refused       | 12             |
+| SBE_FEATURE_FLAGS              | Comma list of optional features to turn on (app/feature_flags.py) | none |
 | SBE_OWNER_IDP_NAME             | Identity provider name (owner fact)                            | placeholder    |
 | SBE_OWNER_TEAM                 | Team roster name (owner fact)                                  | placeholder    |
 | SBE_OWNER_GITHUB_LOGINS        | Comma list of GitHub logins (owner fact)                       | placeholders   |
@@ -35,6 +36,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
+
+from app.feature_flags import parse_feature_flags
 
 AUTH_MODES = ("none", "local_test", "oidc")
 STORE_MODES = ("postgres", "memory")
@@ -280,6 +283,7 @@ class AppSettings:
     discovery_minutes: int = DISCOVERY_MINUTES_DEFAULT  # 0 means the scheduled discovery is disabled
     agent_session_hours: int = AGENT_SESSION_HOURS_DEFAULT
     owner: OwnerConfig = field(default_factory=OwnerConfig.placeholders)
+    features: frozenset[str] = frozenset()  # enabled feature flags; none by default
 
     @property
     def is_local(self) -> bool:
@@ -307,8 +311,15 @@ class AppSettings:
         if not 1 <= attempts <= 10:
             raise ConfigError("SBE_MAX_ATTEMPTS must be between 1 and 10.")
         session_hours = parse_agent_session_hours(env.get("SBE_AGENT_SESSION_HOURS", ""))
+        app_env = env.get("APP_ENV", "production")
+        try:
+            features = parse_feature_flags(
+                env.get("SBE_FEATURE_FLAGS", ""), non_production=app_env in NON_PRODUCTION_ENVS
+            )
+        except ValueError as exc:
+            raise ConfigError(str(exc)) from exc
         settings = cls(
-            app_env=env.get("APP_ENV", "production"),
+            app_env=app_env,
             database_url=env.get("DATABASE_URL") or None,
             auth_mode=env.get("SBE_AUTH_MODE", "none"),
             dev_user_login=env.get("SBE_DEV_USER", "local-owner"),
@@ -319,6 +330,7 @@ class AppSettings:
             discovery_minutes=parse_discovery_minutes(env.get("SBE_DISCOVERY_MINUTES", "")),
             agent_session_hours=session_hours,
             owner=OwnerConfig.from_environ(env),
+            features=features,
         )
         settings.validate()
         return settings

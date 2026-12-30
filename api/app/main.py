@@ -20,6 +20,8 @@ from app.routers import (
     agent_enrollments_api,
     catalog,
     events_api,
+    extensions,
+    features_api,
     instance_types_api,
     inventory_api,
     me_api,
@@ -39,6 +41,7 @@ from app.services.workspace import Workspaces
 from app.services.workspace_binding import database_resolver
 from app.services.workspace_validation import bound_validation
 from app.settings import McpSettings
+from app.startup_checks import run_startup_checks
 from app.store.postgres_requests import PostgresRequestStore
 from app.store.requests import InMemoryRequestStore, RequestStore, demo_records
 
@@ -92,6 +95,7 @@ def create_app(
     base.validate()
     if engine is None and base.database_url:
         engine = make_engine(base.database_url)
+    run_startup_checks(base, engine)
     chosen = _select_store(store, engine, base, cfg)
     # E03: with the persistent store, each claim resolves its own source and stack. H5: SBE_SOURCE_REPO is only the
     # local default of a project without a repository connection.
@@ -168,6 +172,9 @@ def create_app(
     app.include_router(inventory_api.router)
     app.include_router(instance_types_api.router)
     app.include_router(agent_enrollments_api.router)
+    app.include_router(features_api.router)
+    for router in extensions.ROUTERS:
+        app.include_router(router)
     mount_mcp(app, mcp, cfg.token)
 
     @app.get("/health", tags=["system"])

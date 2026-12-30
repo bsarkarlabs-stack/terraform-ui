@@ -65,6 +65,8 @@ services:
       SBE_AUTH_MODE: local_test
       # E2E_DEV_USER is set by the acceptance driver (api/tests/e2e/stack.py); the laptop stack uses SBE_DEV_USER.
       SBE_DEV_USER: ${E2E_DEV_USER:-${SBE_DEV_USER:-local-owner}}
+      # Optional features to turn on, comma separated (D-035). Empty means all are off.
+      SBE_FEATURE_FLAGS: ${SBE_FEATURE_FLAGS:-}
       # MCP test loop (local only). The token comes from .env; unset means every MCP call is 401.
       SBE_MCP_TOKEN: ${SBE_MCP_TOKEN:-}
       SBE_MCP_PROJECTS: proj-demo
