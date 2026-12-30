@@ -244,13 +244,16 @@ git ls-remote --heads origin parallel-development; git rev-parse HEAD          #
 | **I02-B** | 2 | new `api/app/store/coordination.py`; `api/tests/unit/test_stage_i_concurrency.py` |
 | **PERF-01** | 2 | new `tests/performance/**` |
 | **K04, K05** | 3 | new `api/app/services/project_activation.py`; `api/app/routers/owner_config_api.py`; `web/app/projects/**`, `settings/**`, `users/**`; `web/components/ManageForms*`, `ProjectForms*`, `OwnerSettings*`; `web/lib/actions/manage*`; `api/tests/unit/test_owner_config_api.py`; `web/e2e/stages/k/stage-k-security.spec.ts` |
-| **I01-B** | 3 | `web/next.config.ts`, `web/proxy.ts`, `web/proxy.test.ts`; `web/e2e/stages/i/security-headers.spec.ts` |
+| **I01-B** | 3 | `web/next.config.ts`, `web/proxy.ts`, `web/proxy.test.ts`; `web/e2e/stages/i/security-headers.spec.ts`; `api/tests/unit/test_stage_i_hardening.py` (T-SI-15, taken over from I01-A) |
 | **I04-PREP** | 3 | `docs/reviews/stage-i-local-review.md` |
 | **J02** | 3 | new `api/app/auth/oidc.py`, `api/app/services/offboarding.py`, `clients.py`, `client_onboarding.py`; `api/tests/unit/test_stage_j_*` except `test_stage_j_background_runs.py`; `web/e2e/stages/j/**` |
 | **Always** | | `api/app/routers/extensions.py` (only the Lead edits it, to add a router); new test files for your own work; `api/app/db/extensions.py`; `docs/handoff/LAPTOP_2_HANDOVER.md` |
 
 K02, K03 and PERF-01 open by themselves when their dependency in section 8 is met. The files of I02-B and of wave 3 stay
 restricted until Laptop 1 opens the task in `docs/TASK_REGISTER.md`.
+
+Laptop 1 releases `routers/extensions.py` and `db/extensions.py` when FLAG-1 is `PASS` in `docs/TASK_REGISTER.md`. Until then do not
+edit them; build the module and its tests first.
 
 ### Restricted: ask Laptop 1
 
@@ -262,7 +265,7 @@ restricted until Laptop 1 opens the task in `docs/TASK_REGISTER.md`.
 | `api/app/db/schema.py`, migrations `0001`-`0019` | Laptop 1. Put new tables in `api/app/db/extensions.py` (contract C10) and list their names in the handover |
 | `api/app/routers/` other than your listed files | Laptop 1 |
 | `docker-compose*.yml`, `validator/**`, `api/tests/e2e/**`, `api/tests/conftest.py`, `test_stage_i_audit.py`, `test_stage_i_event_hold.py`, `test_stage_i_signoff.py`, `db/init/**` | Shared test environment |
-| Existing files in `web/lib/api/`, `web/components/Nav.tsx`, `web/app/requests/**`, `inventory/**`, `agents/**`, `integrations/**`, `deployments/**`, `web/app/page.tsx` | Laptop 1 |
+| `web/lib/project-slug.ts`, existing files in `web/lib/api/`, `web/components/Nav.tsx`, `web/app/requests/**`, `inventory/**`, `agents/**`, `integrations/**`, `deployments/**`, `web/app/page.tsx` | Laptop 1 |
 | `api/requirements*.txt`, `web/package*.json` | Dependency changes need approval |
 | `docs/**` other than your handover and review files, `CLAUDE.md`, `TASKS.md`, `TEAMS.md`, `status.md`, `.claude/**`, `.cursor/**` | Laptop 1 coordination files |
 
@@ -280,7 +283,7 @@ These names and shapes are fixed. Ask Laptop 1 before changing one.
 | C6 | Laptop 1 will not change the name, arguments or meaning of: `configured_source_root()`, `discover_terraform_source(root)`, `contains_account_id(value)`, `has_account_id`, `contains_secret`, `check_repo_ref`, `check_default_branch`, `validate_region`, `validate_role_ref`, `require_project`, `services.audit.record` | Laptop 1 |
 | C7 | `GET /api/v1/projects/{slug}/stacks` returns a list of the existing `StackOut`. Others get the same 404 as an unknown project | You |
 | C8 | Connection test answer: `status` (`available`, `unavailable`, `not_tested`), `reason` (safe fixed text or null), `checked_at` | You |
-| C9 | `withProject(path, slug)` and `isProjectSlug` in `web/lib/onboarding.ts` keep their name, arguments and result, because `ProjectForms.tsx` uses them. Laptop 1 keeps the props of `ProjectCreateForm` and `MemberAddForm` | Both |
+| C9 | `withProject(path, slug)` in `web/lib/onboarding.ts` keeps its name, arguments and result, because `ProjectForms.tsx` uses it. `isProjectSlug` is defined in `web/lib/project-slug.ts`, which stays with Laptop 1 and does not change; keep its re-export in `onboarding.ts`. Laptop 1 keeps the props of `ProjectCreateForm` and `MemberAddForm` | Both |
 | C10 | New tables go in `api/app/db/extensions.py`, using `metadata` from `app.db.schema`. Alembic already loads the file | Laptop 1, built |
 
 ### Feature flags

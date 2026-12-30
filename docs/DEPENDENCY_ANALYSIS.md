@@ -54,7 +54,7 @@ These names and shapes are fixed. Only Laptop 1 changes a contract, and it tells
 | C6 | Name, arguments and meaning unchanged by Laptop 1: `configured_source_root()`, `discover_terraform_source(root)`, `contains_account_id(value)`, `has_account_id`, `contains_secret`, `check_repo_ref`, `check_default_branch`, `validate_region`, `validate_role_ref`, `require_project`, `services.audit.record` | Laptop 1 | K tasks |
 | C7 | `GET /api/v1/projects/{slug}/stacks` returns a list of the existing `StackOut`. Members only; others get the same 404 as an unknown project | Laptop 2, K02 | Laptop 1 |
 | C8 | Connection test answer: `status` (`available`, `unavailable`, `not_tested`), `reason` (safe fixed text or null), `checked_at` | Laptop 2, K03 | Laptop 1 |
-| C9 | `withProject(path, slug)` and `isProjectSlug` in `web/lib/onboarding.ts` keep their name, arguments and result. The props of `ProjectCreateForm` and `MemberAddForm` stay the same | Laptop 2; Laptop 1 for the props | both |
+| C9 | `withProject(path, slug)` in `web/lib/onboarding.ts` keeps its name, arguments and result. `isProjectSlug` in `web/lib/project-slug.ts` (Laptop 1) does not change. The props of `ProjectCreateForm` and `MemberAddForm` stay the same | Laptop 2; Laptop 1 for the props | both |
 | C10 | New tables of Laptop 2 go in `api/app/db/extensions.py`, on the metadata of `schema.py`. Alembic already loads the file | Laptop 1, built | Laptop 2 |
 
 A provider that is not ready is replaced by a small test double in the consumer's own tests. It is never merged as the

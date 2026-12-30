@@ -10,7 +10,8 @@ Full plan: docs/LAPTOP_2_DEVELOPMENT_PLAN.md. Use this page for the daily loop.
 ## Lead, for each task
 1. Clean tree, then `git pull --ff-only origin parallel-development`.
 2. Check that the task's wave is open, and its dependency, files and contracts (sections 7 and 8). Give one writer one set
-   of files. Put unfinished features behind their flag, off by default.
+   of files. Put unfinished features behind their flag, off by default. Edit the two
+   `extensions.py` files only when FLAG-1 is `PASS` in docs/TASK_REGISTER.md.
 3. Give developers and testers a short packet: task, files, conditions, test case, commit.
 4. Review the diff. Send it to a tester who wrote none of it.
 5. Run the complete local Docker check in section 9 on that commit.

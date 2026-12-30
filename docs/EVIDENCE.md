@@ -277,3 +277,4 @@ Observed results only. Newest at the bottom.
 - Valid and corrected: K01 links to `ProjectForms` and `ManageForms` (contract C9), start-up and secrets contracts incomplete (C4, C5), shared function list (C6), `schema.py` had two writers (new `api/app/db/extensions.py`, C10), T-I03 accepted too early, browser case list for K01, D-028 and `CLAUDE.md` wording, backlog and ledger rows.
 - Checked and kept: the D04 edits do not change `configured_source_root` or the arguments of `discover_terraform_source`. `test_stage_i_hardening.py` has one owner, Laptop 2.
 - Still open: 14:13 desktop FAIL, 16 C-F expected failures, no full regression, C-F 0/19.
+- Naina 15:05 delta: five of eight closed, three wording gaps left (FLAG-1 wait missing in the Laptop 2 plan, wrong file for `isProjectSlug`, hardening test missing from I01-B). Fixed at 15:06; confirmation at the next review.
