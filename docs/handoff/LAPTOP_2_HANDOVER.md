@@ -14,7 +14,7 @@ secrets, tokens, `.env` values, account IDs or long logs here.
 | I01-A | Completed | Lead (Reliability agent not launched; memory under 2 GB) | NOT RUN | 1e291aaafb70a7b3107186a56e776a2669dcca05 | 2026-12-30 18:55 IST |
 | GRD-1 | Completed | Senior | NOT RUN | 4d391f6d02dc27136d9811e1ee127c2e7a1a9180 | 2026-12-30 18:42 IST |
 | K02 | Completed | Backend and Frontend | NOT RUN | 55f1d9ee82b8c4a5afb668e5414b91afcddcade4 | 2026-12-30 19:05 IST |
-| K03 | Completed | Lead (Backend and Frontend agents not launched; free memory under 2 GB) | NOT RUN | pending this commit | 2026-12-30 18:51 IST |
+| K03 | Completed | Lead (Backend and Frontend agents not launched; free memory under 2 GB) | NOT RUN | bc6909968c4b60168596b2758e943a9b51789915 | 2026-12-30 18:51 IST |
 | PERF-01 | Completed | Lead (Reliability agent not launched; memory under 2 GB) | NOT RUN | 19187e2824bef470b6bafedafa6850463c20160f | 2026-12-30 18:58 IST |
 | I02-B | Pending | - | - | - | - |
 | K04 (wave 3, closed) | Pending | - | - | - | - |
@@ -37,7 +37,7 @@ Changes needed in a restricted file, scope questions, or blockers.
 Add the newest entry at the top. Copy this block.
 
 ### K03 · 2026-12-30 18:51 IST
-Code commit:            pending this commit
+Code commit:            bc6909968c4b60168596b2758e943a9b51789915
 Based on:               55f1d9ee82b8c4a5afb668e5414b91afcddcade4
 Developer / QA:         Lead / NOT RUN (development only; l2-backend and l2-frontend agents not launched because free memory was under 2 GB)
 What works now:         Git, AWS, workflow and MCP connection references store a name only. Raw credentials, account IDs, ARNs and URLs are refused. A simulated test and retry answer unavailable, write a local audit row, and make zero outside calls. Flag connection_tests stays off: routes answer 404 and the accounts page shows no form.
