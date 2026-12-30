@@ -10,6 +10,41 @@ LOCK=/opt/validator/terraform.lock.hcl
 PROVIDER="$MIRROR/registry.terraform.io/hashicorp/aws/5.100.0/linux_amd64/terraform-provider-aws_v5.100.0_x5"
 RULESET=/opt/tflint-plugins/tflint-ruleset-aws
 T=${CHECK_TIMEOUT:-120}
+# After SIGTERM, wait this many seconds, then SIGKILL. Terraform handles TERM and can still exit 0 or 1.
+K=${CHECK_KILL_AFTER:-5}
+
+# Run a step with a hard CHECK_TIMEOUT. BusyBox timeout returns the tool status after TERM, so a late
+# validate can still be 0 and a late init can still be 1. A step that overruns the limit is killed and
+# reported as 124 or more, never as the tool's own exit.
+limit() {
+  rm -f /tmp/sbe-done /tmp/sbe-timedout
+  setsid sh -c '"$@"; st=$?; : > /tmp/sbe-done; exit $st' sbe-limit "$@" &
+  pid=$!
+  n=0
+  while [ ! -f /tmp/sbe-done ]; do
+    if [ "$n" -ge "$T" ]; then
+      : > /tmp/sbe-timedout
+      kill -s TERM -- "-$pid" 2>/dev/null || kill -s TERM "$pid" 2>/dev/null
+      k=0
+      while [ ! -f /tmp/sbe-done ] && [ "$k" -lt "$K" ]; do
+        sleep 1
+        k=$((k + 1))
+      done
+      kill -s KILL -- "-$pid" 2>/dev/null || kill -s KILL "$pid" 2>/dev/null
+      break
+    fi
+    sleep 1
+    n=$((n + 1))
+  done
+  wait "$pid" 2>/dev/null
+  rc=$?
+  rm -f /tmp/sbe-done
+  if [ -f /tmp/sbe-timedout ]; then
+    rm -f /tmp/sbe-timedout
+    [ "$rc" -ge 124 ] || rc=124
+  fi
+  return "$rc"
+}
 
 # 0. Too few pids makes the Go tools crash with exit 1 or 2, which would read as findings. Refuse first.
 # (read is a builtin, so this works even when nothing can fork.)
@@ -56,7 +91,7 @@ deny '/\*' "block comment (could hide a denied construct)"
 failed=0
 run() {
   name=$1; shift
-  timeout "$T" "$@" > /tmp/out 2>&1
+  limit "$@" > /tmp/out 2>&1
   rc=$?
   echo "== $name: exit $rc"
   # The output is cut and may not end in a newline, which would glue the next "== name: exit" header onto it and

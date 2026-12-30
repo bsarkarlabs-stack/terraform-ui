@@ -6,6 +6,7 @@ Rules enforced here:
 - The target must be an active target of the same project (composite foreign key as the last line of defence).
 - Idempotency: same key and same input returns the same request (200); same key with different input is 409.
 - An identical open request for the same target is 409 (partial unique index).
+- A second open request on the same stack is 409 and names the other request code (F.4).
 - Subnet and security-group rules apply to every origin (services/resource_rules.py).
 - Configuration may not contain secret-looking names or values, and is capped in size. Secrets are referenced
   by name only, never stored.
@@ -47,6 +48,7 @@ from app.registry.catalog_policy import BLOCKED_PREFIXES, ENABLED
 from app.services.audit import record
 from app.services.inventory import record_modify_reference, resolve_modify_item
 from app.services.resource_rules import check_resource_rules
+from app.services.stack_conflict import lock_stack, open_request_code_on_stack, refuse_stack_conflict
 
 SCOPE = "request.create"
 MAX_CONFIG_BYTES = 16384
@@ -307,6 +309,17 @@ def create_request(
         configuration=configuration,
     )
 
+    stack_id = _matching_active_stack_id(conn, project_id, target_uuid)
+    if stack_id is not None:
+        lock_stack(conn, stack_id)
+        other = open_request_code_on_stack(conn, project_id, stack_id)
+        if other is not None:
+            # A concurrent create with the same key may have committed while this one waited for the stack lock.
+            winner = _stored_idempotency(conn, project_id, idempotency_key)
+            if winner is not None:
+                return _replay_or_refuse(conn, winner, digest)
+            refuse_stack_conflict(other)
+
     code = f"req-{uuid.uuid4().hex[:8]}"
     try:
         with conn.begin_nested():
@@ -325,7 +338,7 @@ def create_request(
                     state="Pending",
                     idempotency_key=idempotency_key,
                     input_hash=digest,
-                    stack_id=_matching_active_stack_id(conn, project_id, target_uuid),
+                    stack_id=stack_id,
                     created_by_user_id=actor.user_id,
                     created_by_agent_id=actor.agent_id,
                 )

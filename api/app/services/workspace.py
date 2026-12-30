@@ -25,6 +25,7 @@ import stat
 import subprocess
 import tempfile
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -52,6 +53,7 @@ _GIT_SAFE_OPTIONS: tuple[str, ...] = (
     "core.autocrlf=false",
 )
 _DIFF_SAFE_OPTIONS: tuple[str, ...] = ("--no-ext-diff", "--no-textconv", "--ignore-submodules=all")
+_GIT_EXTRA: ContextVar[tuple[str, ...]] = ContextVar("sbe_git_extra", default=())
 # The only variables git inherits. Tokens, database URLs and every other secret stay out of its environment.
 _GIT_ENV_KEEP: tuple[str, ...] = ("PATH", "SYSTEMROOT", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "LANG")
 GIT_TIMEOUT_SECONDS = 120
@@ -103,7 +105,7 @@ def _git_env() -> dict[str, str]:
 
 def _run_git(args: list[str], cwd: Path | _Tree | None = None) -> str:
     """args[0] is the git subcommand. A _Tree runs it with --git-dir and --work-tree."""
-    options = list(_GIT_SAFE_OPTIONS)
+    options = [*_GIT_SAFE_OPTIONS, *_GIT_EXTRA.get()]
     if isinstance(cwd, _Tree):
         options += [f"--git-dir={cwd.git_dir}", f"--work-tree={cwd.work_tree}"]
         cwd = cwd.work_tree
@@ -113,17 +115,19 @@ def _run_git(args: list[str], cwd: Path | _Tree | None = None) -> str:
             cwd=cwd,
             env=_git_env(),
             capture_output=True,
-            text=True,
             timeout=GIT_TIMEOUT_SECONDS,
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise WorkspaceError("Git could not run for this request.") from exc
+    # Bytes, then decode: text=True translates CRLF to LF and a CRLF blob's patch no longer applies.
+    stdout = completed.stdout.decode("utf-8")
+    stderr = completed.stderr.decode("utf-8", "replace")
     if completed.returncode != 0:
         # The real git error goes to the platform log only. The agent gets the generic text.
-        logger.error("git %s failed (exit %s): %s", args[0], completed.returncode, completed.stderr.strip())
+        logger.error("git %s failed (exit %s): %s", args[0], completed.returncode, stderr.strip())
         raise WorkspaceError("Git failed for this request. Check the platform log.")
-    return completed.stdout
+    return stdout
 
 
 class Workspaces:
@@ -282,29 +286,38 @@ class Workspaces:
             git_dir = Path(folder) / "repo.git"
             _run_git(["clone", "--bare", "--quiet", "--no-local", "--", str(bound["source"]), str(git_dir)])
             tree = _Tree(git_dir, path)
-            _run_git(["update-ref", "--no-deref", "HEAD", base_sha], cwd=tree)
-            _run_git(["read-tree", base_sha], cwd=tree)
-            secret_changes = _secret_file_changes(tree)
-            if secret_changes:
-                raise WorkspaceError(
-                    "Submission refused: a changed file has a secret-like name and cannot be submitted: "
-                    f"{', '.join(secret_changes)}. Nothing was stored. Remove the change and submit again."
+            # A Windows bind mount reports host-written files as 0777 and refuses chmod. Git would then
+            # stage a normal .tf edit as 100755. Ignore those bits only when modes cannot be stored.
+            filemode = () if _worktree_honors_filemode(path) else ("-c", "core.filemode=false")
+            token = _GIT_EXTRA.set(filemode)
+            try:
+                _run_git(["update-ref", "--no-deref", "HEAD", base_sha], cwd=tree)
+                _run_git(["read-tree", base_sha], cwd=tree)
+                secret_changes = _secret_file_changes(tree)
+                if secret_changes:
+                    raise WorkspaceError(
+                        "Submission refused: a changed file has a secret-like name and cannot be submitted: "
+                        f"{', '.join(secret_changes)}. Nothing was stored. Remove the change and submit again."
+                    )
+                # The exclusion is git's own pathspec magic: git does not stage a secret-named file at all.
+                _run_git(["add", "-A", "--", ".", *_secret_pathspecs(exclude=True)], cwd=tree)
+                names = _run_git(
+                    ["diff", "--cached", *_DIFF_SAFE_OPTIONS, "--no-renames", "--name-only", "-z"], cwd=tree
                 )
-            # The exclusion is git's own pathspec magic: git does not stage a secret-named file at all.
-            _run_git(["add", "-A", "--", ".", *_secret_pathspecs(exclude=True)], cwd=tree)
-            names = _run_git(["diff", "--cached", *_DIFF_SAFE_OPTIONS, "--no-renames", "--name-only", "-z"], cwd=tree)
-            files = tuple(name for name in names.split("\0") if name)
-            if len(files) > MAX_CHANGED_FILES:
-                raise WorkspaceError(f"Too many changed files (limit {MAX_CHANGED_FILES}).")
-            for name in files:
-                _check_relative(name)
-            outside = files_outside_stack(files, stack_parts(stack_dir))
-            if outside:
-                raise WorkspaceError(
-                    f"Submission refused: {len(outside)} changed file(s) are outside the stack directory "
-                    f"'{stack_dir}'. Nothing was stored."
-                )
-            patch = _run_git(["diff", "--cached", *_DIFF_SAFE_OPTIONS, "--no-color", "--binary"], cwd=tree)
+                files = tuple(name for name in names.split("\0") if name)
+                if len(files) > MAX_CHANGED_FILES:
+                    raise WorkspaceError(f"Too many changed files (limit {MAX_CHANGED_FILES}).")
+                for name in files:
+                    _check_relative(name)
+                outside = files_outside_stack(files, stack_parts(stack_dir))
+                if outside:
+                    raise WorkspaceError(
+                        f"Submission refused: {len(outside)} changed file(s) are outside the stack directory "
+                        f"'{stack_dir}'. Nothing was stored."
+                    )
+                patch = _run_git(["diff", "--cached", *_DIFF_SAFE_OPTIONS, "--no-color", "--binary"], cwd=tree)
+            finally:
+                _GIT_EXTRA.reset(token)
         _refuse_secret_patch(patch)
         return files, patch
 
@@ -378,6 +391,50 @@ def _secret_pathspecs(*, exclude: bool) -> list[str]:
     """git pathspecs for SECRET_FILE_PATTERNS. exclude=True makes them exclusions for `git add`."""
     magic = "exclude,glob,icase" if exclude else "glob,icase"
     return [f":({magic})**/{pattern}" for pattern in SECRET_FILE_PATTERNS]
+
+
+def _worktree_honors_filemode(work_tree: Path) -> bool:
+    """True when Unix modes can be stored. False on a Windows bind mount.
+
+    Host-written files on that mount stay 0777 and chmod is refused, while a file the API creates itself can still
+    be 0644. Either signal means git's executable bit is not a real mode change. A probe that cannot be created is
+    treated as honouring modes, so a real executable is still staged as 100755 and F01 can refuse it.
+    """
+    for dirpath, dirnames, filenames in os.walk(work_tree):
+        dirnames[:] = [name for name in dirnames if name != ".git"]
+        for name in filenames:
+            path = Path(dirpath) / name
+            try:
+                info = os.lstat(path)
+            except OSError:
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            if info.st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH) == 0:
+                continue
+            try:
+                os.chmod(path, stat.S_IMODE(info.st_mode))
+            except OSError:
+                return False
+    probe = work_tree / f".sbe-filemode-{os.getpid()}-{os.urandom(4).hex()}"
+    try:
+        fd = os.open(probe, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        os.close(fd)
+        os.chmod(probe, 0o644)
+        info = os.lstat(probe)
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+            return True
+        return info.st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH) == 0
+    except OSError:
+        return True
+    finally:
+        try:
+            probe.unlink()
+        except OSError:
+            if probe.exists():
+                raise WorkspaceError(
+                    "Submission refused: the workspace file-mode probe could not be removed."
+                ) from None
 
 
 def _secret_file_changes(tree: _Tree) -> tuple[str, ...]:

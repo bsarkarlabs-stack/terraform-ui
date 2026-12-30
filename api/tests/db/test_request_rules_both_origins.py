@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 from mcp.server.fastmcp.exceptions import ToolError
-from sqlalchemy import Engine, func, insert, select
+from sqlalchemy import Engine, func, insert, select, update
 
 from app.db.inventory import inventory_items
 from app.db.schema import jobs, repository_connections, requests, stacks, target_memberships, targets
@@ -410,6 +410,10 @@ def test_create_stores_the_matching_active_stack_and_replay_keeps_it(
     assert replay.status_code == 200
     assert replay.json()["code"] == created.json()["code"]
     assert _stack_id_of(app_engine, replay.json()["code"]) == stack_id
+
+    # F.4: one open request per stack. Close the dashboard request before the Cursor create.
+    with app_engine.begin() as conn:
+        conn.execute(update(requests).where(requests.c.code == created.json()["code"]).values(state="Rejected"))
 
     cursor = _cursor_create(
         _cursor(app_engine, tmp_path, project),

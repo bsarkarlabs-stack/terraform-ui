@@ -3,6 +3,9 @@
 Order: pre-init checks on the stored patch, then one job folder for the offline validator container, then its
 typed result, then bounded feedback. A rejected input never reaches the validator: no job folder is written.
 
+The pre-init checks also run inside submit_code_diff (early_findings), so the agent can correct its change under the
+lease it still holds. The full run repeats them: the early check never replaces it and never grants a pass.
+
 The candidate tree is built in a temporary bare clone with a private index. Nothing is checked out, so a symlink
 or other special file in a patch is never created on disk. The API has no Docker socket. It only writes the job
 folder on the work volume and reads the result that validator/worker.sh writes.
@@ -13,6 +16,7 @@ A tool error, a missing tool or a timeout is `unavailable`. It is never a pass.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import posixpath
@@ -22,14 +26,19 @@ import subprocess
 import tempfile
 import time
 import uuid
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections import Counter
+from collections.abc import Collection, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Final, Protocol
 
 import hcl2
+from sqlalchemy import Connection, Engine, NullPool, create_engine, func, insert, select, text
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
+from app.db.schema import code_revisions, leases, platform_events, requests, validation_results
 from app.domain.iac_lint_scan import (
     CHECK_TFLINT,
     CHECK_TRIVY,
@@ -38,12 +47,14 @@ from app.domain.iac_lint_scan import (
     build_snapshot,
 )
 from app.domain.iac_static_checks import ChangedFile, check_stack_files
+from app.domain.leases import LeaseError
 from app.domain.request_state import RequestState
-from app.domain.stack_detection import detect_stack
+from app.domain.stack_detection import StackDetection, detect_stack
 from app.domain.trusted_sources import PinnedProvider, ProviderDeclaration, check_providers
 from app.domain.validation_feedback import ValidationFeedback, sanitize_findings
 from app.domain.validation_retry import RetryOutcome, decide_retry
 from app.integrations.source_hosts import NO_EXEC_OPTIONS, git_env
+from app.services.audit import record as audit_record
 
 PASSED: Final = "passed"
 FAILED: Final = "failed"
@@ -56,6 +67,10 @@ MAX_OUTPUT_BYTES: Final = 1024 * 1024
 MAX_ERRORS_BYTES: Final = 8000  # validation_results.errors is limited to 8192 bytes
 # The only folder the validator container may mount. It never sees the request clones or the diffs.
 JOBS_DIR: Final = "_validation"
+# A run may wait this long for another run on the same stack. After that it is unavailable, never a pass.
+RUN_LOCK_WAIT_SECONDS: Final = 3600.0
+# Refusals the agent cannot correct in the workspace it holds. The full run reports them after the submit.
+_NOT_CORRECTABLE: Final = frozenset({"diff-digest-mismatch", "base-not-authorized", "base-moved"})
 
 _SHA = re.compile(r"[0-9a-f]{40}")
 _BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,100}")
@@ -178,6 +193,237 @@ def candidate_tree(source: Path, base_sha: str, patch: str) -> Iterator[Candidat
         yield Candidate(repo, tree, tuple(changes))
 
 
+def build_outcome(
+    request: ValidationInput,
+    status: str,
+    stage: str,
+    findings: list[dict[str, Any]],
+    *,
+    attempt: int,
+    max_attempts: int,
+    mode: str = "real",
+) -> ValidationOutcome:
+    terminal = (
+        status == FAILED and decide_retry(attempts=attempt, max_attempts=max_attempts).outcome is RetryOutcome.FAILED
+    )
+    retryable = status != PASSED and not terminal
+    raw = [{**finding, "retryable": retryable} for finding in findings]
+    return ValidationOutcome(
+        status=status,
+        stage=stage,
+        feedback=sanitize_findings(raw),
+        attempt=attempt,
+        terminal=terminal,
+        base_sha=request.base_sha,
+        diff_sha256=request.diff_sha256,
+        mode=mode,
+    )
+
+
+def early_findings(request: ValidationInput, changed: Collection[str]) -> list[dict[str, Any]]:
+    """Pre-init findings the agent caused and can correct in place. Empty is not a pass: the full run still decides.
+
+    A finding is left to the full run when it is not the agent's: the base moved, an unchanged file is at fault, the
+    base was never a valid root stack, or the same path and rule already had that finding on the base. Raises GitError
+    or OSError when the check cannot run.
+    """
+    with ValidationService.pre_init(request) as (findings, _sides):
+        pass
+    if not findings or any(item["rule_id"] in _NOT_CORRECTABLE for item in findings):
+        return []
+    own = {*changed, _shown(request.stack_dir)}
+    if any(item["path"] not in own for item in findings):
+        return []
+    base = _detect(Candidate(request.source_repo, request.base_sha, ()), request.base_sha, request.stack_dir)
+    if not (base.ok and base.stack == request.stack_dir):
+        return []
+    return _agent_static_findings(request, findings)
+
+
+def unavailable_outcome(request: ValidationInput, max_attempts: int) -> ValidationOutcome:
+    finding = _finding("validation_unavailable", "validator-unavailable", request.stack_dir)
+    return build_outcome(request, UNAVAILABLE, "checks", [finding], attempt=1, max_attempts=max_attempts)
+
+
+class RunBusy(RuntimeError):
+    """Another run held the stack for the whole wait."""
+
+
+@contextmanager
+def stack_run_lock(
+    engine: Engine, request_id: str, stack_dir: str, wait_seconds: float = RUN_LOCK_WAIT_SECONDS
+) -> Iterator[None]:
+    """F10-3: one validator run at a time per project, target and stack, across API processes.
+
+    A PostgreSQL session advisory lock on its own connection, outside the pool: a run lasts minutes and must not take
+    the connections of the API. PostgreSQL releases it when the connection or the process ends.
+    """
+    with engine.connect() as conn:
+        row = conn.execute(
+            select(requests.c.project_id, requests.c.target_id).where(requests.c.code == request_id)
+        ).one()
+    key = f"sbe-validate:{row.project_id}:{row.target_id}:{posixpath.normpath(stack_dir)}"
+    number = int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "big", signed=True)
+    own = create_engine(engine.url, poolclass=NullPool, isolation_level="AUTOCOMMIT")
+    with own.connect() as conn:
+        try:
+            wait_ms = str(max(1, int(wait_seconds * 1000)))  # 0 would mean no limit
+            conn.execute(text("SELECT set_config('lock_timeout', :ms, false)"), {"ms": wait_ms})
+            conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": number})
+        except OperationalError as exc:
+            if getattr(exc.orig, "sqlstate", None) == "55P03":  # lock_not_available
+                raise RunBusy("another validation run holds this stack") from exc
+            raise
+        try:
+            yield
+        finally:
+            with suppress(SQLAlchemyError):  # a lost connection has already released the lock
+                conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": number})
+
+
+class SubmissionLedger(Protocol):
+    """What the submit rule needs to know about earlier runs of a request. The rule itself is in RequestQueue."""
+
+    def failed_runs(self, request_id: str) -> int: ...
+
+    def last_run_at(self, request_id: str) -> datetime | None: ...
+
+    def revision_sequence(self, request_id: str, diff_sha256: str) -> int:
+        """Sequence of the stored revision. The same patch again is the same revision."""
+        ...
+
+    def record_failed(self, request_id: str, token_digest: str, outcome: ValidationOutcome, now: datetime) -> None:
+        """Record a failed early check of a request that stays claimed. LeaseError for a stale lease: nothing stored."""
+        ...
+
+
+class MemoryLedger:
+    """For the in-memory store (local or test only). Lost on restart, like that store."""
+
+    def __init__(self) -> None:
+        self._runs: dict[str, list[datetime]] = {}
+        self._revisions: dict[str, list[str]] = {}
+
+    def failed_runs(self, request_id: str) -> int:
+        return len(self._runs.get(request_id, []))
+
+    def last_run_at(self, request_id: str) -> datetime | None:
+        return max(self._runs.get(request_id, []), default=None)
+
+    def revision_sequence(self, request_id: str, diff_sha256: str) -> int:
+        revisions = self._revisions.setdefault(request_id, [])
+        if not revisions or revisions[-1] != diff_sha256:
+            revisions.append(diff_sha256)
+        return len(revisions)
+
+    def record_failed(self, request_id: str, token_digest: str, outcome: ValidationOutcome, now: datetime) -> None:
+        self._runs.setdefault(request_id, []).append(now)
+
+
+class PostgresLedger:
+    """Reads the rows that the full validation run writes too, so both count against one limit."""
+
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    def failed_runs(self, request_id: str) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    select(func.count())
+                    .select_from(validation_results.join(requests, requests.c.id == validation_results.c.request_id))
+                    .where(requests.c.code == request_id, validation_results.c.status == FAILED)
+                ).scalar_one()
+            )
+
+    def last_run_at(self, request_id: str) -> datetime | None:
+        with self._engine.connect() as conn:
+            found: datetime | None = conn.execute(
+                select(func.max(validation_results.c.created_at))
+                .select_from(validation_results.join(requests, requests.c.id == validation_results.c.request_id))
+                .where(requests.c.code == request_id)
+            ).scalar_one()
+        return found
+
+    def revision_sequence(self, request_id: str, diff_sha256: str) -> int:
+        with self._engine.connect() as conn:
+            row_id = conn.execute(select(requests.c.id).where(requests.c.code == request_id)).scalar_one()
+            latest = _latest_revision(conn, row_id)
+        return 0 if latest is None else int(latest.sequence)
+
+    def record_failed(self, request_id: str, token_digest: str, outcome: ValidationOutcome, now: datetime) -> None:
+        with self._engine.begin() as conn:
+            # The request row first, in the order the store uses, so no other claim can commit during the check.
+            row = conn.execute(
+                select(requests.c.id, requests.c.project_id, requests.c.state)
+                .where(requests.c.code == request_id)
+                .with_for_update()
+            ).one()
+            lease = conn.execute(
+                select(leases.c.token_digest, leases.c.expires_at, leases.c.job_attempt_id, leases.c.agent_session_id)
+                .where(leases.c.request_id == row.id, leases.c.released_at.is_(None))
+                .with_for_update()
+            ).first()
+            revision = _latest_revision(conn, row.id)
+            if (
+                lease is None
+                or not hmac.compare_digest(lease.token_digest, token_digest)
+                or lease.expires_at <= now
+                or row.state != RequestState.CLAIMED.value
+                or revision is None
+                or revision.diff_sha256 != outcome.diff_sha256
+            ):
+                raise LeaseError("Request changed while the agent was working. Claim it again.")
+            conn.execute(
+                insert(validation_results).values(
+                    project_id=row.project_id,
+                    request_id=row.id,
+                    code_revision_id=revision.id,
+                    diff_sha256=outcome.diff_sha256,
+                    base_sha=outcome.base_sha,
+                    status=outcome.status,
+                    mode=outcome.mode,
+                    errors=outcome.errors(),
+                )
+            )
+            conn.execute(
+                insert(platform_events).values(
+                    project_id=row.project_id,
+                    event_type="request.progress",
+                    request_id=row.id,
+                    agent_session_id=lease.agent_session_id,
+                    job_attempt_id=lease.job_attempt_id,
+                    actor_type="system",
+                    actor_id="platform",
+                    payload={"message": f"Validation {outcome.status}.", "percent": None},
+                )
+            )
+            detail: dict[str, Any] = {"state": outcome.status, "count": outcome.attempt}
+            if outcome.terminal:
+                detail["reason"] = "retry_limit"
+            audit_record(
+                conn,
+                project_id=row.project_id,
+                actor_type="system",
+                actor_id="platform",
+                action="request.validate",
+                outcome="allowed",
+                target_type="request",
+                target_id=str(row.id),
+                request_id=row.id,
+                detail=detail,
+            )
+
+
+def _latest_revision(conn: Connection, row_id: uuid.UUID) -> Any:
+    return conn.execute(
+        select(code_revisions.c.id, code_revisions.c.sequence, code_revisions.c.diff_sha256)
+        .where(code_revisions.c.request_id == row_id)
+        .order_by(code_revisions.c.sequence.desc())
+        .limit(1)
+    ).first()
+
+
 class ValidationService:
     def __init__(
         self,
@@ -204,7 +450,7 @@ class ValidationService:
             return self._outcome(request, FAILED, "retry_limit", [limit], prior)
 
         try:
-            with self._pre_init(request) as (findings, sides):
+            with self.pre_init(request) as (findings, sides):
                 if findings:
                     outcome = self._outcome(request, FAILED, "pre_init", findings, attempt)
                 else:
@@ -226,27 +472,15 @@ class ValidationService:
         attempt: int,
         mode: str = "real",
     ) -> ValidationOutcome:
-        terminal = (
-            status == FAILED
-            and decide_retry(attempts=attempt, max_attempts=self._max_attempts).outcome is RetryOutcome.FAILED
-        )
-        retryable = status != PASSED and not terminal
-        raw = [{**finding, "retryable": retryable} for finding in findings]
-        return ValidationOutcome(
-            status=status,
-            stage=stage,
-            feedback=sanitize_findings(raw),
-            attempt=attempt,
-            terminal=terminal,
-            base_sha=request.base_sha,
-            diff_sha256=request.diff_sha256,
-            mode=mode,
+        return build_outcome(
+            request, status, stage, findings, attempt=attempt, max_attempts=self._max_attempts, mode=mode
         )
 
     # --- pre-init (F01) -----------------------------------------------------
 
+    @staticmethod
     @contextmanager
-    def _pre_init(self, request: ValidationInput) -> Iterator[tuple[list[dict[str, Any]], dict[str, dict[str, bytes]]]]:
+    def pre_init(request: ValidationInput) -> Iterator[tuple[list[dict[str, Any]], dict[str, dict[str, bytes]]]]:
         """Yields (findings, sides). sides holds the *.tf bytes of the stack for base and candidate."""
         stack = request.stack_dir
 
@@ -326,11 +560,54 @@ class ValidationService:
         return data if isinstance(data, dict) else None
 
 
+def _shown(path: str) -> str:
+    return "stack" if path in ("", ".") else path
+
+
+def _agent_static_findings(request: ValidationInput, findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drop findings whose path and rule already appear on the base. Extra counts stay with the agent."""
+    inherited = _base_static_counts(request, {item["path"] for item in findings})
+    kept: list[dict[str, Any]] = []
+    for item in findings:
+        key = (item["path"], item["rule_id"])
+        if inherited[key]:
+            inherited[key] -= 1
+            continue
+        kept.append(item)
+    return kept
+
+
+def _base_static_counts(request: ValidationInput, paths: Collection[str]) -> Counter[tuple[str, str]]:
+    """Static findings already present on the recorded base, keyed by shown path and rule."""
+    stack = request.stack_dir
+    prefix = "root/" if stack == "." else ""
+    files: list[ChangedFile] = []
+    for path in sorted(paths):
+        if path in ("stack", stack, ".", ""):
+            continue
+        try:
+            data = git(["cat-file", "blob", f"{request.base_sha}:{path}"], cwd=request.source_repo)
+        except GitError:
+            continue
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        files.append(ChangedFile(prefix + path, text))
+    if not files:
+        return Counter()
+    try:
+        static = check_stack_files("root" if stack == "." else stack, files)
+    except ValueError:
+        return Counter()
+    return Counter((_shown(item.path.removeprefix(prefix)), item.rule) for item in static)
+
+
 def _finding(code: str, rule: str, path: str, line: int = 0) -> dict[str, Any]:
     finding: dict[str, Any] = {
         "finding_code": code,
         "rule_id": rule,
-        "path": "stack" if path in ("", ".") else path,
+        "path": _shown(path),
         "message_code": code,
         "severity": "error",
     }
@@ -395,12 +672,7 @@ def _check_candidate(
 
     base_files = _tree_files(candidate, request.base_sha)
     new_files = _tree_files(candidate, candidate.tree)
-    texts = {
-        path: git(["cat-file", "blob", blob], cwd=candidate.repo).decode("utf-8", "replace")
-        for path, (mode, blob) in new_files.items()
-        if path.endswith(".tf") and mode == "100644"
-    }
-    detected = detect_stack(new_files, texts, None if stack == "." else stack)
+    detected = _detect(candidate, candidate.tree, stack)
     if detected.refusal is not None or detected.stack != stack:
         code = detected.refusal.code.value if detected.refusal is not None else "stack_mismatch"
         findings.append(_finding(code, code.replace("_", "-"), stack))
@@ -433,6 +705,16 @@ def _check_candidate(
     for refusal in trust.refusals:
         add(refusal.reason.value, stack)
     return (findings, {}) if findings else ([], sides)
+
+
+def _detect(candidate: Candidate, treeish: str, stack: str) -> StackDetection:
+    files = _tree_files(candidate, treeish)
+    texts = {
+        path: git(["cat-file", "blob", blob], cwd=candidate.repo).decode("utf-8", "replace")
+        for path, (mode, blob) in files.items()
+        if path.endswith(".tf") and mode == "100644"
+    }
+    return detect_stack(files, texts, None if stack == "." else stack)
 
 
 def _tree_files(candidate: Candidate, treeish: str) -> dict[str, tuple[str, str]]:

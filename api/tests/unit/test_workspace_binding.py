@@ -143,3 +143,35 @@ def test_missing_stack_folder_refuses_the_claim_and_leaves_no_clone(tmp_path: Pa
         workspaces.create(REQUEST)
 
     assert workspaces.list_request_folders() == []
+
+
+def test_crlf_file_patch_still_applies(tmp_path: Path) -> None:
+    """A CRLF blob must stay CRLF in the collected patch, so git apply can replay the change."""
+    repo = tmp_path / "source"
+    repo.mkdir()
+    (repo / "main.tf").write_bytes(b"# MOCK source\r\nterraform {}\r\n")
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "base")
+    workspaces = Workspaces(tmp_path / "work", source_repo=str(repo))
+    clone = workspaces.root / workspaces.create(REQUEST)
+    (clone / "main.tf").write_bytes(b"# MOCK source\r\nterraform {}\r\n# added\r\n")
+
+    files, patch = workspaces.collect_diff(REQUEST)
+    workspaces.save_diff(REQUEST, patch)
+
+    assert files == ("main.tf",)
+    assert "\r\n" in patch
+    apply_root = tmp_path / "apply"
+    git(tmp_path, "clone", "--quiet", "--", str(repo), str(apply_root))
+    patch_file = tmp_path / "change.patch"
+    patch_file.write_bytes(patch.encode("utf-8"))
+    applied = subprocess.run(  # noqa: S603 - test helper, list arguments, no shell
+        ["git", "-c", "core.autocrlf=false", "apply", "--check", "--binary", str(patch_file)],  # noqa: S607
+        cwd=apply_root,
+        capture_output=True,
+        check=False,
+    )
+    assert applied.returncode == 0, applied.stderr.decode("utf-8", "replace")
+    assert git(repo, "rev-list", "--count", "HEAD") == "1"  # submit never commits the source
+    assert git(clone, "rev-list", "--count", "HEAD") == "1"  # collect_diff never commits the clone

@@ -10,8 +10,10 @@ here: every caller must pass `max_attempts` explicitly.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Final
 
@@ -87,3 +89,35 @@ def decide_retry(*, attempts: int, max_attempts: int) -> RetryDecision:
     if attempts >= max_attempts:
         return RetryDecision(outcome=RetryOutcome.FAILED, reason=RetryReason.RETRY_LIMIT)
     return RetryDecision(outcome=RetryOutcome.CONTINUE, reason=None)
+
+
+class RetryLimitReached(ValueError):
+    """A submission after the last allowed failed run. The message is safe to show to the agent."""
+
+    def __init__(self, max_attempts: int) -> None:
+        super().__init__(
+            f"Submission refused: the validation retry limit is reached ({max_attempts} failed runs). "
+            "The request is closed as Failed. An operator must review it."
+        )
+
+
+class SubmittedTooSoon(ValueError):
+    """A submission inside the minimum interval. It uses no attempt and the lease stays as it was."""
+
+    def __init__(self, retry_after: int) -> None:
+        super().__init__(
+            f"Submission refused: too soon after the last validation run. Retry after {retry_after} second(s). "
+            "Nothing was stored and no attempt was used."
+        )
+        self.retry_after_seconds = retry_after
+
+
+def retry_after_seconds(*, last_run_at: datetime | None, now: datetime, minimum_interval: timedelta) -> int:
+    """Whole seconds to wait before the next submission (F10-2). 0 means it may run now.
+
+    A last run that is in the future (clocks that differ a little) waits one full interval, never longer.
+    """
+    if last_run_at is None:
+        return 0
+    elapsed = max(now - last_run_at, timedelta(0))
+    return max(0, math.ceil((minimum_interval - elapsed).total_seconds()))

@@ -184,8 +184,8 @@ def _compose_service(compose: str, name: str) -> str:
     return "\n".join(lines[start:end])
 
 
-def test_T_F7_04_init_succeeds_with_network_disabled_using_only_the_mirror() -> None:
-    """`terraform init -backend=false` runs with the network disabled and uses only the offline mirror."""
+def test_T_F7_04_configuration_uses_the_mirror_with_the_network_disabled() -> None:
+    """Configuration text only. The real offline init is in validator/tests/test_sandbox_real.py."""
     run_sh = _read(VALIDATOR / "run.sh")
     check_sh = _read(VALIDATOR / "check.sh")
     worker_sh = _read(VALIDATOR / "worker.sh")

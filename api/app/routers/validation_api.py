@@ -8,7 +8,7 @@ before they leave the API, so only the fixed finding shape is ever returned.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
@@ -42,6 +42,35 @@ class FindingOut(BaseModel):
     retryable: bool
 
 
+class ValidationFeedbackFindingOut(BaseModel):
+    """One sanitised finding in the F04 shape: ValidationFinding.model_dump(), with retryable overwritten."""
+
+    finding_code: str
+    rule_id: str
+    path: str
+    line: int | None
+    message_code: str
+    severity: str
+    retryable: bool
+
+
+class ValidationFeedbackOut(BaseModel):
+    """Same keys and status values as feedback_response. Pending queued/not_run are a different builder."""
+
+    request_id: str
+    status: Literal["passed", "failed", "unavailable"]
+    attempt: int
+    max_attempts: int
+    retries_remaining: int
+    terminal: bool
+    next_action: str
+    findings: list[ValidationFeedbackFindingOut]
+    omitted_count: int
+    base_sha: str
+    diff_sha256: str
+    mode: str
+
+
 class RunOut(BaseModel):
     revision: int
     status: str  # passed | failed | unavailable
@@ -69,7 +98,7 @@ class ValidationReportOut(BaseModel):
     failed_attempts: int
     runs: list[RunOut]  # newest first
     commit: CommitOut | None  # the local commit of the latest revision only
-    feedback: dict[str, Any] | None  # the newest run in the shape Cursor gets (F04)
+    feedback: ValidationFeedbackOut | None  # the newest run in the shape Cursor gets (F04)
 
 
 def phases_of(status: str, rule_ids: Iterable[str]) -> list[dict[str, str]]:

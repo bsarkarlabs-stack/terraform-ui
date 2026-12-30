@@ -8,7 +8,39 @@ set -u
 JOBS=${SBE_JOBS:-/jobs}
 CHECK=/usr/local/bin/sbe-check
 T=${CHECK_TIMEOUT:-120}
+K=${CHECK_KILL_AFTER:-5}
 WALL=${SBE_JOB_TIMEOUT:-600}
+
+# Same hard limit as sbe-check: TERM, then KILL, and 124 or more when the step overran.
+limit() {
+  rm -f /tmp/sbe-done /tmp/sbe-timedout
+  setsid sh -c '"$@"; st=$?; : > /tmp/sbe-done; exit $st' sbe-limit "$@" &
+  pid=$!
+  n=0
+  while [ ! -f /tmp/sbe-done ]; do
+    if [ "$n" -ge "$T" ]; then
+      : > /tmp/sbe-timedout
+      kill -s TERM -- "-$pid" 2>/dev/null || kill -s TERM "$pid" 2>/dev/null
+      k=0
+      while [ ! -f /tmp/sbe-done ] && [ "$k" -lt "$K" ]; do
+        sleep 1
+        k=$((k + 1))
+      done
+      kill -s KILL -- "-$pid" 2>/dev/null || kill -s KILL "$pid" 2>/dev/null
+      break
+    fi
+    sleep 1
+    n=$((n + 1))
+  done
+  wait "$pid" 2>/dev/null
+  rc=$?
+  rm -f /tmp/sbe-done
+  if [ -f /tmp/sbe-timedout ]; then
+    rm -f /tmp/sbe-timedout
+    [ "$rc" -ge 124 ] || rc=124
+  fi
+  return "$rc"
+}
 pid=
 current=
 
@@ -26,9 +58,9 @@ side() { # side <job> <name>
   fi
   if [ "$rc" -le 1 ] && [ -d /work/src ]; then
     ( cd /work/src || exit 1
-      timeout "$T" tflint --config=/opt/validator/empty.conf --enable-plugin=aws --format=json \
+      limit tflint --config=/opt/validator/empty.conf --enable-plugin=aws --format=json \
         > "$1/out/$2.tflint.json" 2>/dev/null
-      timeout "$T" trivy config --quiet --format json --cache-dir /tmp/trivy --config /opt/validator/empty.conf \
+      limit trivy config --quiet --format json --cache-dir /tmp/trivy --config /opt/validator/empty.conf \
         --ignorefile /opt/validator/empty.conf --skip-check-update --skip-version-check --disable-telemetry \
         . > "$1/out/$2.trivy.json" 2>/dev/null )
   fi

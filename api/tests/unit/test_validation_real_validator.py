@@ -2,6 +2,10 @@
 
 Needs a worker running on the folder named by SBE_REAL_VALIDATOR_WORK (only `_validation` under it is mounted at /jobs).
 Without it the tests are skipped, and a skip is not a pass. Promotion of the validated revision is checked too.
+
+T-F13-03 also needs a second worker started with --slow on the folder named by SBE_REAL_VALIDATOR_SLOW_WORK. Opted in
+without it, the test fails. validator/tests/sandbox.py starts both workers with the compose flags. The network, init and
+process-level proofs of T-F13-01, T-F7-04 and T-F13-03 are in validator/tests/test_sandbox_real.py (they need Docker).
 """
 
 from __future__ import annotations
@@ -39,3 +43,18 @@ def test_real_validator_refuses_the_known_bad_fixture(tmp_path: Path) -> None:
 
     assert (outcome.status, outcome.stage) == ("failed", "checks"), outcome.errors()
     assert {"terraform-fmt", "terraform-validate"} <= {f.rule_id for f in outcome.feedback.findings}
+
+
+@pytest.mark.parametrize("step", ["tflint", "validate", "init"])
+def test_T_F13_03_real_runaway_step_is_unavailable_and_never_a_pass(step: str, tmp_path: Path) -> None:
+    """A real process overruns CHECK_TIMEOUT in the real worker. The request is neither passed nor blamed on the user.
+
+    The comment in request.tf selects the step that the --slow worker delays past its limit, on the candidate side only.
+    """
+    slow = os.environ.get("SBE_REAL_VALIDATOR_SLOW_WORK")
+    assert slow, "start the second worker: validator/tests/sandbox.py worker NAME WORK_DIR --slow"
+    request = request_for(make_source(tmp_path), note(f"runaway-{step}"))
+    outcome = ValidationService(Path(slow), MemoryStore(), max_attempts=3, wait_seconds=400).validate(request)
+
+    assert (outcome.status, outcome.next_state, outcome.mode) == ("unavailable", None, "real"), outcome.errors()
+    assert {f.rule_id for f in outcome.feedback.findings} == {"validator-unavailable"}

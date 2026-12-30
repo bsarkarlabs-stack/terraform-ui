@@ -25,7 +25,7 @@ import re
 import threading
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, MutableMapping
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -50,6 +50,7 @@ from app.db.schema import (
 from app.domain.agent_source import DEFAULT_SOURCE, SOURCE_HEADER, mcp_source
 from app.domain.leases import LeaseError, digest
 from app.domain.request_state import RequestState
+from app.domain.validation_retry import RetryLimitReached, SubmittedTooSoon
 from app.integrations.interfaces import (
     NotConfiguredDeploymentResult,
     NotConfiguredError,
@@ -62,13 +63,14 @@ from app.services.agent_session_auth import CREDENTIAL_PATTERN, SESSION_HEADER
 from app.services.agent_sessions import AgentAuthError, verify_session
 from app.services.audit import record as audit_record
 from app.services.inventory import read_inventory_for_agent
+from app.services.lifecycle_store import PostgresLifecycleStore
 from app.services.mcp_arg_guard import SessionCredentialInArgsError, refuse_session_credential_in_args
 from app.services.project_context import ProjectNotFound, project_context
 from app.services.request_queue import HOLDER_PATTERN, NOT_IN_SCOPE, RequestQueue, ScopeError
 from app.services.requests_db import create_request, cursor_actor, get_request
-from app.services.validation import ValidationInput
+from app.services.validation import RunBusy, ValidationInput, stack_run_lock, unavailable_outcome
 from app.services.workspace import WorkspaceError
-from app.services.workspace_feedback import feedback_response, pending_response
+from app.services.workspace_feedback import feedback_response, outcome_response, pending_response
 from app.store.requests import RequestRecord
 
 Scope = MutableMapping[str, Any]
@@ -170,6 +172,10 @@ def _reason(exc: BaseException) -> str:
         return "not_configured"
     if isinstance(exc, WorkspaceError):
         return "workspace"
+    if isinstance(exc, RetryLimitReached):
+        return "retry_limit"
+    if isinstance(exc, SubmittedTooSoon):
+        return "min_interval"
     if isinstance(exc, ValueError):
         return "input"
     return "error"
@@ -593,14 +599,31 @@ def build_mcp(
     @mcp.tool()
     @tool_audit("submit_code_diff")
     def submit_code_diff(ctx: Context, request_id: str) -> dict[str, Any]:  # type: ignore[type-arg]
-        """Submit the changes made in the workspace. The platform reads the diff itself. Nothing is committed."""
+        """Submit the changes made in the workspace. The platform reads the diff itself. Nothing is committed.
+
+        outcome "accepted": the change is stored, your claim ends and full validation follows. It is not a pass.
+        outcome "validation_failed": read the findings. While terminal is false you keep the claim until
+        lease_expires_at: correct the files in the same workspace and submit again. The lease is not extended. When
+        terminal is true the retry limit is reached and the request is Failed.
+        """
         caller = authorize_request(ctx, request_id, "submit")
-        record = queue.submit_code_diff(request_id, held_token(caller, request_id))
-        held.pop(request_id, None)
-        handoff = _start_validation(validate, queue, record)
-        validation = _submit_feedback(engine, queue, record, handoff)
+        try:
+            queue.refuse_after_retry_limit(request_id)  # before the lease check: that lease was released at the limit
+            record = queue.submit_code_diff(request_id, held_token(caller, request_id))
+        except RetryLimitReached:
+            held.pop(request_id, None)
+            raise
+        if record.lease is None:
+            held.pop(request_id, None)
+        if record.validation is not None:
+            validation = outcome_response(record.id, record.validation, _max_attempts(queue))
+        else:
+            validation = _submit_feedback(engine, queue, record, _start_validation(validate, queue, record, engine))
         return {
             **_summary(record),
+            "outcome": record.validation_outcome,
+            "revision_sequence": record.revision_sequence,
+            "lease_expires_at": None if record.lease is None else record.lease.expires_at.isoformat(),
             "validation": validation,
             "changed_files": list(record.changed_files),
             "diff_ref": record.diff_ref,
@@ -683,9 +706,13 @@ def _binding(queue: RequestQueue, request_id: str) -> dict[str, str | None] | No
 
 
 def _start_validation(
-    validate: Callable[[ValidationInput], object] | None, queue: RequestQueue, record: RequestRecord
+    validate: Callable[[ValidationInput], object] | None,
+    queue: RequestQueue,
+    record: RequestRecord,
+    engine: Engine | None,
 ) -> str:
-    """Hand a stored submission to validation. "queued" or "not_run"; never a pass. The submit stands either way."""
+    """Hand a stored submission to validation. "queued" or "not_run"; never a pass. The submit stands either way.
+    F10-3: runs on one project, target and stack go one after the other. Other stacks are not held up."""
     workspaces = queue._workspaces  # noqa: SLF001 - no public getter yet
     source = workspaces._source  # noqa: SLF001
     binding = _binding(queue, record.id)
@@ -707,7 +734,15 @@ def _start_validation(
 
     def run() -> None:
         try:
-            validate(request)
+            # Without a database there is one process and no stored run to protect.
+            with nullcontext() if engine is None else stack_run_lock(engine, request.request_id, request.stack_dir):
+                validate(request)
+        except RunBusy:
+            logger.warning("validation of %s did not start: its stack stayed busy", request.request_id)
+            if engine is not None:  # recorded, so the wait does not end in silence; it uses no attempt
+                PostgresLifecycleStore(engine).record(
+                    request.request_id, unavailable_outcome(request, _max_attempts(queue))
+                )
         except Exception as exc:  # the type only: the text may hold paths or source
             logger.warning("validation of %s stopped: %s", request.request_id, type(exc).__name__)
 

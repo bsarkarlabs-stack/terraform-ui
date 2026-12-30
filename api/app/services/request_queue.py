@@ -7,6 +7,9 @@ Every rule the agent depends on lives here, not in the tool functions:
   after the claim needs the token of the current lease, so a stale agent cannot submit (fencing).
 - expiry: a claimed request whose lease has expired goes back to Pending and its clone is removed (T2-02, T-2.4).
 - retries: a request may be claimed at most max_attempts times. An expiry after the last attempt makes it Failed.
+- validation: a submit runs the pre-init checks at once (E.17). A failed check keeps the claim, so the agent corrects
+  the change under the same lease. Failed runs share one limit with the full validation run. At the limit the request
+  is Failed and the lease is released (F10-2). A submit inside the minimum interval is refused.
 - heartbeat: an explicit call from the agent marks it alive. It never extends the lease, and an idle IDE
   sends nothing on its own (owner rule).
 - recovery: sweep_all runs at startup and on an interval. It recovers expired claims, marks sessions without
@@ -18,17 +21,41 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import re
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, fields
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, Final
 
+from app.config import ConfigError
 from app.domain.agent_source import DEFAULT_SOURCE
-from app.domain.leases import LeaseError, acquire, is_active, is_expired_claim, require_active
+from app.domain.leases import Lease, LeaseError, acquire, is_active, is_expired_claim, require_active
 from app.domain.request_state import CLAIMABLE, RequestState, transition
 from app.domain.secret_check import contains_secret
 from app.domain.submission_rules import MAX_DIFF_BYTES, diff_too_large, files_outside_stack, stack_parts
-from app.services.workspace import Workspaces
+from app.domain.validation_retry import (
+    RetryLimitReached,
+    RetryOutcome,
+    SubmittedTooSoon,
+    decide_retry,
+    retry_after_seconds,
+)
+from app.services.validation import (
+    FAILED,
+    GitError,
+    MemoryLedger,
+    PostgresLedger,
+    SubmissionLedger,
+    ValidationInput,
+    ValidationOutcome,
+    build_outcome,
+    early_findings,
+)
+from app.services.workspace import WorkspaceError, Workspaces
+from app.store.postgres_requests import PostgresRequestStore
 from app.store.requests import RequestRecord, RequestStore, StoreConflict
 
 logger = logging.getLogger("sbe.queue")
@@ -39,6 +66,39 @@ AGENT_TARGET_STATES: frozenset[RequestState] = frozenset({RequestState.PENDING, 
 MAX_PROGRESS_CHARS = 200
 RETRY_LIMIT_TEXT = "Retry limit reached for this request. An operator must review it before it can be claimed again."
 REVOKED_AGENT_TEXT = "This agent was revoked and cannot claim requests. A project administrator must enroll it again."
+
+
+ACCEPTED: Final = "accepted"  # stored and handed on; not a validation pass
+VALIDATION_FAILED: Final = "validation_failed"
+MIN_INTERVAL_ENV: Final = "SBE_VALIDATION_MIN_INTERVAL_SECONDS"
+MIN_INTERVAL_DEFAULT: Final = 5
+MIN_INTERVAL_MAX: Final = 3600
+
+
+def minimum_interval(environ: Mapping[str, str]) -> timedelta:
+    """F10-2: the time between a validation run and the next submission of the same request. 0 disables it."""
+    raw = environ.get(MIN_INTERVAL_ENV, "").strip()
+    if not raw:
+        return timedelta(seconds=MIN_INTERVAL_DEFAULT)
+    if not re.fullmatch(r"[0-9]{1,4}", raw) or int(raw) > MIN_INTERVAL_MAX:
+        raise ConfigError(f"{MIN_INTERVAL_ENV} must be a whole number of seconds from 0 to {MIN_INTERVAL_MAX}.")
+    return timedelta(seconds=int(raw))
+
+
+@dataclass(frozen=True)
+class SubmitResult(RequestRecord):
+    """The stored request after a submit. After validation_failed below the limit it still holds its lease."""
+
+    validation_outcome: str = ACCEPTED
+    revision_sequence: int = 0
+    validation: ValidationOutcome | None = None  # set for validation_failed
+
+
+def _submit_result(
+    record: RequestRecord, outcome: str, sequence: int, validation: ValidationOutcome | None = None
+) -> SubmitResult:
+    values: dict[str, Any] = {item.name: getattr(record, item.name) for item in fields(RequestRecord)}
+    return SubmitResult(**values, validation_outcome=outcome, revision_sequence=sequence, validation=validation)
 
 
 class ScopeError(PermissionError):
@@ -66,8 +126,18 @@ class RequestQueue:
         max_attempts: int = 3,
         heartbeat_timeout: timedelta = timedelta(seconds=120),
         stack_dir: str = ".",
+        validation_min_interval: timedelta | None = None,
     ) -> None:
         self._store = store
+        # The persistent store always counts runs in the database, so a restart cannot reset the retry limit.
+        self._ledger: SubmissionLedger = (
+            PostgresLedger(store._engine)  # noqa: SLF001 - the store has no public engine
+            if isinstance(store, PostgresRequestStore)
+            else MemoryLedger()
+        )
+        self._min_interval = (
+            minimum_interval(os.environ) if validation_min_interval is None else validation_min_interval
+        )
         self._workspaces = workspaces
         self._projects = allowed_projects
         self._ttl = lease_ttl
@@ -125,7 +195,7 @@ class RequestQueue:
         # reads, so a revocation that commits between them can still let one claim through; the next claim is refused.
         if self._store.agent_revoked(record.project_id, holder):
             raise LeaseError(REVOKED_AGENT_TEXT)
-        if record.attempts >= self._max_attempts:
+        if record.attempts >= self._max_attempts or self._at_retry_limit(record.id):
             raise LeaseError(RETRY_LIMIT_TEXT)
         lease, token = acquire(record.id, record.state, record.lease, holder, now, self._ttl, source=source)
         # The store commits the lease first (compare and set on the version). Only the claim that won
@@ -178,25 +248,98 @@ class RequestQueue:
         )
         return record
 
-    def submit_code_diff(self, request_id: str, token: str) -> RequestRecord:
+    def refuse_after_retry_limit(self, request_id: str) -> None:
+        """RetryLimitReached when the request was closed by the validation retry limit. The caller authorizes first."""
+        record = self._scoped(request_id)
+        if record.state == RequestState.FAILED and self._at_retry_limit(record.id):
+            raise RetryLimitReached(self._max_attempts)
+
+    def submit_code_diff(self, request_id: str, token: str) -> SubmitResult:
+        """Store the change and check it. `accepted` closes the lease; `validation_failed` keeps it for a correction,
+        until the retry limit closes the request. Refusals raise and store nothing."""
         with self._lock:
             return self._submit_code_diff(request_id, token)
 
-    def _submit_code_diff(self, request_id: str, token: str) -> RequestRecord:
+    def _submit_code_diff(self, request_id: str, token: str) -> SubmitResult:
         now = self._clock()
+        self.refuse_after_retry_limit(request_id)
         record = self._sweep(self._scoped(request_id), now)
-        require_active(record.lease, token, now)
+        lease = require_active(record.lease, token, now)
         next_state = transition(record.state, RequestState.CODE_READY)
+        failed = self._ledger.failed_runs(record.id)
+        if self._limit_reached(failed):  # a crash after the last recorded failure can leave the claim open
+            self._close_at_limit(record)
+            raise RetryLimitReached(self._max_attempts)
+        wait = retry_after_seconds(
+            last_run_at=self._ledger.last_run_at(record.id), now=now, minimum_interval=self._min_interval
+        )
+        if wait:
+            raise SubmittedTooSoon(wait)
         files, patch = self._workspaces.collect_diff(record.id)
         self._check_submission(files, patch)  # refused before anything is stored; the lease and state stay as they were
-        # Collecting the diff takes time. The lease may have expired, or another process may have recovered and
-        # reclaimed the request: refuse before save_diff, so a stale worker never overwrites the stored patch.
+        diff_sha = hashlib.sha256(patch.encode("utf-8")).hexdigest()
+        validation = self._early_check(record.id, files, patch, diff_sha, failed + 1)
+        # Collecting and checking the diff takes time. The lease may have expired, or another process may have recovered
+        # and reclaimed the request: refuse before save_diff, so a stale worker never overwrites the stored patch.
         require_active(self._scoped(request_id).lease, token, self._clock())
         diff_ref = self._workspaces.save_diff(record.id, patch)
-        diff_sha = hashlib.sha256(patch.encode("utf-8")).hexdigest()
-        updated = record.with_changes(state=next_state, diff_ref=diff_ref, changed_files=files, diff_sha256=diff_sha)
-        saved = self._put_as_agent(updated)
+        revised = record.with_changes(diff_ref=diff_ref, changed_files=files, diff_sha256=diff_sha)
+        if validation is not None:
+            return self._keep_for_correction(revised, lease, validation)
+        saved = self._put_as_agent(revised.with_changes(state=next_state))
         # The submit closes the lease. The diff is stored, so the clone is no longer needed (E5-1).
+        self._discard_workspace(record.id)
+        return _submit_result(saved, ACCEPTED, self._ledger.revision_sequence(record.id, diff_sha))
+
+    def _keep_for_correction(self, revised: RequestRecord, lease: Lease, validation: ValidationOutcome) -> SubmitResult:
+        """Store the failed revision. The request stays Claimed under the same lease, which is not extended: it still
+        expires, and the sweep then recovers it like any other claim."""
+        saved = self._put_as_agent(revised)
+        sequence = self._ledger.revision_sequence(saved.id, validation.diff_sha256)
+        self._ledger.record_failed(saved.id, lease.token_digest, validation, self._clock())
+        if validation.terminal:
+            saved = self._close_at_limit(saved)
+        return _submit_result(saved, VALIDATION_FAILED, sequence, validation)
+
+    def _early_check(
+        self, request_id: str, files: tuple[str, ...], patch: str, diff_sha: str, attempt: int
+    ) -> ValidationOutcome | None:
+        """The failed outcome of the pre-init checks, or None. None is not a pass: the full run still decides."""
+        if not isinstance(self._workspaces, Workspaces):
+            return None  # a stand-in has no source to check against
+        try:
+            bound = self._workspaces.binding(request_id)
+            if bound is None:
+                return None
+            request = ValidationInput(
+                request_id=request_id,
+                source_repo=Path(str(bound["source"])),
+                base_branch=str(bound["base_branch"]),
+                base_sha=str(bound["base_sha"]),
+                patch=patch,
+                diff_sha256=diff_sha,
+                stack_dir=str(bound["stack_dir"]),
+            )
+            findings = early_findings(request, files)
+        except (GitError, OSError, WorkspaceError) as exc:
+            logger.warning("early check of %s could not run; the full run decides: %s", request_id, type(exc).__name__)
+            return None
+        if not findings:
+            return None
+        return build_outcome(
+            request, FAILED, "pre_init", findings, attempt=attempt, max_attempts=self._max_attempts
+        )
+
+    def _limit_reached(self, failed_runs: int) -> bool:
+        return decide_retry(attempts=failed_runs, max_attempts=self._max_attempts).outcome is RetryOutcome.FAILED
+
+    def _at_retry_limit(self, request_id: str) -> bool:
+        return self._limit_reached(self._ledger.failed_runs(request_id))
+
+    def _close_at_limit(self, record: RequestRecord) -> RequestRecord:
+        """F10-2: Failed is stored and the lease is released in one write. The clone goes after it."""
+        closed = record.with_changes(state=transition(record.state, RequestState.FAILED), lease=None, workspace=None)
+        saved = self._put_as_agent(closed)
         self._discard_workspace(record.id)
         return saved
 
