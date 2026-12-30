@@ -324,13 +324,19 @@ def test_t_e02_dashboard_to_cursor_and_cursor_to_dashboard(app_engine: Engine, t
         assert shown["state"] == "CodeReady" and shown["origin"] == "dashboard"
         assert credential not in json.dumps(shown) and "lease_token" not in json.dumps(shown)
 
-        # Cursor -> dashboard.
-        args = _create_args(project["slug"], target["key"], "sim-cursor")
+        # Cursor -> dashboard. CodeReady is still open, so F.4 refuses a second create on that stack.
+        # The Cursor origin uses its own target and stack; dashboard-to-Cursor already proved the first stack.
+        cursor_target = make_target(app_engine, project)
+        with app_engine.begin() as conn:
+            conn.execute(
+                insert(stacks).values(project_id=project["id"], target_id=cursor_target["id"], source_dir="stack")
+            )
+        args = _create_args(project["slug"], cursor_target["key"], "sim-cursor")
         args["configuration"] = {**GOOD_CONFIG, "cidr_block": "10.10.9.0/24"}
         from_cursor = _ok(client, credential, "create_request_from_cursor", **args)
         shown = client.get(f"{api}/requests/{from_cursor['code']}").json()
         assert shown["origin"] == "cursor" and shown["state"] == "Pending"
-        assert shown["target_key"] == target["key"]
+        assert shown["target_key"] == cursor_target["key"]
 
         # Current limit (E03, H5): once the project has a repository connection, its claims are refused, because no
         # source path is stored for a connection. The verified reference is still shown to the agent.

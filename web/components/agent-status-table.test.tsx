@@ -27,6 +27,14 @@ describe("AgentStatusTable (E.20)", () => {
     expect(html).toContain('aria-label="Agents"');
   });
 
+  it("gives each row its session id, so two sessions of one agent stay apart", () => {
+    const html = renderToStaticMarkup(
+      <AgentStatusTable caption="Agents" projectSlug="alpha" agents={[base, { ...base, session_id: "s-2" }]} />,
+    );
+    expect(html.split('data-session-id="s-1"')).toHaveLength(2);
+    expect(html.split('data-session-id="s-2"')).toHaveLength(2);
+  });
+
   it("links a busy agent to the request it holds, with the project kept in the link", () => {
     const busy: AgentRow = { ...base, busy: true, active_request_code: "req-0303" };
     const html = renderToStaticMarkup(<AgentStatusTable caption="Agents" projectSlug="alpha" agents={[busy]} />);
@@ -38,6 +46,14 @@ describe("AgentStatusTable (E.20)", () => {
     const busy: AgentRow = { ...base, busy: true, active_request_code: null };
     const html = renderToStaticMarkup(<AgentStatusTable caption="Agents" projectSlug="alpha" agents={[busy]} />);
     expect(html).toContain("Busy");
+    expect(html).not.toContain("/requests/");
+  });
+
+  it("shows a background session as Background Not Configured with no request link, even with a lease", () => {
+    const background: AgentRow = { ...base, execution_mode: "background_agent", busy: true, active_request_code: "req-0303" };
+    const html = renderToStaticMarkup(<AgentStatusTable caption="Agents" projectSlug="alpha" agents={[background]} />);
+    expect(html).toContain('<span class="badge attention">Background Not Configured</span>');
+    expect(html).not.toContain("Busy");
     expect(html).not.toContain("/requests/");
   });
 

@@ -1,6 +1,6 @@
 // Execution status of one agent session, shown in the Status column of the Integrations agents table (Stage E, E.20).
 // This is a pure mapping from fields the agents API already returns (AgentOut): execution_mode, session_status,
-// status_label and heartbeat_fresh. It adds no field to the API. A value that is missing or not recognised gets the
+// status_label, heartbeat_fresh and last_attempt_failed. It adds no field to the API. A value that is missing or not recognised gets the
 // neutral label, never a guess.
 
 export const EXECUTION_STATUS_LABELS = [
@@ -25,6 +25,7 @@ export type AgentStatusFields = {
   session_status?: string | null;
   status_label?: string | null;
   heartbeat_fresh?: boolean | null;
+  last_attempt_failed?: boolean | null;
 };
 
 // Stored modes. "manual_ide" is the value the API writes; "manual" is the older short form the label code accepts.
@@ -46,13 +47,12 @@ export function executionLabel(mode: string): string {
 
 // Rules, in order:
 // - A background mode is "Background Not Configured" whatever the session says: nothing can run it.
-// - A manual session that is active with a fresh heartbeat is "Connected". A stale heartbeat is "Disconnected".
 // - A session the API marks disconnected (lost, or no heartbeat within the timeout) is "Disconnected".
 // - An ended manual session has no live connection, so it shows the mode: "Manual IDE".
+// - A live session ("connected" or "busy") needs an active stored status and a fresh heartbeat. A stale heartbeat is
+//   "Disconnected", also with a lease.
+// - "busy" (an active lease) is "Busy". "connected" is "Failed" when the last attempt failed, otherwise "Connected".
 // - Anything else (unknown mode, unknown status, a missing field, or fields that contradict each other) is neutral.
-//
-// "Busy" (an active lease) and "Failed" (a failed session or attempt) need lease and attempt data that the agents API
-// does not return. So this function cannot produce them yet. See agent-execution-status.test.ts.
 export function agentExecutionStatus(agent: AgentStatusFields | null | undefined): ExecutionStatusView {
   if (!agent) return UNKNOWN_EXECUTION_STATUS;
   const mode = agent.execution_mode;
@@ -61,11 +61,13 @@ export function agentExecutionStatus(agent: AgentStatusFields | null | undefined
   if (!MANUAL_MODES.includes(mode)) return UNKNOWN_EXECUTION_STATUS;
 
   switch (agent.status_label) {
-    case "active":
+    case "connected":
+    case "busy":
       if (agent.session_status !== "active") return UNKNOWN_EXECUTION_STATUS;
-      if (agent.heartbeat_fresh === true) return "Connected";
       if (agent.heartbeat_fresh === false) return "Disconnected";
-      return UNKNOWN_EXECUTION_STATUS;
+      if (agent.heartbeat_fresh !== true) return UNKNOWN_EXECUTION_STATUS;
+      if (agent.status_label === "busy") return "Busy";
+      return agent.last_attempt_failed === true ? "Failed" : "Connected";
     case "disconnected":
       return "Disconnected";
     case "ended":

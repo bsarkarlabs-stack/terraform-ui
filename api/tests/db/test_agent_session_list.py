@@ -1,8 +1,9 @@
 """Integrations session list on real PostgreSQL 16 (owner decision on the session cap).
 
 Live sessions (active, fresh heartbeat) are on GET /agents. Disconnected and ended sessions are on GET /agents/history.
-Both are paged with page and page_size (default 25, at most 100) and send X-Total-Count. Labels: active, disconnected,
-ended. Nothing is deleted: the session count is the same before and after the reads.
+Both are paged with page and page_size (default 25, at most 100) and send X-Total-Count. Labels here: connected,
+disconnected, ended (busy and background: test_agent_work_status.py). Nothing is deleted: the session
+count is the same before and after the reads.
 """
 
 from __future__ import annotations
@@ -54,7 +55,7 @@ def test_live_sessions_are_on_the_live_list_and_the_rest_on_the_history(tmp_path
 
     assert live_page.status_code == 200, live_page.text
     assert live_page.headers["X-Total-Count"] == "1"
-    assert [(row["session_id"], row["status_label"]) for row in live_page.json()] == [(live, "active")]
+    assert [(row["session_id"], row["status_label"]) for row in live_page.json()] == [(live, "connected")]
 
     assert history.status_code == 200, history.text
     assert history.headers["X-Total-Count"] == "3"

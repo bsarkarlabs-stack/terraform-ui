@@ -40,7 +40,7 @@ class AgentOut(BaseModel):
     last_heartbeat_at: str
     heartbeat_fresh: bool
     session_id: str  # the session's id (not a credential)
-    status_label: str  # active, disconnected or ended: what the page shows
+    status_label: str  # connected, busy, background_not_configured, disconnected or ended (see _status_label)
     source: str  # dashboard, cursor_manual or simulated_agent: set at registration, never from the name (A9, C9-4)
     busy: bool  # the session holds an unreleased, unexpired lease
     active_request_code: str | None  # null when idle, or when the request's target is hidden from the caller
@@ -66,13 +66,24 @@ class ConnectionsOut(BaseModel):
     repositories: list[RepositoryOut]
 
 
-def _status_label(session_status: str, fresh: bool) -> str:
-    """What the Integrations page shows. A session is active only while it is not closed and its heartbeat is fresh."""
+def _status_label(
+    session_status: str, fresh: bool, *, lease_active: bool = False, execution_mode: str = "manual_ide"
+) -> str:
+    """The execution status of one session (E.20-1). The first rule that matches wins:
+
+    1. background_not_configured: a background-mode session. Nothing can run it (6.3, 17.9), whatever its row says.
+    2. ended: a closed session.
+    3. disconnected: a lost session, or a heartbeat older than the timeout. This wins over an active lease: session
+       and lease are renewed together (17.5), so a lease left by a silent agent only waits to expire.
+    4. busy: a live session that holds an active lease.
+    5. connected: a live session with no lease. A failed last attempt is reported in last_attempt_failed, not here."""
+    if execution_mode == "background_agent":
+        return "background_not_configured"
     if session_status == "closed":
         return "ended"
-    if session_status == "active" and fresh:
-        return "active"
-    return "disconnected"  # lost, or active with a heartbeat older than the timeout
+    if session_status != "active" or not fresh:
+        return "disconnected"
+    return "busy" if lease_active else "connected"
 
 
 def _session_work(
@@ -149,7 +160,12 @@ def _session_page(
                 "execution_mode": row.execution_mode,
                 "source": row.source,
                 "session_status": row.session_status,
-                "status_label": _status_label(row.session_status, fresh),
+                "status_label": _status_label(
+                    row.session_status,
+                    fresh,
+                    lease_active=row.session_id in busy,
+                    execution_mode=row.execution_mode,
+                ),
                 "last_heartbeat_at": row.last_heartbeat_at.isoformat(),
                 "heartbeat_fresh": bool(fresh),
                 "busy": row.session_id in busy,

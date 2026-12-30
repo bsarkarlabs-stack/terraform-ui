@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { connectionLabel } from "../components/agent-status";
 import type { AgentOut } from "./api/types";
 import {
   agentExecutionStatus,
@@ -14,7 +15,7 @@ import {
 const live: AgentStatusFields = {
   execution_mode: "manual_ide",
   session_status: "active",
-  status_label: "active",
+  status_label: "connected",
   heartbeat_fresh: true,
 };
 
@@ -52,7 +53,7 @@ describe("agentExecutionStatus: labels produced from the fields the API returns"
       agentExecutionStatus({
         execution_mode: "manual_ide",
         session_status: "active",
-        status_label: "active",
+        status_label: "connected",
         heartbeat_fresh: false,
       }),
     ).toBe("Disconnected");
@@ -78,7 +79,7 @@ describe("agentExecutionStatus: labels produced from the fields the API returns"
   });
 
   it("Background Not Configured: a background mode, whatever the session status", () => {
-    for (const status_label of ["active", "disconnected", "ended"]) {
+    for (const status_label of ["background_not_configured", "connected", "busy", "disconnected", "ended"]) {
       expect(
         agentExecutionStatus({
           execution_mode: "background_agent",
@@ -97,7 +98,7 @@ describe("agentExecutionStatus: labels produced from the fields the API returns"
       session_id: "s-1",
       execution_mode: "manual_ide",
       session_status: "active",
-      status_label: "active",
+      status_label: "connected",
       source: "cursor_manual",
       last_heartbeat_at: "2026-12-29T10:00:00Z",
       heartbeat_fresh: true,
@@ -106,16 +107,56 @@ describe("agentExecutionStatus: labels produced from the fields the API returns"
   });
 });
 
-describe("Busy and Failed: labels with no source in the agents API yet", () => {
-  it("Busy has its label text, but no combination of the returned fields produces it", () => {
-    expect(EXECUTION_STATUS_LABELS).toContain("Busy");
-    expect(allOutputs()).not.toContain("Busy");
+describe("Busy and Failed (E.20-1)", () => {
+  it("Busy: the API says busy for a live session with a lease, also after a failed attempt", () => {
+    expect(agentExecutionStatus({ ...live, status_label: "busy" })).toBe("Busy");
+    expect(agentExecutionStatus({ ...live, status_label: "busy", last_attempt_failed: true })).toBe("Busy");
   });
 
-  it("Failed has its label text, but no combination of the returned fields produces it", () => {
-    expect(EXECUTION_STATUS_LABELS).toContain("Failed");
-    expect(allOutputs()).not.toContain("Failed");
+  it("Failed: a connected session whose last attempt failed", () => {
+    expect(agentExecutionStatus({ ...live, last_attempt_failed: true })).toBe("Failed");
+    expect(agentExecutionStatus({ ...live, last_attempt_failed: false })).toBe("Connected");
   });
+
+  it("a dead session is never Busy or Failed", () => {
+    expect(agentExecutionStatus({ ...live, status_label: "busy", heartbeat_fresh: false })).toBe("Disconnected");
+    expect(
+      agentExecutionStatus({ ...live, session_status: "lost", status_label: "disconnected", last_attempt_failed: true }),
+    ).toBe("Disconnected");
+  });
+
+  it("the label the API sent before E.20-1 is not known any more", () => {
+    expect(agentExecutionStatus({ ...live, status_label: "active" })).toBe(UNKNOWN_EXECUTION_STATUS);
+  });
+});
+
+// The rows the API can send, with the label _status_label gives each one (api/app/routers/platform_api.py). The two
+// web rules must name a live, lost or background session the same way.
+describe("the agent list and the session table agree with the API's status_label", () => {
+  const rows = [
+    { mode: "manual_ide", session: "active", fresh: true, busy: false, failed: false, api: "connected", shown: "Connected" },
+    { mode: "manual_ide", session: "active", fresh: true, busy: true, failed: false, api: "busy", shown: "Busy" },
+    { mode: "manual_ide", session: "active", fresh: true, busy: true, failed: true, api: "busy", shown: "Busy" },
+    { mode: "manual_ide", session: "active", fresh: true, busy: false, failed: true, api: "connected", shown: "Failed" },
+    { mode: "manual_ide", session: "active", fresh: false, busy: true, failed: false, api: "disconnected", shown: "Disconnected" },
+    { mode: "manual_ide", session: "lost", fresh: false, busy: true, failed: true, api: "disconnected", shown: "Disconnected" },
+    { mode: "background_agent", session: "active", fresh: true, busy: true, failed: false, api: "background_not_configured", shown: "Background Not Configured" },
+    { mode: "background_agent", session: "lost", fresh: false, busy: false, failed: true, api: "background_not_configured", shown: "Background Not Configured" },
+  ];
+  for (const row of rows) {
+    it(`${row.mode} ${row.session} fresh=${row.fresh} busy=${row.busy} failed=${row.failed} is ${row.shown}`, () => {
+      const agent = {
+        execution_mode: row.mode,
+        session_status: row.session,
+        status_label: row.api,
+        heartbeat_fresh: row.fresh,
+        busy: row.busy,
+        last_attempt_failed: row.failed,
+      };
+      expect(agentExecutionStatus(agent)).toBe(row.shown);
+      expect(connectionLabel(agent)).toBe(row.shown);
+    });
+  }
 });
 
 describe("unknown or missing fields show the neutral label, never a guess", () => {
@@ -138,12 +179,12 @@ describe("unknown or missing fields show the neutral label, never a guess", () =
     expect(agentExecutionStatus({ ...live, status_label: "maybe" })).toBe(UNKNOWN_EXECUTION_STATUS);
   });
 
-  it("an active label without a fresh-heartbeat value", () => {
+  it("a live label without a fresh-heartbeat value", () => {
     expect(agentExecutionStatus({ ...live, heartbeat_fresh: undefined })).toBe(UNKNOWN_EXECUTION_STATUS);
     expect(agentExecutionStatus({ ...live, heartbeat_fresh: null })).toBe(UNKNOWN_EXECUTION_STATUS);
   });
 
-  it("an active label whose stored session status does not agree", () => {
+  it("a live label whose stored session status does not agree", () => {
     expect(agentExecutionStatus({ ...live, session_status: "lost" })).toBe(UNKNOWN_EXECUTION_STATUS);
     expect(agentExecutionStatus({ ...live, session_status: undefined })).toBe(UNKNOWN_EXECUTION_STATUS);
   });
@@ -174,7 +215,16 @@ describe("badge style per label", () => {
 // of the six labels or the neutral label, and never a label the fields cannot support.
 function allOutputs(): ExecutionStatusView[] {
   const modes = ["manual_ide", "manual", "background_agent", "background", "background_not_configured", "other", undefined];
-  const statuses = ["active", "disconnected", "ended", "other", undefined];
+  const statuses = [
+    "connected",
+    "busy",
+    "background_not_configured",
+    "active",
+    "disconnected",
+    "ended",
+    "other",
+    undefined,
+  ];
   const sessions = ["active", "lost", "closed", undefined];
   const fresh = [true, false, undefined];
   const out: ExecutionStatusView[] = [];

@@ -8,8 +8,8 @@ import { resolveProject } from "@/lib/project-session";
 
 type SearchParams = Promise<{ project?: string; page?: string }>;
 
-// Cursor agents of the selected project (E.20). Status is shown as the API reports it. Busy and Failed need API
-// fields that are not on main yet, so until then an active agent is Connected or Disconnected.
+// Cursor agents of the selected project (E.20). Status is shown as the API reports it: Connected, Busy, Failed or
+// Background Not Configured. Disconnected and ended sessions are on the Integrations page history.
 export default function AgentsPage(props: Parameters<typeof AgentsContent>[0]) {
   return (
     <Streamed>

@@ -30,7 +30,7 @@ const agent = (overrides: Record<string, unknown>) => ({
   session_id: "s-1",
   execution_mode: "manual_ide",
   session_status: "active",
-  status_label: "active",
+  status_label: "connected",
   last_heartbeat_at: "2026-12-29T10:00:00Z",
   heartbeat_fresh: true,
   ...overrides,
@@ -64,11 +64,29 @@ describe("Integrations agent status (E.20)", () => {
     expect(html).toContain('<span class="badge good">Connected</span>');
   });
 
+  it("shows a busy session as Busy with a link to its request, and a background session as not configured", async () => {
+    api.listAgents.mockResolvedValue({
+      ok: true,
+      data: {
+        items: [
+          agent({ status_label: "busy", busy: true, active_request_code: "req-0303" }),
+          agent({ session_id: "s-2", status_label: "background_not_configured", execution_mode: "background_agent" }),
+        ],
+        total: 2,
+      },
+    });
+    const html = await renderIntegrations();
+    expect(html).toContain('<span class="badge working">Busy</span>');
+    expect(html).toContain('href="/requests/req-0303?project=alpha"');
+    expect(html).toContain('<span class="badge attention">Background Not Configured</span>');
+    expect(html).not.toContain(">Connected<");
+  });
+
   it("shows a lost active session as Disconnected, not Connected", async () => {
     api.listAgents.mockResolvedValue({
       ok: true,
       data: {
-        items: [agent({ session_status: "lost", status_label: "lost", heartbeat_fresh: false })],
+        items: [agent({ session_status: "lost", status_label: "disconnected", heartbeat_fresh: false })],
         total: 1,
       },
     });

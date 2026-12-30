@@ -9,7 +9,7 @@ The queue rules stay in app/services/request_queue.py. This store only keeps the
 - A new lease writes the agent session, the job (reused while open), the attempt, the lease (digest only),
   the history event, the platform event and the fencing epoch. The lease token is never stored.
 - A released or expired lease closes the attempt and the lease. An expired lease that goes back to Pending is
-  recorded as a retry. A Failed request closes the job.
+  recorded as a retry. A Failed request closes the job, and an attempt that a live failure ended is `failed`.
 - A diff writes a code_revisions row (sequence, changed files, SHA-256; the patch stays on disk).
 - Progress events and heartbeats are written only for the active claim. A heartbeat never extends the lease.
 - get() and list_all() rebuild the RequestRecord from the rows, so a restart loses nothing.
@@ -139,7 +139,8 @@ class PostgresRequestStore:
                     action, actor_type, actor_id = "request.fail", "agent", "agent"
                 else:
                     action, actor_type, actor_id = "request.release", "agent", "agent"
-                reason = "expired" if expired else "released"
+                # BUG-E20-F: the reason names what ended the lease: the expiry, the agent's failure or its release.
+                reason = "expired" if expired else ("failed" if record.state == RequestState.FAILED else "released")
                 self._audit(conn, row, action, actor_type, actor_id, {"state": record.state.value, "reason": reason})
 
             if record.diff_sha256 is not None and record.diff_ref is not None:
@@ -418,14 +419,17 @@ class PostgresRequestStore:
             )
 
     def _close_claim(self, conn: Connection, row: Any, active: Any, new_state: RequestState, now: datetime) -> None:
+        # BUG-E20-F (architecture 17.5): expiry ends the attempt, also when the request then becomes Failed. A
+        # failure of a live claim ends the attempt as failed; a release ends it as released.
         expired = active.expires_at <= now
-        reason = "expired" if expired else "released"
+        failed = not expired and new_state == RequestState.FAILED
+        reason = "expired" if expired else ("failed" if failed else "released")
         conn.execute(update(leases).where(leases.c.id == active.id).values(released_at=now, release_reason=reason))
         conn.execute(
             update(job_attempts)
             .where(job_attempts.c.id == active.job_attempt_id)
             .values(
-                status="expired" if expired else "released",
+                status=reason,
                 ended_at=now,
                 end_reason=reason,
             )
@@ -440,7 +444,7 @@ class PostgresRequestStore:
         conn.execute(
             insert(platform_events).values(
                 project_id=row.project_id,
-                event_type="lease.expired" if expired else "request.released",
+                event_type="lease.expired" if expired else ("request.failed" if failed else "request.released"),
                 request_id=row.id,
                 agent_session_id=active.agent_session_id,
                 job_attempt_id=active.job_attempt_id,

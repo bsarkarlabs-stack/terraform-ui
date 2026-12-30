@@ -61,8 +61,15 @@ describe("connectionLabel (E.20)", () => {
     expect(connectionLabel({ ...idle, heartbeat_fresh: false, last_attempt_failed: true })).toBe("Disconnected");
   });
 
-  it("treats busy and last_attempt_failed as false when the API does not send them yet", () => {
-    // The base API (main) does not send busy or last_attempt_failed. Until it does, an active agent is Connected.
+  it("is Background Not Configured for a background session, before every other state", () => {
+    const background = { ...idle, execution_mode: "background_agent" };
+    expect(connectionLabel(background)).toBe(BACKGROUND_NOT_CONFIGURED_LABEL);
+    expect(connectionLabel({ ...background, busy: true })).toBe(BACKGROUND_NOT_CONFIGURED_LABEL);
+    expect(connectionLabel({ ...background, session_status: "lost" })).toBe(BACKGROUND_NOT_CONFIGURED_LABEL);
+    expect(connectionLabel({ ...idle, execution_mode: "manual_ide" })).toBe("Connected");
+  });
+
+  it("treats busy and last_attempt_failed as false when they are absent", () => {
     expect(connectionLabel({ session_status: "active", heartbeat_fresh: true })).toBe("Connected");
   });
 });
@@ -73,5 +80,6 @@ describe("connectionBadgeClass", () => {
     expect(connectionBadgeClass("Busy")).toBe("badge working");
     expect(connectionBadgeClass("Failed")).toBe("badge bad");
     expect(connectionBadgeClass("Disconnected")).toBe("badge neutral");
+    expect(connectionBadgeClass(BACKGROUND_NOT_CONFIGURED_LABEL)).toBe("badge attention");
   });
 });

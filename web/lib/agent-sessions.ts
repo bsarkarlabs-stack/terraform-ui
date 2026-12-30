@@ -17,20 +17,39 @@ export function isSimulatedAgent(agent: Pick<AgentOut, "source">): boolean {
   return agent.source === "simulated_agent";
 }
 
-export type SessionLabel = "Connected" | "No recent heartbeat" | "Lost" | "Ended";
+export type SessionLabel =
+  | "Connected"
+  | "Busy"
+  | "Background Not Configured"
+  | "No recent heartbeat"
+  | "Lost"
+  | "Ended";
 
 // The label comes from the API's status_label, so the page and the API agree. A disconnected session is shown as
 // Lost when the session itself was lost, and as No recent heartbeat when only the heartbeat is stale.
 export function sessionLabel(agent: Pick<AgentOut, "status_label" | "session_status">): SessionLabel {
-  if (agent.status_label === "active") return "Connected";
-  if (agent.status_label === "ended") return "Ended";
-  return agent.session_status === "lost" ? "Lost" : "No recent heartbeat";
+  switch (agent.status_label) {
+    case "connected":
+      return "Connected";
+    case "busy":
+      return "Busy";
+    case "background_not_configured":
+      return "Background Not Configured";
+    case "ended":
+      return "Ended";
+    default:
+      return agent.session_status === "lost" ? "Lost" : "No recent heartbeat";
+  }
 }
 
 export function sessionBadgeClass(label: SessionLabel): string {
   switch (label) {
     case "Connected":
       return "badge good";
+    case "Busy":
+      return "badge working";
+    case "Background Not Configured":
+      return "badge attention";
     case "Lost":
       return "badge bad";
     case "No recent heartbeat":

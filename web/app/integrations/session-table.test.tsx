@@ -15,7 +15,7 @@ function session(overrides: Partial<AgentOut>): AgentOut {
     session_id: "s-1",
     execution_mode: "manual_ide",
     session_status: "active",
-    status_label: "active",
+    status_label: "connected",
     source: "cursor_manual",
     last_heartbeat_at: "2026-12-29T10:00:00Z",
     heartbeat_fresh: true,
@@ -68,6 +68,21 @@ describe("simulated-agent badge in every agent-name cell of the Integrations tab
       expect(html).not.toContain("Simulated");
       expect(html).not.toContain("test client");
       expect(countBadges(html)).toBe(0);
+    }
+  });
+
+  it("shows the badge once beside a simulated agent, whatever its status label is", () => {
+    const rows: [Partial<AgentOut>, string][] = [
+      [{ status_label: "connected" }, "Connected"],
+      [{ status_label: "busy", busy: true }, "Busy"],
+      [{ status_label: "background_not_configured", execution_mode: "background_agent" }, "Background Not Configured"],
+    ];
+    for (const [fields, shown] of rows) {
+      const html = renderToStaticMarkup(
+        <SessionTable caption="Active agent sessions" rows={[{ ...simulated, ...fields }]} />,
+      );
+      expect(countBadges(html)).toBe(1);
+      expect(html).toContain(`">${shown}</span>`);
     }
   });
 

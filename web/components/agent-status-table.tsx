@@ -6,8 +6,8 @@ import { AgentStatusBadge } from "./agent-status-badge";
 import { executionLabel } from "../lib/agent-execution-status";
 import { connectionLabel, type AgentStatusInput } from "./agent-status";
 
-// One agent session as the agent views show it (GET /agents). active_request_code is sent only with a lease, and
-// only by an API that has the E.20 fields. Until then it is absent and no request link is shown.
+// One agent session as the agent views show it (GET /agents). active_request_code is set only with an active lease on
+// a request the caller may see. Otherwise it is null and no request link is shown.
 // source comes from the agent list; AgentName uses it for the simulated-agent badge (A9).
 export type AgentRow = AgentStatusInput & {
   session_id: string;
@@ -44,7 +44,8 @@ export function AgentStatusTable({
             // A lost or closed session is never shown as working on a request, even if it still has a lease.
             const showsRequest = connectionLabel(agent) === "Busy" && Boolean(agent.active_request_code);
             return (
-              <tr key={agent.session_id}>
+              // One name can have several sessions, so the row carries the session id (not a credential).
+              <tr key={agent.session_id} data-session-id={agent.session_id}>
                 <td>
                   <AgentName agent={agent} />
                 </td>

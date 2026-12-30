@@ -10,7 +10,7 @@ function session(overrides: Partial<AgentOut>): AgentOut {
     session_id: "s-1",
     execution_mode: "manual_ide",
     session_status: "active",
-    status_label: "active",
+    status_label: "connected",
     source: "cursor_manual",
     last_heartbeat_at: "2026-12-29T10:00:00Z",
     heartbeat_fresh: true,
@@ -34,6 +34,26 @@ describe("Status cell shows the execution status (E.20)", () => {
       <SessionTable caption="Active agent sessions" rows={[session({ name: "live-agent" })]} />,
     );
     expect(statusCell(html, "live-agent")).toContain('<span class="badge good">Connected</span>');
+  });
+
+  it("shows Busy for a session with an active lease", () => {
+    const html = renderToStaticMarkup(
+      <SessionTable
+        caption="Active agent sessions"
+        rows={[session({ name: "busy-agent", status_label: "busy", busy: true, active_request_code: "req-0303" })]}
+      />,
+    );
+    expect(statusCell(html, "busy-agent")).toContain('<span class="badge working">Busy</span>');
+  });
+
+  it("shows Failed for a connected session whose last attempt failed", () => {
+    const html = renderToStaticMarkup(
+      <SessionTable
+        caption="Active agent sessions"
+        rows={[session({ name: "failed-agent", last_attempt_failed: true })]}
+      />,
+    );
+    expect(statusCell(html, "failed-agent")).toContain('<span class="badge bad">Failed</span>');
   });
 
   it("shows Disconnected for a lost session", () => {
@@ -60,7 +80,7 @@ describe("Status cell shows the execution status (E.20)", () => {
     const html = renderToStaticMarkup(
       <SessionTable
         caption="Agent session history"
-        rows={[session({ name: "bg-agent", execution_mode: "background_agent", status_label: "disconnected", session_status: "lost" })]}
+        rows={[session({ name: "bg-agent", execution_mode: "background_agent", status_label: "background_not_configured", session_status: "lost" })]}
       />,
     );
     expect(statusCell(html, "bg-agent")).toContain('<span class="badge attention">Background Not Configured</span>');

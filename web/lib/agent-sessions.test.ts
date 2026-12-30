@@ -11,8 +11,21 @@ import {
 } from "./agent-sessions";
 
 describe("session labels follow the API's status_label", () => {
-  it("shows Connected for an active live session", () => {
-    expect(sessionLabel({ status_label: "active", session_status: "active" })).toBe("Connected");
+  it("shows Connected for a live session", () => {
+    expect(sessionLabel({ status_label: "connected", session_status: "active" })).toBe("Connected");
+  });
+
+  it("shows Busy for a session with an active lease", () => {
+    expect(sessionLabel({ status_label: "busy", session_status: "active" })).toBe("Busy");
+  });
+
+  it("shows Background Not Configured for a background session, whatever its stored status", () => {
+    expect(sessionLabel({ status_label: "background_not_configured", session_status: "active" })).toBe(
+      "Background Not Configured",
+    );
+    expect(sessionLabel({ status_label: "background_not_configured", session_status: "lost" })).toBe(
+      "Background Not Configured",
+    );
   });
 
   it("shows Ended for an ended session, never as connected", () => {
@@ -29,6 +42,8 @@ describe("session labels follow the API's status_label", () => {
 
   it("maps each label to an existing badge style", () => {
     expect(sessionBadgeClass("Connected")).toBe("badge good");
+    expect(sessionBadgeClass("Busy")).toBe("badge working");
+    expect(sessionBadgeClass("Background Not Configured")).toBe("badge attention");
     expect(sessionBadgeClass("Lost")).toBe("badge bad");
     expect(sessionBadgeClass("No recent heartbeat")).toBe("badge neutral");
     expect(sessionBadgeClass("Ended")).toBe("badge neutral");

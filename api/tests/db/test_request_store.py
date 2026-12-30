@@ -17,10 +17,12 @@ from sqlalchemy import Engine, insert, select, text
 
 from app.auth.identity import Identity
 from app.db.schema import (
+    audit_events,
     code_revisions,
     job_attempts,
     jobs,
     leases,
+    platform_events,
     project_memberships,
     projects,
     request_events,
@@ -64,8 +66,8 @@ def source_repo(tmp_path: Path) -> Path:
 
 
 class Clock:
-    def __init__(self) -> None:
-        self.now = datetime.now(UTC)
+    def __init__(self, start: datetime | None = None) -> None:
+        self.now = start or datetime.now(UTC)
 
     def __call__(self) -> datetime:
         return self.now
@@ -207,7 +209,8 @@ def test_t_b4_03_release_as_failed_closes_job_and_keeps_history(
             .order_by(request_events.c.id)
         ).all()
     assert job.status == "failed" and job.finished_at is not None
-    assert attempt_status == "released"
+    # BUG-E20-F: this said "released", which contradicted 17.5 ("Failure records Failed and closes work").
+    assert attempt_status == "failed"
     assert [(row.from_state, row.to_state) for row in history] == [
         (None, "Pending"),
         ("Pending", "Claimed"),
@@ -282,3 +285,127 @@ def test_t_b4_06_requests_outside_scope_are_invisible(app_engine: Engine, tmp_pa
     assert project["code"] not in [record.id for record in other_scope.list_pending()]
     with pytest.raises(ScopeError):
         other_scope.claim(project["code"], "agent-outside")
+
+
+# --- BUG-E20-F: how a claim ends is recorded on its lease, attempt, job and events -----------------------------
+
+# A fixed start, so the queue clock and the database clock (started_at) put two attempts of one session in order.
+CLAIM_START = datetime(2026, 12, 30, 9, 0, tzinfo=UTC)
+CLOSE_EVENTS = ("request.released", "request.failed", "lease.expired", "request.retry_queued")
+
+
+def _closed(engine: Engine, project: dict[str, Any]) -> dict[str, Any]:
+    """What the close of the request's last claim left: lease reason, attempt, job, close events and audit detail."""
+    request_id = project["request_id"]
+    with engine.connect() as conn:
+        lease = conn.execute(
+            select(leases.c.release_reason, leases.c.agent_session_id)
+            .where(leases.c.request_id == request_id)
+            .order_by(leases.c.fencing_epoch.desc())
+        ).first()
+        attempt = conn.execute(
+            select(job_attempts.c.status, job_attempts.c.end_reason)
+            .where(job_attempts.c.request_id == request_id)
+            .order_by(job_attempts.c.attempt_no.desc())
+        ).first()
+        job = conn.execute(select(jobs.c.status).where(jobs.c.request_id == request_id)).scalar_one()
+        events = conn.execute(
+            select(platform_events.c.event_type)
+            .where(platform_events.c.request_id == request_id, platform_events.c.event_type.in_(CLOSE_EVENTS))
+            .order_by(platform_events.c.id)
+        ).scalars()
+        audit = conn.execute(
+            select(audit_events.c.detail)
+            .where(
+                audit_events.c.request_id == request_id,
+                audit_events.c.action.in_(("request.fail", "request.release", "lease.expire")),
+            )
+            .order_by(audit_events.c.id.desc())
+        ).scalars()
+    assert lease is not None and attempt is not None
+    return {
+        "lease": lease.release_reason,
+        "attempt": (attempt.status, attempt.end_reason),
+        "job": job,
+        "events": list(events),
+        "audit": next(iter(audit), {}).get("reason"),
+        "session_id": lease.agent_session_id,
+    }
+
+
+def _claimed_queue(
+    engine: Engine, tmp_path: Path, source: Path, holder: str
+) -> tuple[dict[str, Any], Clock, RequestQueue, str]:
+    project = _project_with_request(engine)
+    clock = Clock(CLAIM_START)
+    queue = _queue(engine, tmp_path / "work", source, frozenset({project["slug"]}), clock)
+    _, token = queue.claim(project["code"], holder)
+    return project, clock, queue, token
+
+
+def test_bug_e20_f_a_live_failure_ends_the_attempt_as_failed(
+    app_engine: Engine, tmp_path: Path, source_repo: Path
+) -> None:
+    project, _, queue, token = _claimed_queue(app_engine, tmp_path, source_repo, "agent-fail")
+    queue.update_status(project["code"], token, RequestState.FAILED)
+
+    closed = _closed(app_engine, project)
+    assert (closed["lease"], closed["attempt"], closed["job"]) == ("failed", ("failed", "failed"), "failed")
+    assert closed["events"] == ["request.failed"]  # exactly one, and not the release event
+    assert closed["audit"] == "failed"
+
+
+def test_bug_e20_f_a_release_to_pending_still_ends_the_attempt_as_released(
+    app_engine: Engine, tmp_path: Path, source_repo: Path
+) -> None:
+    project, _, queue, token = _claimed_queue(app_engine, tmp_path, source_repo, "agent-release")
+    queue.update_status(project["code"], token, RequestState.PENDING)
+
+    closed = _closed(app_engine, project)
+    assert (closed["lease"], closed["attempt"], closed["job"]) == ("released", ("released", "released"), "queued")
+    assert closed["events"] == ["request.released"]
+    assert closed["audit"] == "released"
+
+
+def test_bug_e20_f_a_claim_that_cannot_get_its_clone_is_released_not_failed(
+    app_engine: Engine, tmp_path: Path, source_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The claim compensation (request_queue._claim): the clone cannot be made, so the request goes back."""
+    project = _project_with_request(app_engine)
+    queue = _queue(app_engine, tmp_path / "work", source_repo, frozenset({project["slug"]}), Clock(CLAIM_START))
+
+    def no_clone(self: Workspaces, request_id: str) -> str:
+        raise OSError("simulated: the clone could not be made")
+
+    monkeypatch.setattr(Workspaces, "create", no_clone)
+    with pytest.raises(OSError, match="simulated"):
+        queue.claim(project["code"], "agent-no-clone")
+
+    closed = _closed(app_engine, project)
+    assert (closed["lease"], closed["attempt"], closed["job"]) == ("released", ("released", "released"), "queued")
+    assert closed["events"] == ["request.released"]
+    assert PostgresRequestStore(app_engine).get(project["code"]).state == RequestState.PENDING  # type: ignore[union-attr]
+
+
+def test_bug_e20_f_an_expired_last_attempt_stays_expired_when_the_request_fails(
+    app_engine: Engine, tmp_path: Path, source_repo: Path
+) -> None:
+    project = _project_with_request(app_engine)
+    clock = Clock(CLAIM_START)
+    queue = RequestQueue(
+        store=PostgresRequestStore(app_engine, clock=clock),
+        workspaces=Workspaces(tmp_path / "work", str(source_repo)),
+        allowed_projects=frozenset({project["slug"]}),
+        lease_ttl=TTL,
+        clock=clock,
+        max_attempts=1,
+    )
+    queue.claim(project["code"], "agent-last")
+    clock.now = clock.now + TTL + timedelta(minutes=1)
+    queue.sweep_all()
+
+    closed = _closed(app_engine, project)
+    assert (closed["lease"], closed["attempt"], closed["job"]) == ("expired", ("expired", "expired"), "failed")
+    assert closed["events"] == ["lease.expired"]  # no retry is queued, and expiry is what ended the attempt
+    assert closed["audit"] == "expired"
+    assert PostgresRequestStore(app_engine).get(project["code"]).state == RequestState.FAILED  # type: ignore[union-attr]
