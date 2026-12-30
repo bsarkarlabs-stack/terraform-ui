@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   accessForStep,
+  canEditOnboardingDraft,
   canManageMembers,
   isProjectSlug,
   memberListState,
@@ -11,6 +12,7 @@ import {
   previousStep,
   stepStatuses,
   targetSummary,
+  validateOnboardingDraft,
   withProject,
 } from "./onboarding";
 
@@ -136,19 +138,41 @@ describe("targetSummary", () => {
   });
 });
 
+describe("canEditOnboardingDraft", () => {
+  it("allows only project admins", () => {
+    expect(canEditOnboardingDraft("admin")).toBe(true);
+    for (const role of ["viewer", "requester", "approver", "auditor", "", null, undefined]) {
+      expect(canEditOnboardingDraft(role)).toBe(false);
+    }
+  });
+});
+
+describe("validateOnboardingDraft", () => {
+  it("requires a name and keeps the description within 500 characters", () => {
+    expect(validateOnboardingDraft({ name: "  ", description: "" })).toEqual({
+      name: "Enter a name of up to 120 characters.",
+    });
+    expect(validateOnboardingDraft({ name: "Demo", description: "x".repeat(501) })).toEqual({
+      description: "Keep the description under 500 characters.",
+    });
+    expect(validateOnboardingDraft({ name: "Demo", description: "Notes" })).toEqual({});
+  });
+});
+
 describe("PENDING_INTEGRATIONS", () => {
-  it("lists only steps without an endpoint, each with an id, title and reason", () => {
+  it("lists unfinished wizard work, each with an id, title and reason", () => {
     expect(PENDING_INTEGRATIONS.length).toBeGreaterThan(0);
     const ids = new Set<string>();
     for (const item of PENDING_INTEGRATIONS) {
       expect(item.title.length).toBeGreaterThan(0);
       expect(item.reason.length).toBeGreaterThan(0);
+      expect(item.reason).not.toMatch(/There is no endpoint/i);
       expect(ids.has(item.id)).toBe(false);
       ids.add(item.id);
     }
   });
 
-  it("does not claim target or stack creation is available", () => {
+  it("does not claim target or stack creation is finished in the wizard", () => {
     const ids = PENDING_INTEGRATIONS.map((item) => item.id);
     expect(ids).toContain("target-registration");
     expect(ids).toContain("stack-definition");

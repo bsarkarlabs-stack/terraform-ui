@@ -18,12 +18,12 @@ export function OnboardingProgress({ current }: { current: OnboardingStepId }) {
   );
 }
 
-// Steps with no endpoint yet. Each one says why it is pending, so nothing looks finished when it is not.
+// Work this wizard does not finish. Each one says why it is pending, so nothing looks finished when it is not.
 export function PendingIntegrations() {
   return (
     <section aria-labelledby="onboarding-pending-title">
       <h2 id="onboarding-pending-title">Pending integration</h2>
-      <p className="hint">These steps have no API yet. They are not done and are not simulated here.</p>
+      <p className="hint">These steps are not done on this screen and are not simulated here.</p>
       <ul>
         {PENDING_INTEGRATIONS.map((item) => (
           <li key={item.id}>

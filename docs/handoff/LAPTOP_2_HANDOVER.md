@@ -8,9 +8,9 @@ secrets, tokens, `.env` values, account IDs or long logs here.
 | Task ID | State (Pending, Active, Completed, Blocked) | Developer | Independent QA | Branch commit SHA | Updated |
 |---|---|---|---|---|---|
 | L2-SETUP | Completed | Lead | NOT RUN (development only) | 6c9f67b | 2026-12-30 18:26 IST |
-| K01 | Active | Frontend | NOT RUN | - | 2026-12-30 18:31 IST |
-| I03-A | Completed | Backend / Lead isolation fix | NOT RUN | pending this commit | 2026-12-30 18:31 IST |
-| I02-A | Pending | Database | NOT RUN | - | 2026-12-30 18:26 IST |
+| K01 | Completed | Frontend | NOT RUN | pending this commit | 2026-12-30 18:32 IST |
+| I03-A | Completed | Backend / Lead isolation fix | NOT RUN | f740fd9 | 2026-12-30 18:31 IST |
+| I02-A | Active | Lead (l2 agent types unavailable) | NOT RUN | - | 2026-12-30 18:32 IST |
 | I01-A | Pending | Reliability | NOT RUN | - | 2026-12-30 18:26 IST |
 | GRD-1 | Pending | Senior | NOT RUN | - | 2026-12-30 18:26 IST |
 | K02 | Pending | - | - | - | - |
@@ -36,8 +36,37 @@ Changes needed in a restricted file, scope questions, or blockers.
 
 Add the newest entry at the top. Copy this block.
 
-### I03-A · 2026-12-30 18:31 IST
+### K01 · 2026-12-30 18:32 IST
 Code commit:            pending this commit
+Based on:               f740fd9b2e3fb5ae782c5b03d9a6994abd5840a9
+Developer / QA:         Frontend / NOT RUN (development only)
+What works now:         Onboarding drafts can be saved, reopened and cancelled. Required name, version conflict and non-admin refusal are enforced on the API. The old “There is no endpoint” copy is gone.
+Files changed:          api/app/routers/project_admin_api.py, api/tests/unit/test_stage_k_01_onboarding_drafts.py, test_stage_k_04_wizard_forms.py, web/app/onboarding/**, web/components/Onboarding*, web/lib/onboarding.ts, web/lib/onboarding.test.ts, web/e2e/stages/k/stage-k-onboarding-forms.spec.ts, docs/handoff/LAPTOP_2_HANDOVER.md
+Shared files requested: none
+Migration:              none
+Dependency change:      none
+
+| Condition | Test | Command | Passed / Failed / Skipped / xfail | Exit | PASS, FAIL or NOT RUN |
+|---|---|---|---|---|---|
+| K-1/K-2 and draft unit | K stage unit files | host pytest | 90 passed | 0 | PASS |
+| Draft Vitest | onboarding and draft tests | vitest | 32 passed | 0 | PASS |
+| Types | tsc --noEmit | web tsc | clean | 0 | PASS |
+| Lint | ruff and eslint | host | clean | 0 | PASS |
+| Browser K-2 | stage-k-onboarding-forms | playwright | - | - | NOT RUN |
+| Docker / formal QA | - | - | - | - | NOT RUN |
+
+Self-test:              90 pytest, 32 vitest
+Independent QA:         NOT RUN
+Desktop browser:        NOT RUN
+Local Docker check:     NOT RUN
+Feature flag:           none
+Security and regression: manage_project on write routes; 409 on stale version
+Simulated parts:        in-process draft store
+Known defects:          drafts clear on API restart
+Not run, with reason:   Docker, Playwright, browser, formal QA — Laptop 1
+
+### I03-A · 2026-12-30 18:31 IST
+Code commit:            f740fd9b2e3fb5ae782c5b03d9a6994abd5840a9
 Based on:               6c9f67b29ebb3b7f783be8ecb7fb99526765de3e
 Developer / QA:         Backend / NOT RUN (development only)
 What works now:         Write-only secret input behind `secret_input`, stub provider, leak scan, and local C3 rotation behind `token_rotation`. Flags stay off. Live MCP rotation is not claimed. References are scoped per project.

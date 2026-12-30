@@ -1,6 +1,6 @@
 // Project onboarding wizard (Stage K): pure step logic. No API calls and no React here, so it can be unit tested.
-// The wizard only walks through steps that have an API today: create project, add members, then link to the
-// existing target and stack pages. Anything without an endpoint is listed as a pending integration, never as done.
+// The wizard walks through create project, add members, then link to the existing target and stack pages.
+// Target and stack endpoints exist (D-031); the wizard still lists work that is not finished in this screen.
 import { isProjectSlug } from "./project-slug";
 
 export const ONBOARDING_STEPS = [
@@ -70,6 +70,28 @@ export function canManageMembers(role: string | null | undefined): boolean {
   return role === "admin";
 }
 
+// Draft save and cancel use the same project-admin rule as other onboarding writes.
+export function canEditOnboardingDraft(role: string | null | undefined): boolean {
+  return role === "admin";
+}
+
+export const DRAFT_NAME_REQUIRED = "Enter a name of up to 120 characters.";
+export const DRAFT_DESCRIPTION_LIMIT = "Keep the description under 500 characters.";
+export const DRAFT_CONFLICT = "This draft was changed by someone else. Reload and try again.";
+export const DRAFT_FORBIDDEN = "Only a project admin can change the onboarding draft.";
+
+export type OnboardingDraftFields = { name: string; description: string };
+
+// Required inputs for a local onboarding draft. Empty or oversized values stay on the form.
+export function validateOnboardingDraft(fields: OnboardingDraftFields): Record<string, string> {
+  const errors: Record<string, string> = {};
+  const name = fields.name.trim();
+  const description = fields.description.trim();
+  if (name === "" || name.length > 120) errors.name = DRAFT_NAME_REQUIRED;
+  if (description.length > 500) errors.description = DRAFT_DESCRIPTION_LIMIT;
+  return errors;
+}
+
 // Member list states: "error" when the API call failed, "empty" when it worked and returned no rows.
 export type ListState = { kind: "ready"; count: number } | { kind: "empty" } | { kind: "error" };
 
@@ -85,21 +107,22 @@ export function targetSummary(count: number): { kind: "empty" } | { kind: "ready
   return { kind: "ready", count, message: `${count} ${noun} visible to you in this project.` };
 }
 
-// Steps that have no endpoint yet. They are shown as pending integrations and never as completed work.
+// Work that the wizard does not finish on this screen. Shown as pending, never as completed work.
+// Target and stack creation already have project endpoints (D-031); those forms live on the Environments page.
 export const PENDING_INTEGRATIONS: readonly { id: string; title: string; reason: string }[] = [
   {
     id: "target-registration",
     title: "Register a target from the wizard",
-    reason: "There is no endpoint to create a target. Targets come from AWS account references.",
+    reason: "Create the target on the Environments page. This wizard does not include that form yet.",
   },
   {
     id: "stack-definition",
     title: "Define a Terraform stack in the wizard",
-    reason: "There is no stack endpoint. Stacks are chosen per change request from the resource catalog.",
+    reason: "Add the stack on the Environments page. This wizard does not include that form yet.",
   },
   {
     id: "connection-verification",
     title: "Verify every connection before activation",
-    reason: "There is no activation or verification endpoint for a new project yet.",
+    reason: "Connection tests and project activation are later steps. They are not done on this screen.",
   },
 ];

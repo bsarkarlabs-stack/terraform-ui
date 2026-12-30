@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Streamed } from "@/components/Streamed";
 import { ForbiddenState, UnknownOrForbidden } from "@/components/ApiStates";
 import { MemberAddForm } from "@/components/ManageForms";
+import { OnboardingDraftForm } from "@/components/OnboardingDraftForm";
 import { OnboardingProgress, PendingIntegrations } from "@/components/OnboardingSteps";
 import { ProjectCreateForm } from "@/components/ProjectForms";
 import { Alert, EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
@@ -9,6 +10,7 @@ import { getMe, listTargets } from "@/lib/api/projects";
 import { listMembers } from "@/lib/api/references";
 import {
   accessForStep,
+  canEditOnboardingDraft,
   canManageMembers,
   isProjectSlug,
   memberListState,
@@ -22,11 +24,12 @@ import {
   type OnboardingStepId,
 } from "@/lib/onboarding";
 import { resolveProject } from "@/lib/project-session";
+import { getOnboardingDraft } from "./draft-api";
 
 type SearchParams = Promise<{ step?: string; project?: string; created?: string }>;
 
 // Project onboarding wizard (Stage K). It walks through the steps that have APIs today and shows every other step as
-// a pending integration. It adds no endpoint: each step calls the same API as the page it links to.
+// a pending integration. Draft save, reopen and cancel use the onboarding-draft routes.
 export default function OnboardingPage(props: { searchParams: SearchParams }) {
   return (
     <Streamed>
@@ -79,6 +82,21 @@ function StepFrame({
       <div className="panel">{children}</div>
       <StepLinks step={step} slug={slug} />
     </>
+  );
+}
+
+async function DraftSection({ slug, role }: { slug: string; role: string }) {
+  const draft = await getOnboardingDraft(slug);
+  if (!draft.ok) {
+    if (draft.kind === "not_found" || draft.kind === "forbidden") return <UnknownOrForbidden id={slug} />;
+    return <ErrorState title="The onboarding draft could not be loaded. Try again in a moment." />;
+  }
+  return (
+    <OnboardingDraftForm
+      slug={slug}
+      canEdit={canEditOnboardingDraft(role)}
+      initial={{ name: draft.data.name, description: draft.data.description, version: draft.data.version }}
+    />
   );
 }
 
@@ -166,6 +184,7 @@ async function MembersStep({ slug, justCreated }: { slug: string; justCreated: b
       <p className="hint">
         <Link href={withProject("/users", slug)}>Users and roles</Link> shows every role change.
       </p>
+      <DraftSection slug={slug} role={resolved.project.role} />
     </StepFrame>
   );
 }
@@ -207,6 +226,7 @@ async function ConnectStep({ slug }: { slug: string }) {
         </li>
       </ul>
       <PendingIntegrations />
+      <DraftSection slug={slug} role={resolved.project.role} />
       <p>
         <Link className="btn primary" href={withProject(`/projects/${encodeURIComponent(slug)}`, slug)}>
           Open the project
