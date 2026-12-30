@@ -11,11 +11,11 @@ secrets, tokens, `.env` values, account IDs or long logs here.
 | K01 | Completed | Frontend | NOT RUN | 13f026615ff52e33c3c701e8a220769607602e7f | 2026-12-30 18:32 IST |
 | I03-A | Completed | Backend / Lead isolation fix | NOT RUN | f740fd9 | 2026-12-30 18:31 IST |
 | I02-A | Completed | Database | NOT RUN | de108f25945b249b5e472b0fa74a0cd721623e04 | 2026-12-30 18:48 IST |
-| I01-A | Completed | Lead (Reliability agent not launched; memory under 2 GB) | NOT RUN | pending this commit | 2026-12-30 18:55 IST |
+| I01-A | Completed | Lead (Reliability agent not launched; memory under 2 GB) | NOT RUN | 1e291aaafb70a7b3107186a56e776a2669dcca05 | 2026-12-30 18:55 IST |
 | GRD-1 | Completed | Senior | NOT RUN | 4d391f6d02dc27136d9811e1ee127c2e7a1a9180 | 2026-12-30 18:42 IST |
-| K02 | Pending | - | - | - | - |
+| K02 | Active | Backend and Frontend | NOT RUN | - | 2026-12-30 18:58 IST |
 | K03 | Pending | - | - | - | - |
-| PERF-01 | Pending | - | - | - | - |
+| PERF-01 | Completed | Lead (Reliability agent not launched; memory under 2 GB) | NOT RUN | pending this commit | 2026-12-30 18:58 IST |
 | I02-B | Pending | - | - | - | - |
 | K04 (wave 3, closed) | Pending | - | - | - | - |
 | K05 (wave 3, closed) | Pending | - | - | - | - |
@@ -36,8 +36,37 @@ Changes needed in a restricted file, scope questions, or blockers.
 
 Add the newest entry at the top. Copy this block.
 
-### I01-A · 2026-12-30 18:55 IST
+### PERF-01 · 2026-12-30 18:58 IST
 Code commit:            pending this commit
+Based on:               1e291aaafb70a7b3107186a56e776a2669dcca05
+Developer / QA:         Lead / NOT RUN (development only)
+What works now:         Local scripts measure health response time, concurrent health calls, and a process memory sample. They refuse any host other than 127.0.0.1. The short run is a proof that the scripts work. It is not a release measurement.
+Files changed:          tests/performance/localhost.py, response_time.py, concurrent_use.py, resource_use.py, run_short.py, docs/handoff/LAPTOP_2_HANDOVER.md
+Shared files requested: none
+Migration:              none
+Dependency change:      none. Scripts use the standard library only.
+
+| Condition | Test | Command | Passed / Failed / Skipped / xfail | Exit | PASS, FAIL or NOT RUN |
+|---|---|---|---|---|---|
+| Short local proof | run_short.py | host python against 127.0.0.1:8000/health | short_run=ok | 0 | PASS |
+| Non-local URL refused | response_time.py --base-url http://example.com:8000 | host python | ValueError | 1 | PASS |
+| Script lint | ruff | tests/performance | clean | 0 | PASS |
+| Release measurement | full load | Laptop 1 | - | - | NOT RUN |
+| Database connection count | resource_use.py | host | connections=not_queried | 0 | NOT RUN |
+| Docker / formal QA | - | - | - | - | NOT RUN |
+
+Self-test:              short read-only run on the already listening local API
+Independent QA:         NOT RUN
+Desktop browser:        NOT RUN
+Local Docker check:     NOT RUN
+Feature flag:           none
+Security and regression: scripts refuse non-127.0.0.1 and credentials in the URL; health checks are read-only
+Simulated parts:        none
+Known defects:          connection use is not queried because that needs database credentials
+Not run, with reason:   release measurement, Docker, formal QA — Laptop 1. Results above are not final performance numbers.
+
+### I01-A · 2026-12-30 18:55 IST
+Code commit:            1e291aaafb70a7b3107186a56e776a2669dcca05
 Based on:               de108f25945b249b5e472b0fa74a0cd721623e04
 Developer / QA:         Lead / NOT RUN (development only; Reliability agent not launched because free memory was under 2 GB)
 What works now:         api/requirements.lock pins the current runtime versions with SHA256 hashes. The API image and the test image install from that lock. No dependency version was changed.
