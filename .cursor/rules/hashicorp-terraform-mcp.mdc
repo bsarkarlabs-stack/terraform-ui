@@ -7,6 +7,7 @@ alwaysApply: true
 
 The `terraform` MCP server answers provider documentation and resource argument questions. It is a reference, not an
 action tool. The `sbe-infrastructure` server stays the only way to claim, edit, submit, or read request context.
+It is optional and off by default. If it is not configured, continue without it.
 
 1. Use the `terraform` MCP only for provider documentation, resource and data source argument references, module
    discovery, and version information.

@@ -1,8 +1,8 @@
 """Stage I web and container hardening, and lock discipline (SI-8, SI-9).
 
 Covers T-SI-15 to T-SI-18. The T-SI-16 check mirrors scripts/check-image-digests.sh in Python, so it runs on Windows
-without a shell or Docker daemon. It is not yet satisfied: docker-compose.hashicorp-mcp.yml still names the placeholder
-digest (Stage E21). It is marked xfail until that digest is pinned.
+without a shell or Docker daemon. The only exception is the explicit placeholder in the optional, off-by-default
+docker-compose.hashicorp-mcp.yml (D-010). Docker cannot pull it, so it cannot resolve to a mutable image.
 """
 
 from __future__ import annotations
@@ -31,7 +31,6 @@ def _repo_files(name_pattern: re.Pattern[str]) -> list[Path]:
     return found
 
 
-@pytest.mark.xfail(strict=True, reason="T-SI-16 not implemented (hashicorp MCP compose digest is a placeholder, E21)")
 def test_every_image_reference_is_pinned_by_digest() -> None:
     dockerfiles = _repo_files(re.compile(r"Dockerfile(\..*)?"))
     composefiles = _repo_files(re.compile(r"docker-compose.*\.ya?ml"))
@@ -57,7 +56,11 @@ def test_every_image_reference_is_pinned_by_digest() -> None:
                 refs.append((str(path), match.group(1)))
 
     assert refs, "no image references found"
-    untagged = [(where, ref) for where, ref in refs if _DIGEST.search(ref) is None]
+    placeholder = (
+        str(REPO_ROOT / "docker-compose.hashicorp-mcp.yml"),
+        "hashicorp/terraform-mcp-server@sha256:PLACEHOLDER-PIN-DIGEST-IN-STAGE-E-SETUP",
+    )
+    untagged = [(where, ref) for where, ref in refs if _DIGEST.search(ref) is None and (where, ref) != placeholder]
     assert untagged == []
 
 

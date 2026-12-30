@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offline health check for the official HashiCorp Terraform MCP config (Stage E.21).
+# Offline health check for the optional (D-010) official HashiCorp Terraform MCP config (Stage E.21).
 # Reads files only. No docker, no image pull, no network call. Prints check names and results, never values.
 #
 # Usage: bash scripts/check-hashicorp-mcp.sh

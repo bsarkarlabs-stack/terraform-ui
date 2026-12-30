@@ -18,6 +18,12 @@ checked=0
 check_ref() {
   local file="$1" line="$2" ref="$3"
   checked=$((checked + 1))
+  # D-010: the optional, off-by-default HashiCorp MCP keeps an explicit placeholder that Docker cannot pull.
+  if [[ "$file" == "docker-compose.hashicorp-mcp.yml" &&
+    "$ref" == "hashicorp/terraform-mcp-server@sha256:PLACEHOLDER-PIN-DIGEST-IN-STAGE-E-SETUP" ]]; then
+    echo "WARN: $file:$line digest not pinned yet (optional service)"
+    return
+  fi
   if [[ ! "$ref" =~ $DIGEST_RE ]]; then
     echo "FAIL: $file:$line has no digest: $ref"
     failures=$((failures + 1))
@@ -34,6 +40,7 @@ for f in "${dockerfiles[@]}"; do
   lineno=0
   while IFS= read -r line || [[ -n "$line" ]]; do
     lineno=$((lineno + 1))
+    line="${line%$'\r'}" # tolerate CRLF checkouts
     # Ignore comments.
     [[ "$line" =~ ^[[:space:]]*# ]] && continue
     if [[ "$line" =~ ^[[:space:]]*[Ff][Rr][Oo][Mm][[:space:]]+(.*)$ ]]; then

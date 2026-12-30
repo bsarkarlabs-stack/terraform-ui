@@ -1,0 +1,14 @@
+# OPTIONAL HashiCorp Terraform MCP (D-010). Off by default: the core stack never includes or depends on this file.
+# Read-only public registry toolset only. No ports, no environment, no volumes.
+# The digest is a placeholder, so Docker refuses to pull it until a reviewed digest is pinned.
+# See docs/design/hashicorp-terraform-mcp.md.
+services:
+  terraform-mcp:
+    profiles: ["hashicorp-mcp"]
+    image: hashicorp/terraform-mcp-server@sha256:PLACEHOLDER-PIN-DIGEST-IN-STAGE-E-SETUP
+    command: ["--toolsets", "registry"]
+    stdin_open: true
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt:
+      - "no-new-privileges:true"

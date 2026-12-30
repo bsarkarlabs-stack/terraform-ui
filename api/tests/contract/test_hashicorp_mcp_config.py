@@ -1,8 +1,7 @@
 """Stage E.21 checks for the official HashiCorp Terraform MCP config. File-only: no docker, no image pull, no network.
 
 T-E21-01 compose file parses; registry toolset only; HCP Terraform operations off; image pinned or placeholder.
-T-E21-02 .cursor/mcp.json holds only env references, no literal secret; the second (terraform) entry is xfail until
-         the Tech Lead adds it.
+T-E21-02 .cursor/mcp.json holds only env references, no literal secret; per D-010 it has no terraform entry.
 T-E21-03 the Cursor rule file states the no-upgrade, no-HCP and lock-file rules.
 T-E21-04 the version-constraint rule rejects a fixture diff that changes required_providers or the lock file. This is
          a test-local model of the rule. The product validator is Stage F.
@@ -15,7 +14,6 @@ import re
 from pathlib import Path
 from typing import Any
 
-import pytest
 import yaml  # type: ignore[import-untyped]  # PyYAML is pinned; types-PyYAML is not a project dependency
 
 REPO = Path(__file__).resolve().parents[3]
@@ -108,14 +106,16 @@ def test_t_e21_02_mcp_json_has_no_literal_secret() -> None:
         assert not shape.search(text), f"secret-shaped text matched {shape.pattern}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Tech Lead decision: add the terraform server entry to .cursor/mcp.json (outside this task's ownership)",
-)
-def test_t_e21_02_mcp_json_lists_terraform_server() -> None:
-    servers = _mcp_servers()
-    assert "terraform" in servers
-    assert ENV_REFERENCE.fullmatch(servers["terraform"]["headers"]["Authorization"])
+def test_t_e21_02_terraform_server_is_off_by_default() -> None:
+    """D-010: only sbe-infrastructure is a committed MCP server. The HashiCorp server is opt-in and local."""
+    assert list(_mcp_servers()) == ["sbe-infrastructure"]
+
+
+def test_t_n03_core_stack_does_not_depend_on_terraform_mcp() -> None:
+    text = (REPO / "docker-compose.yml").read_text(encoding="utf-8").lower()
+    assert "terraform-mcp" not in text
+    assert "hashicorp-mcp" not in text
+    assert _terraform_service()["profiles"] == ["hashicorp-mcp"]
 
 
 # T-E21-03 -------------------------------------------------------------------------------------------------------------
