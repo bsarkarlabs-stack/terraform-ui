@@ -3,7 +3,7 @@
 **14:45:** baseline committed as `98e85f1` (not accepted). C02, D04 and E02 are released (D-029). Current writers and files: [TASK_REGISTER.md](TASK_REGISTER.md); it replaces the write-path list and the "Held" states below.
 
 **Accepted** = independent PASS on a frozen or committed candidate. **Provisional** = independent PASS on a
-moving working tree. Accepted: **0/19**. Base: HEAD 9d6be53; C-F product changes are uncommitted.
+moving working tree. Accepted: **0/19**. Base: baseline `98e85f1` on `dev` plus current edits.
 
 Updated 2026-12-30 14:22 by Aarav. D-026: desktop/laptop only. Cand5: 2223 passed, 16 skipped, 7 deselected, 116 xfailed, exit 0. Not a pass. Working tree: 99 xfails remain (REQ 16, HELD 83). sbe-e2e mounts `./work-e2e`. Ritu 14:13 desktop **76 collected, 48 passed, 5 failed, 23 skipped**, exit 1, FAIL. Targeted independent PASSes do not replace a full desktop pass. Ritu 14:19 API checks **91 passed, 3 xfailed**, working tree. T-C10 not reproduced (14:20), cause likely standby, unproven. Ritu 14:26 after harness fixes: T-C10 **3 passed**, T-C15 **2 passed** (simulated MCP), working tree. Zoya T-F04 aborted 13:16. Aman T1 aborted 13:12. Meera F rewrite verify aborted 13:18. Aborted is not PASS. Naina 14:22 NOT ALIGNED. Accepted 0/19.
 
@@ -12,16 +12,16 @@ Exclusive write paths this wave: kabir-joshi `docker-compose.e2e.yml`, `api/test
 | Task | State | Owner | Evidence / open item |
 |---|---|---|---|
 | C01 | Full desktop FAIL 14:13 | isha-kapoor / ritu-saxena | Ritu 14:13 as `e2e-admin`: 76 collected, **48 passed, 5 failed, 23 skipped**, exit 1 (13:31 was 41/12/23). Open: T-C10 API restart, cause unknown. T-C8/T-C9 x4 failed on identity only. Not accepted. |
-| C02 | Held | isha-kapoor | Not started. Testing/bug-fix only: do not start |
+| C02 | Returned 14:47, browser cases not run, not accepted | neha-verma / ritu-saxena | Five gaps fixed, 604 web tests passed on the baseline plus her files. Follow-up and browser specs active. |
 | C03 | Open. S-5 targeted runs only; S-1 failed 14:13 | sana-khan / ritu-saxena | Ritu 13:59 T-C8 **1 passed** as requester; 14:03 T-C9 **3 passed** as auditor. T-C10 (S-1) error-state test failed 14:13 on API restart. Not PASS. |
 | C04 | Not started | meera-shah | needs C03 |
 | D01 | Provisional PASS; T1 writer closed, independent rerun aborted | rohan-das / aman-singh | Isha 13:06 writer **20 passed, 0 xfailed**. Aman independent T1 aborted 13:12. Not accepted. |
 | D02 | Provisional PASS | aditya-bose / zoya-mirza | Zoya 12:03 independent PASS. Ritu 14:19 E.22 independent **5 passed** on working tree; success for an eligible item is not asserted. Not accepted. |
-| D03 | T-D10-03 independent PASS on working tree; D03 unsigned | ananya-reddy / ritu-saxena | D-027 enabled `aws_vpc`. Ritu 13:46 T-D10-03 **2 passed**. D04 held. Not accepted. |
-| D04 | Held | ananya-reddy | Needs D02, C02. Do not start |
+| D03 | T-D10-03 independent PASS on working tree; D03 unsigned | ananya-reddy / ritu-saxena | D-027 enabled `aws_vpc`. Ritu 13:46 T-D10-03 **2 passed**. Not accepted. |
+| D04 | Active | ananya-reddy / ritu-saxena | Started 14:47 |
 | D05 | Not started | meera-shah | needs D04, C04 |
 | E01 | Provisional PASS | priya-iyer / zoya-mirza | Zoya 12:40 frozen cand5: T-E1-02 PASS. Not accepted. |
-| E02 | Held | priya-iyer | Do not start. |
+| E02 | Waiting for D04 and F04 files | priya-iyer | Released (D-029). Not started. |
 | E03 | Provisional PASS; T-C5 isolation on e2e stack | kabir-joshi / zoya-mirza | Zoya 12:40 frozen cand5 git isolation PASS. Ritu 13:57 T-C5 independent **1 passed** after `work-e2e`. Not accepted. |
 | E04 | Provisional PASS | tanvi-kulkarni / aman-singh | Aman 13:00 frozen cand5 **28 passed**. E20 browser 4 passed, 5 fixme. Not accepted. |
 | F01 | Provisional PASS | karan-malhotra / zoya-mirza | Zoya 12:40 frozen cand5 F1.1 5 passed. Not accepted. |
@@ -45,7 +45,7 @@ Exclusive write paths this wave: kabir-joshi `docker-compose.e2e.yml`, `api/test
 ## B01
 Aman 13:00 frozen cand5 T-B01: **44 passed, 2 skipped**, exit 0. Provisional, not Accepted.
 
-Release gate: closed. No push of unaccepted C-F work. origin/main remains 9d6be53. G/H/Z03 held on this laptop so testing continues.
+Release gate: closed. No push of unaccepted C-F work. origin/main remains 9d6be53. G and H follow C-F. Promotion only through the gates in RELEASE.md.
 
 ## Handbacks under the gate (from 10:20)
 Accepted 0, rejected 0. Provisional working-tree PASSes are not Accepted.

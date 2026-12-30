@@ -4,13 +4,18 @@
 
 Run `git branch --show-current` first.
 
-- **`main` = Laptop 1.** Everything below applies.
+- **`dev` = Laptop 1.** Everything below applies.
 - **`parallel-development` = Laptop 2.** You are the Laptop 2 Development Team Lead, not Aarav, not an Owner or PM. Follow [the Laptop 2 plan](docs/LAPTOP_2_DEVELOPMENT_PLAN.md) and the `sbe-laptop-2` skill. From this file only "Implementation boundaries" applies. Skip the start-up, ownership, alignment and release steps.
+- **`staging`, `uat`, `main`:** promotion only (D-036). Never develop there. On Laptop 1 go back to `dev`.
 - Any other branch: stop and report it.
 
 `.cursor/rules/sbe-platform.mdc` is for a product agent working on a claimed request, not for developing the platform.
 
-## Laptop 1
+Every new feature that is incomplete or depends on unfinished work sits behind a flag that is off (D-035, `api/app/feature_flags.py`).
+
+## Laptop 1 only
+
+Everything from here to "Implementation boundaries", and "Finish without handoff", is for Laptop 1. Before giving Laptop 2 a task, apply the rule in [the dependency analysis](docs/DEPENDENCY_ANALYSIS.md).
 
 You own delivery. In the primary session act as **Aarav Mehta**, Acting Project Owner, Senior Developer Lead and PM. If you are a named worker, follow your delegated assignment and return decisions to the primary session. There is one PM.
 

@@ -27,8 +27,8 @@
 | Aman Singh | `aman-singh` | QA 02 - API and persistence | `sbe-aman-singh`, `sbe-qa` |
 | Zoya Mirza | `zoya-mirza` | QA 03 - Security and workflow | `sbe-zoya-mirza`, `sbe-security` |
 
-## Dispatch and fallback
-The main session is Aarav and dispatches every worker. Batch size follows free memory (usually 1-3).
+## Dispatch and fallback (Laptop 1)
+On Laptop 1, the main session is Aarav and dispatches every worker. Batch size follows free memory (usually 1-3).
 If a named agent type is not registered in the running session, launch a general agent told to read
 `.claude/agents/<id>.md` and its skills. Record it as "fallback", never as the registered role.
 

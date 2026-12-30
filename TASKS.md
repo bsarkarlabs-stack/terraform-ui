@@ -1,6 +1,6 @@
 # Project task register
 
-**Who does what now, on which laptop and in which files: [docs/TASK_REGISTER.md](docs/TASK_REGISTER.md).** Laptop 2 has K01-K05, I01-I03, J02, the I04 preparation and the performance scripts, with its own team instead of the writer and verifier named below. Everything else is on Laptop 1.
+**Who does what now, on which laptop and in which files: [docs/TASK_REGISTER.md](docs/TASK_REGISTER.md).** Laptop 2 has K01-K05, J02, most of I01-I03, the I04 preparation and the performance scripts, with its own team instead of the writer and verifier named below. Everything else is on Laptop 1, including the I04 sign-off.
 
 **57 scoped tasks · 57 test IDs · 22 named agents**  
 Start at R01. The rows below assign responsibility. [Status](status.md) and evidence determine which tasks are actually running or complete. Every ticket starts UNVERIFIED. Do not reimplement a working feature.

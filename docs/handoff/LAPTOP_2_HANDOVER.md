@@ -9,16 +9,19 @@ secrets, tokens, `.env` values, account IDs or long logs here.
 |---|---|---|---|---|---|
 | L2-SETUP | Pending | - | - | - | - |
 | K01 | Pending | - | - | - | - |
-| I01 | Pending | - | - | - | - |
-| I03 | Pending | - | - | - | - |
+| I03-A | Pending | - | - | - | - |
+| I02-A | Pending | - | - | - | - |
+| I01-A | Pending | - | - | - | - |
+| GRD-1 | Pending | - | - | - | - |
 | K02 | Pending | - | - | - | - |
-| I02 | Pending | - | - | - | - |
 | K03 | Pending | - | - | - | - |
-| K04 | Pending | - | - | - | - |
-| K05 | Pending | - | - | - | - |
 | PERF-01 | Pending | - | - | - | - |
-| I04-PREP | Pending | - | - | - | - |
-| J02 | Pending, waits for a release note from Laptop 1 | - | - | - | - |
+| I02-B | Pending | - | - | - | - |
+| K04 (wave 3, closed) | Pending | - | - | - | - |
+| K05 (wave 3, closed) | Pending | - | - | - | - |
+| I01-B (wave 3, closed) | Pending | - | - | - | - |
+| I04-PREP (wave 3, closed) | Pending | - | - | - | - |
+| J02 (wave 3, closed) | Pending | - | - | - | - |
 
 ## Requests to Laptop 1
 
@@ -49,6 +52,8 @@ Dependency change:      <package and version, or none>
 Self-test:              <counts>
 Independent QA:         <verdict, by whom, on which SHA>
 Desktop browser:        <counts, identity used>
+Local Docker check:     <fresh start, restart, migration, logs: PASS or FAIL each>
+Feature flag:           <name, tested off and on, or none>
 Security and regression:<counts>
 Simulated parts:        <list>
 Known defects:          <list or none>

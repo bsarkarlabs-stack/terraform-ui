@@ -251,3 +251,11 @@ Observed results only. Newest at the bottom.
 - Baseline `98e85f1` and documents `08339b1` committed on local `main`. Scan: no secret patterns, no file over 500 KB, shell scripts LF. No regression run on either commit.
 - Push of `parallel-development` held: repository settings page needs a sign-in (page not found when signed out). Remote branches `main` and `wip/cf-handover-20261230` contain no CI or deploy file. `git push --dry-run` accepted a new branch.
 - Ritu 14:40, working tree, project `sbe-aarav-ritu`: 46 passed, 6 xfailed, 0 failed, exit 0. T1-05/T1-07 PASS. F04 FAIL (Cursor and dashboard results never compared). Validator group FAIL (T-F13-01 and T-F7-04 read source text only; T-F13-03 simulated).
+- 14:47 Neha returned C02 (writer result, not QA): five gaps fixed; `98e85f1` plus only her files 604 web tests passed, types clean; browser cases NOT RUN. Returned to her: false 'Reconnecting' text for a user with no project, and five browser specs. Priya: harness. Ananya: D04 started.
+
+## 2026-12-30 14:57 · Dependency analysis, feature flags, promotion branches
+
+- D-034 to D-036 recorded. Laptop 2 work split into three waves after an import trace on the working tree.
+- Feature flag code, connection points and the split of shared Stage I test files, writer's own run in a container (`sbe-aarav`, working tree): flag tests, owner configuration, Stage I, security and contract files: **191 passed, 16 xfailed, 1 failed**. mypy clean, web flag tests 3 passed. Independent QA: open.
+- The failure is an existing F04 defect, not from the flags: `feedback` in `validation_api.py` is an untyped `dict`, so the web contract test finds 12 fields missing from the API schema. Both files are unchanged since `98e85f1`. Assigned to Kabir with F04.
+- Not run: full API suite, browser tests, image rebuild. Nothing pushed.

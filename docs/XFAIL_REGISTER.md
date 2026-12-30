@@ -4,7 +4,7 @@ Cand5 isolated API suite triage by Meera Shah (QA Lead). Candidate: frozen tree 
 
 XFAIL lines extracted from that log: **116**. The previous static count of 132 is stale and is not used here.
 
-Categories: **REQ** = achievable locally on C–F, so it is required work. **OBS** = obsolete assertion; rewrite to the approved contract. **STALE** = behaviour appears built; marker or placeholder body is out of date. **OPT** = optional, needs a recorded decision. **EXT** = needs a genuine external service. **HELD** = G–K held this session (also `request.completed`, which is G03). Owner = writer / verifier in TASKS.md.
+Categories: **REQ** = achievable locally on C–F, so it is required work. **OBS** = obsolete assertion; rewrite to the approved contract. **STALE** = behaviour appears built; marker or placeholder body is out of date. **OPT** = optional, needs a recorded decision. **EXT** = needs a genuine external service. **HELD** = later phase G–K, released 14:36 and built in dependency order (also `request.completed`, which is G03). Owner = writer / verifier in TASKS.md.
 
 Marker vs current code was judged by reading the test and the product path on the frozen tree. The full suite was not rerun for this register.
 
@@ -217,7 +217,7 @@ C–F OBS (5) and C–F STALE F rows (7) also keep the suite from a clean pass. 
 
 ## G–K HELD xfails
 
-83 cases. G/H implementation stays held. I, J and K stay held this session. `request.completed` is G03 and is included.
+83 cases. Released on 2026-12-30 at 14:36 (D-029); they stay expected failures until built. T-SI-19 is now in `test_stage_i_event_hold.py`, T-SI-20 in `test_stage_i_guardrail.py`, T-SI-22 and 23 in `test_stage_i_signoff.py`. `request.completed` is G03 and is included.
 
 G (41): T5-01, T5-05, T5-06, T5-07, T5-08, T5-10, T5-12, T-G8-01, T-G9-01, T5-02, T5-03, T5-04, T-G2-01, T-G2-02, T-G2-03, T-G2-04, T-G-IMP-01, T-G-IMP-02, T-G5-01, T-G5-02, T-G6-01, T-G6-02, T-G3-01, T-G3-02, T-G3-03, T-G3-04, T-G4-01, T-G4-02, T-G4-03, T-G1-01, T-G1-02, T-G1-03, T5-09, T5-11, T-G10-01, T-G11-01, T-SEC-G1, T-SEC-G2, T-SEC-G3, S-03, S-04. Plus `request.completed` (row 4).
 

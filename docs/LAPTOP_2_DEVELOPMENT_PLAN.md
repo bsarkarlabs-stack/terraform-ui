@@ -1,6 +1,7 @@
 # Laptop 2 development plan
 
-This file is complete on its own. You do not need any chat history. Laptop 1 owns and edits it; Laptop 2 reads it.
+You need no chat history. This file has the setup, tasks and rules; the few other files you need are named where they are
+used, and all are in the repository. Laptop 1 owns and edits this file; Laptop 2 reads it.
 
 ## 1. The project
 
@@ -42,8 +43,8 @@ Product contract: `SBE_AI_Terraform_Platform_Architecture.md`. For your work rea
 | Product baseline | `98e85f10560b23d0792b31a95289e1e641b4e86c`, work in progress, **not accepted** |
 | C-F tasks accepted | 0 of 19. Many parts work and have targeted passes |
 | Last full API run (older candidate) | 2223 passed, 16 skipped, 7 deselected, 116 expected failures |
-| Expected failures in the baseline | 99: 16 for Laptop 1, 83 for later phases |
-| Last full desktop browser run | 48 passed, 5 failed, 23 skipped. The 5 passed later in targeted runs |
+| Expected failures in the baseline | 99: 16 in C-F for Laptop 1, 83 in later phases, including your I, J and K tasks |
+| Last full desktop browser run | **Failed:** 48 passed, 5 failed, 23 skipped. Later targeted passes do not change this result |
 | Full regression on the baseline commit | Not run |
 
 An expected failure (xfail), skip or fixme is never a pass.
@@ -59,10 +60,12 @@ An expected failure (xfail), skip or fixme is never a pass.
 | Database Developer | `l2-database-developer` | I02, migrations, two-process safety |
 | Independent QA Engineer | `l2-qa-engineer` | API, database, security checks. Never fixes code |
 | Browser Tester | `l2-browser-tester` | Desktop Playwright. Never fixes code |
-| Reliability Engineer | `l2-reliability-engineer` | Setup, Compose, I01, PERF-01 |
+| Reliability Engineer | `l2-reliability-engineer` | Setup, Compose, I01-A, PERF-01, the Docker check before handover |
 
 **Authority**
 - Laptop 1's Owner (Aarav) alone assigns tasks, sets priorities and changes scope. There is no Owner or PM on Laptop 2.
+- Laptop 1 alone integrates, gives final acceptance, turns features on and promotes code to `staging`, `uat` and `main`.
+- Laptop 1 checked the dependencies of every task before assigning it: `docs/DEPENDENCY_ANALYSIS.md`.
 - The Lead decides who does what, the order inside the assigned list, and normal engineering details inside the authorized
   files.
 - The Lead asks Laptop 1 before touching a restricted file, adding a dependency, changing an API contract used outside the
@@ -184,10 +187,15 @@ do not change the product to hide it.
 
 ## 6. Branch rules
 
-| Laptop | Branch | Can push to |
+```
+parallel-development (you) --> dev (Laptop 1) --> staging --> uat --> main
+```
+
+| Branch | Laptop 2 | Laptop 1 |
 |---|---|---|
-| 1 | `main` | `main` after its checks, and `parallel-development` to return integrated work |
-| 2 | `parallel-development` | `parallel-development` only. **Never `main`** |
+| `parallel-development` | Develop, commit, push | Returns integrated code |
+| `dev` | **Never push** | Develops and integrates |
+| `staging`, `uat`, `main` | **Never push** | Promotes tested commits. `main` is the production branch |
 
 ```powershell
 # Start of every task
@@ -217,7 +225,7 @@ git ls-remote --heads origin parallel-development; git rev-parse HEAD          #
   the affected checks run again.
 - If a merge conflicts in a file you do not own, stop with `git merge --abort` and report it.
 
-**Getting integrated work back.** Laptop 1 merges your work into `main`, tests it, then pushes the result to
+**Getting integrated work back.** Laptop 1 merges your work into `dev`, tests it, then pushes the result to
 `parallel-development`. You receive it with the "start of every task" commands. Laptop 1 records the SHA in
 `docs/TASK_REGISTER.md`. After receiving it, run your affected tests before continuing.
 
@@ -225,30 +233,62 @@ git ls-remote --heads origin parallel-development; git rev-parse HEAD          #
 
 ### Authorized
 
-| Set | Files |
-|---|---|
-| **K** | `api/app/routers/project_admin_api.py`, `projects_api.py`, `owner_config_api.py`; `api/app/services/stack_admin.py`; new `api/app/services/connections.py`, `project_activation.py`; `web/app/onboarding/**`, `accounts/**`, `environments/**`, `users/**`, `settings/**`, `projects/**`; `web/components/OnboardingSteps*`, `TargetForms*`, `ManageForms*`, `ProjectForms*`, `OwnerSettings*`; `web/lib/onboarding.ts`, `target-stack-form.ts` and tests; `web/lib/actions/manage*`, `targets*`; `api/tests/**/test_stage_k_*`, `test_target_stack_admin.py`, `test_owner_config_api.py`, `test_project_admin_account_ids.py`; `web/e2e/stages/k/**` |
-| **I-runtime** | `web/next.config.ts`, `web/proxy.ts` and `web/proxy.test.ts`; `web/Dockerfile`, `api/Dockerfile`, `api/Dockerfile.test`; new `api/requirements.lock`; `api/tests/unit/test_stage_i_hardening.py`; `web/e2e/stages/i/security-headers.spec.ts` |
-| **I-secrets** | new `api/app/secrets/**`, `api/app/security/**`, `api/app/auth/token_rotation.py`; `web/app/secrets/**`; `api/tests/unit/test_stage_i_secrets.py`, `test_stage_i_security.py` (T-SI-21 only); `web/e2e/stages/i/secrets-no-echo.spec.ts` |
-| **I-database** | new `api/app/store/coordination.py`, `api/app/ops/**`, `api/app/db/tls.py`, `api/app/startup_checks.py`; `api/app/db/engine.py`; migrations `0020`-`0029`; `api/tests/unit/test_stage_i_database.py`, `test_stage_i_concurrency.py` (not T-SI-19), `test_stage_i_audit.py`; `web/e2e/stages/i/audit-read-*.spec.ts` |
-| **I04-PREP** | new `api/app/guardrails.py`, `docs/reviews/stage-i-local-review.md`; `test_stage_i_security.py` (T-SI-20 only) |
-| **J** (after release) | new `api/app/auth/oidc.py`, `api/app/services/offboarding.py`, `clients.py`, `client_onboarding.py`; `api/tests/unit/test_stage_j_*` except `test_stage_j_background_runs.py`; `web/e2e/stages/j/**` |
-| **PERF** | new `tests/performance/**` |
-| **Always** | new test files for your own work; `docs/handoff/LAPTOP_2_HANDOVER.md` |
+| Set | Wave | Files |
+|---|---|---|
+| **K01** | 1 | `web/app/onboarding/**`; `web/components/OnboardingSteps*`; `web/lib/onboarding.ts`; `api/app/routers/project_admin_api.py` (K02 takes it over after K01); `api/tests/unit/test_stage_k_01*`, `02*`, `04*`, `05*`, `test_stage_k_support.py`; `web/e2e/stages/k/**` |
+| **I03-A** | 1 | new `api/app/secrets/**`, `api/app/security/**`, `api/app/auth/token_rotation.py`, `api/app/routers/secrets_api.py`; `web/app/secrets/**`, new `web/lib/api/secrets.ts`; `api/tests/unit/test_stage_i_secrets.py`, `test_stage_i_security.py`; `web/e2e/stages/i/secrets-no-echo.spec.ts` |
+| **I02-A** | 1 | `api/app/startup_checks.py`, `api/app/db/engine.py`; new `api/app/db/tls.py`, `api/app/ops/**`; migrations `0020`-`0029`; `api/tests/unit/test_stage_i_database.py` |
+| **I01-A** | 1 | `web/Dockerfile`, `api/Dockerfile`, `api/Dockerfile.test`; new `api/requirements.lock`; `api/tests/unit/test_stage_i_hardening.py` (keep T-SI-16 and T-SI-17 unchanged) |
+| **GRD-1** | 1 | new `api/app/guardrails.py`; `api/tests/unit/test_stage_i_guardrail.py` |
+| **K02, K03** | 2 | `api/app/routers/project_admin_api.py`, `projects_api.py`, `api/app/services/stack_admin.py`; new `api/app/services/connections.py`; `web/app/accounts/**`, `environments/**`; `web/components/TargetForms*`; `web/lib/target-stack-form*`, `web/lib/actions/targets*`; new `web/lib/api/stacks.ts`, `connections.ts`; `api/tests/unit/test_stage_k_03*`, `api/tests/db/test_target_stack_admin.py`, `test_stage_k_project_admin.py`, `api/tests/unit/test_project_admin_account_ids.py` |
+| **I02-B** | 2 | new `api/app/store/coordination.py`; `api/tests/unit/test_stage_i_concurrency.py` |
+| **PERF-01** | 2 | new `tests/performance/**` |
+| **K04, K05** | 3 | new `api/app/services/project_activation.py`; `api/app/routers/owner_config_api.py`; `web/app/projects/**`, `settings/**`, `users/**`; `web/components/ManageForms*`, `ProjectForms*`, `OwnerSettings*`; `web/lib/actions/manage*`; `api/tests/unit/test_owner_config_api.py` |
+| **I01-B** | 3 | `web/next.config.ts`, `web/proxy.ts`, `web/proxy.test.ts`; `web/e2e/stages/i/security-headers.spec.ts` |
+| **I04-PREP** | 3 | `docs/reviews/stage-i-local-review.md` |
+| **J02** | 3 | new `api/app/auth/oidc.py`, `api/app/services/offboarding.py`, `clients.py`, `client_onboarding.py`; `api/tests/unit/test_stage_j_*` except `test_stage_j_background_runs.py`; `web/e2e/stages/j/**` |
+| **Always** | | `api/app/routers/extensions.py` (only the Lead edits it, to add a router); new test files for your own work; `docs/handoff/LAPTOP_2_HANDOVER.md` |
+
+K02, K03 and PERF-01 open by themselves when their dependency in section 8 is met. The files of I02-B and of wave 3 stay
+restricted until Laptop 1 opens the task in `docs/TASK_REGISTER.md`.
 
 ### Restricted: ask Laptop 1
 
 | File or area | Reason |
 |---|---|
-| `api/app/main.py` | Shared start-up and router list. Send the exact lines needed |
+| `api/app/main.py`, `config.py`, `feature_flags.py`, `web/lib/features.ts` | Shared. Use the contracts below; you should not need to edit them |
 | `api/app/mcp_server.py`, `services/request_queue.py`, `requests_db.py`, `validation*.py`, `local_promotion.py`, `workspace*.py`, `agent_session_auth.py` | Active C-F work |
 | `api/app/auth/rbac.py`, `auth/identity.py` | Security rules shared by every route |
 | `api/app/db/schema.py`, migrations `0001`-`0019` | Shared. You may only append new tables at the end of `schema.py` |
-| `api/app/routers/` other than the K files | Laptop 1 |
-| `docker-compose*.yml`, `validator/**`, `api/tests/e2e/**`, `api/tests/conftest.py`, `db/init/**` | Shared test environment |
-| `web/lib/api/**`, `web/components/Nav.tsx`, `web/app/requests/**`, `inventory/**`, `agents/**`, `integrations/**`, `deployments/**`, `web/app/page.tsx` | Laptop 1 |
+| `api/app/routers/` other than your listed files | Laptop 1 |
+| `docker-compose*.yml`, `validator/**`, `api/tests/e2e/**`, `api/tests/conftest.py`, `test_stage_i_audit.py`, `test_stage_i_event_hold.py`, `test_stage_i_signoff.py`, `db/init/**` | Shared test environment |
+| Existing files in `web/lib/api/`, `web/components/Nav.tsx`, `web/app/requests/**`, `inventory/**`, `agents/**`, `integrations/**`, `deployments/**`, `web/app/page.tsx` | Laptop 1 |
 | `api/requirements*.txt`, `web/package*.json` | Dependency changes need approval |
 | `docs/**` other than your handover and review files, `CLAUDE.md`, `TASKS.md`, `TEAMS.md`, `status.md`, `.claude/**`, `.cursor/**` | Laptop 1 coordination files |
+
+### Contracts between the laptops
+
+These names and shapes are fixed. Ask Laptop 1 before changing one.
+
+| No. | Contract | Provider |
+|---|---|---|
+| C1 | Flags: `Depends(require_feature("<name>"))` in the API, `await featureEnabled("<name>")` in the web | Laptop 1, built |
+| C2 | New routes: add your router to `ROUTERS` in `api/app/routers/extensions.py`; `main.py` mounts it | Laptop 1, built |
+| C3 | `app.auth.token_rotation`: `rotate_mcp_token(current)` returns `new_token` and `old_agent_sessions_refused`; `verify_mcp_token(token) -> bool`. It must not import `mcp_server.py`. Laptop 1 connects it to the live token | You |
+| C4 | `run_startup_checks(settings, engine)` in `api/app/startup_checks.py` raises to refuse the start; `main.py` already calls it. `make_engine(url)` keeps working with one argument | You fill it |
+| C5 | `app.secrets`: `write_secret_value(reference=, value=, provider=None)` returns only `fingerprint`; `resolve_reference(name)`, `revoke_reference(name)`, `ReferenceRevokedError` | You |
+| C6 | Laptop 1 will not change: `configured_source_root()`, `contains_account_id(value)`, `check_repo_ref`, `check_default_branch`, `require_project`, `services.audit.record` | Laptop 1 |
+| C7 | `GET /api/v1/projects/{slug}/stacks` returns a list of the existing `StackOut`. Others get the same 404 as an unknown project | You |
+| C8 | Connection test answer: `status` (`available`, `unavailable`, `not_tested`), `reason` (safe fixed text or null), `checked_at` | You |
+
+### Feature flags
+
+- Off by default. Your flags: `secret_input` and `token_rotation` (I03), `connection_tests` (K03), `project_activation` (K04),
+  `oidc_sign_in` and `client_lifecycle` (J02). K01, K02, I01 and I02 complete existing behaviour and have no flag.
+- With the flag off, the route answers 404, the page shows no link or form, and everything else works as before. Test both.
+- Turn one on locally: `$env:SBE_FEATURE_FLAGS="connection_tests"; docker compose up -d api`. Clear it afterwards with
+  `Remove-Item Env:SBE_FEATURE_FLAGS`.
+- A flag never switches off a security check. Only Laptop 1 marks a feature as accepted.
 
 **Migrations.** Use numbers `0020` to `0029`. Set `down_revision` to the single head in your checkout. Laptop 1 adjusts the
 order when integrating, so do not edit a migration after handing it over. Every migration needs upgrade and downgrade, and
@@ -256,82 +296,100 @@ must keep the runtime role without DDL or DELETE rights beyond what exists.
 
 ## 8. Tasks
 
-Order: setup, then **K01, I03 and I01 in parallel** (fewer when memory is low). I03 is handed over first because Laptop 1's
-G01 waits for it. Effort is agent time for writing plus focused tests: M = 8-15 min, L = 20-35 min. It excludes defect
-rounds and downloads.
+| Wave | Tasks | Opens when |
+|---|---|---|
+| **1** | K01, I03-A, I02-A, I01-A, GRD-1. Independent of each other and of Laptop 1 | After setup |
+| **2** | K02, K03, PERF-01, I02-B | K02 after K01. K03 after K02 and I03-A. PERF-01 after setup. I02-B when Laptop 1 returns F04 and F05 |
+| **3** | K04, K05, I01-B, I04-PREP, J02 | Laptop 1 opens each one in `docs/TASK_REGISTER.md` |
+
+Run as many wave 1 tasks together as memory allows. Hand over I03-A first because Laptop 1's G01 waits for it.
+
+Effort is agent time for writing plus focused tests: S = 3-5 min, M = 8-15 min, L = 20-35 min. It excludes defect rounds
+and downloads.
 
 ### L2-SETUP · P1 · M plus downloads
 1. Complete section 5. Record versions, memory, disk and results.
 2. Run the K and I unit test files once as a starting point. Expected failures stay expected.
 3. Commit the updated handover file and push. This also proves branch access.
 
-### K01 · Onboarding screens and drafts · P1 · M · needs setup
+### K01 · Onboarding screens and drafts · P1 · M · wave 1
 1. Check existing K-1 and K-2 behaviour before changing anything.
 2. Create and reopen a local draft, required inputs, safe cancel, conflict when two people edit.
 3. Refuse edits by users without the right role, on the API as well as the screen.
 4. Remove the outdated "There is no endpoint" texts in `web/lib/onboarding.ts` (decision D-031).
 - **Accept:** T-K01, stage K test T-K-09, existing K-1 and K-2 tests, `stage-k-onboarding-forms.spec.ts` cases that apply.
 
-### K02 · Target, branch, backend and stack mapping · P1 · L · needs K01
+### K02 · Target, branch, backend and stack mapping · P1 · L · wave 2, needs K01
 1. A target's environment must match its AWS account's environment. A mismatch is refused with 400, naming the field
    `environment`, with no row and no audit entry (D-031).
 2. Add read-only `GET /api/v1/projects/{slug}/stacks` for project members, limited to that project (D-031).
 3. Forms for target, branch, backend and stack. Handle missing pairs, duplicate keys, wrong target and a dependency cycle.
 - **Accept:** T-K02, stage K tests T-K-04, 05, 06 (database), `test_target_stack_admin.py`.
 
-### K03 · Connection references and simulated tests · P2 · L · needs K02, I03
+### K03 · Connection references and simulated tests · P2 · L · wave 2, needs K02, I03-A · flag `connection_tests`
 1. References for Git, AWS, workflow and MCP. Store a reference name, never a value.
 2. Refuse raw credentials and references of another project.
 3. Simulated connection test with "unavailable" status and an audited retry. No outside call.
 - **Accept:** T-K03, with a test that proves zero outside calls.
 
-### K04 · Project activation · P2 · M · needs K03
+### K04 · Project activation · P2 · M · wave 3, needs K03 · flag `project_activation`
 1. Activation only with verified mappings and the right role. Preview the routing.
 2. Two clients with the same display name never share configuration. A fixture can never activate a live target.
 - **Accept:** T-K04, tenant isolation tests.
 
-### K05 · Edit, disconnect and recovery · P2 · L · needs K04
+### K05 · Edit, disconnect and recovery · P2 · L · wave 3, needs K04
 1. Stale save, lost connection, removed permission, reconnect, undo of unsaved input.
 2. The complete onboarding path works end to end locally, by keyboard, at 1280 px.
 - **Accept:** T-K05, `stage-k-security.spec.ts`, accessibility check.
 
-### I01 · Runtime hardening · P1 · L · needs setup
+### I01-A · Python lock and images · P1 · M · wave 1
+1. `api/requirements.lock` with exact versions and hashes. The image installs from it. Do not change any version.
+2. Prove images are pinned by digest, run as a non-root user, and pass their health checks.
+- **Accept:** T-SI-16, T-SI-18 and the matching parts of T-I01.
+
+### I01-B · Browser security header · P1 · M · wave 3
 1. Content-Security-Policy with `frame-ancestors` on every web response. Pages use inline styles and Next.js needs a nonce
    plan, so design it first. `unsafe-eval` is not allowed in the production build. Keep live updates and all forms working.
-2. `api/requirements.lock` with exact versions and hashes. The image installs from it. Do not change any version.
-3. Prove images are pinned by digest, run as a non-root user, and pass their health checks.
-- **Accept:** T-I01, T-SI-15, T-SI-16, T-SI-18, `security-headers.spec.ts`, and a desktop smoke run with no CSP error in the
+- **Accept:** T-SI-15, the rest of T-I01, `security-headers.spec.ts`, and a desktop smoke run with no CSP error in the
   browser console.
 
-### I03 · Secrets, rotation and redaction · P1, hand over first · L · needs setup
-1. Write-only secret input: limit 64 KB, returns only a fingerprint, never the value.
+### I03-A · Secrets, rotation module and redaction · P1, hand over first · L · wave 1
+1. Write-only secret input behind `secret_input`: limit 64 KB, returns only a fingerprint, never the value.
 2. A secrets provider with a stub client only. A revoked reference is refused.
-3. A leak scanner for logs, events and workspaces. Old MCP tokens and agent sessions are refused after rotation.
-4. Real-looking secrets are blocked. Normal token counts and lifetimes stay valid.
+3. A leak scanner for logs, events and workspaces.
+4. The rotation module of contract C3: an old token and old agent sessions are refused. Laptop 1 connects it to the live
+   MCP server, so do not claim live rotation.
+5. Real-looking secrets are blocked. Normal token counts and lifetimes stay valid.
 - **Accept:** T-I03, T-SI-12, 13, 14, 21, `secrets-no-echo.spec.ts`.
 
-### I02 · Database roles and two-process safety · P1 · L · needs setup; start after I03
+### I02-A · Database role, TLS and migration checks · P1 · M · wave 1
+1. The API refuses to start with an owner role. Outside local development it refuses a database connection without verified
+   TLS. The local stack must keep starting normally.
+2. Migration up, down and up again with the migration role only. Local restore check with row counts.
+3. Record a reasoned row-level-security recommendation for Laptop 1 in the handover.
+- **Accept:** T-SI-05 to 08 and the matching parts of T-I02. T-SI-09 needs a real managed database and stays pending.
+
+### I02-B · Two-process safety · P1 · L · wave 2, after Laptop 1 returns F04 and F05
 1. Two processes: one winner per claim, a clone is never deleted by another process, one recovery per expired lease, one
    run per schedule slot. Use real PostgreSQL and real processes.
-2. The API refuses to start with an owner role. Outside local development it refuses a database connection without verified
-   TLS.
-3. Migration up, down and up again with the migration role only. Local restore check with row counts.
-4. Record a reasoned row-level-security recommendation for Laptop 1 in the handover.
-- **Accept:** T-I02, T-SI-01 to 08. T-SI-09 needs a real managed database and stays pending. Keep T-SI-10 and 11 passing.
+- **Accept:** T-SI-01 to 04 and the rest of T-I02.
 
-### PERF-01 · Performance scripts · P2 · M · any free lane after K02
+### PERF-01 · Performance scripts · P2 · M · wave 2, any free lane
 1. Scripts for response time, concurrent use (requests, claims, live updates) and memory, CPU and connection use, using
    packages already pinned.
 2. Prove the scripts work with one short run. The real measurement runs on Laptop 1 before release, so report no
    performance result as final.
 - **Accept:** repeatable, runs only against 127.0.0.1, cleans up its own data.
 
-### I04-PREP · Local security review · P2 · M · needs I01, I02, I03
-1. Guardrail check: no message queue, cache, search service or second AI provider in the repository.
-2. A written review of boundaries, mounts and refused paths, with open findings.
-- **Accept:** T-SI-20. T-SI-22 and T-SI-23 need a genuine independent sign-off. Do not write one.
+### GRD-1 · Component guardrail · P2 · S · wave 1
+1. A check that finds any message queue, cache, search service or second AI provider in the repository.
+- **Accept:** T-SI-20, with a test that also detects a planted example.
 
-### J02 · Second client, simulated sign-in, offboarding · P3 · L · **wait for Laptop 1's release note**
+### I04-PREP · Local security review · P2 · M · wave 3, needs all I parts
+1. A written review of boundaries, mounts and refused paths, with open findings.
+- **Accept:** review complete. T-SI-22 and T-SI-23 need a genuine independent sign-off. Do not write one.
+
+### J02 · Second client, simulated sign-in, offboarding · P3 · L · wave 3 · flags `oidc_sign_in`, `client_lifecycle`
 1. Fake identity provider: wrong audience or expired token gives 401, provider down refuses admin routes, group mapping.
 2. Second client with separate references, state keys and audit. Offboarding removes access on the next request.
 3. Managed database rules, no database credential in audit output.
@@ -348,8 +406,37 @@ For every task, in this order:
 4. **Independent QA.** A different agent, who wrote none of it, runs functional and API tests, database and migration
    checks, and security and regression tests on the exact commit. A browser tester runs the matching desktop specs.
 5. **Defects.** Return to the developer with steps to reproduce. QA repeats the failed and affected checks.
-6. **Clear and share.** QA gives PASS on the commit. The Lead reviews the diff, updates the handover file, commits and
+6. **Complete local Docker check.** Required before every handover, see below.
+7. **Clear and share.** QA gives PASS on the commit. The Lead reviews the diff, updates the handover file, commits and
    pushes. Start the next assigned task immediately.
+
+### Complete local Docker check
+
+A tester who wrote none of the code runs it on the clean, committed SHA. Use the normal ports, so stop the other stacks first.
+
+```powershell
+git status --short                                    # must be empty
+$check = "sbe-l2-" + (git rev-parse --short HEAD)
+docker compose stop; docker compose -p sbe-e2e stop
+Remove-Item Env:SBE_FEATURE_FLAGS -ErrorAction SilentlyContinue
+docker compose -p $check up -d --build                # fresh database, all images built from this commit
+docker compose -p $check ps -a                        # db, api, web healthy; validator up; migrate exited 0
+docker compose -p $check run --rm migrate alembic current        # one (head)
+docker compose -p $check restart api web              # healthy again, data still there
+```
+
+| Check | Expected |
+|---|---|
+| Fresh start and restart | All services healthy, one migration head |
+| New migration | Works on the fresh database and on your existing one; down and up again |
+| API and database tests of the task and its neighbours, in the container | 0 failed, 0 unexpected skips |
+| Security tests that match the change | 0 failed |
+| Desktop browser tests of the task on images built from this commit | 0 failed, 0 fixme |
+| Feature flag, if any | Tested off and on |
+| Logs of `api`, `web` and `migrate` | No unexpected error, no secret |
+
+Afterwards run `docker compose -p $check stop`. Keep its volume. If the code changes, repeat the affected checks on the new
+commit. The full API and desktop suites stay on Laptop 1.
 
 Rules:
 - Remove an xfail marker only when the unchanged assertion passes. Never weaken, delete or skip a test to get a pass.
@@ -370,20 +457,20 @@ Rules:
 
 ## 11. Handover
 
-1. QA has given PASS on a commit.
+1. QA has given PASS on a commit and the complete local Docker check passed on it.
 2. Fill in the evidence block in `docs/handoff/LAPTOP_2_HANDOVER.md` and update the task table there.
 3. Commit, push, and check that the remote SHA equals your local SHA.
 4. Tell the user: **"Laptop 2 pushed <TASK ID>, commit <SHA>, ready for Laptop 1."** The user tells Laptop 1.
 5. Continue with the next task. Do not wait.
 
-Laptop 1 then fetches, reviews the change and evidence, runs integration tests, fixes defects, merges into `main` and
-returns the integrated code.
+Laptop 1 then fetches, reviews the change and evidence, runs integration tests, fixes defects, merges into `dev` and
+returns the integrated code. Laptop 1 later promotes `dev` to `staging`, `uat` and `main`.
 
 ## 12. Task register
 
 | Pending | Active | Completed |
 |---|---|---|
-| L2-SETUP, K01, I03, I01, K02, I02, K03, K04, K05, PERF-01, I04-PREP, J02 (locked) | none | none |
+| L2-SETUP. Wave 1: K01, I03-A, I02-A, I01-A, GRD-1. Wave 2: K02, K03, PERF-01, I02-B. Wave 3 (closed): K04, K05, I01-B, I04-PREP, J02 | none | none |
 
 This is the starting position. Live state is in `docs/handoff/LAPTOP_2_HANDOVER.md` (yours) and
 `docs/TASK_REGISTER.md` (Laptop 1).
@@ -406,13 +493,17 @@ These files are the full instructions. No earlier chat is needed.
 Then work without stopping:
 1. Confirm the branch is parallel-development, the tree is clean and commit 98e85f1 is an ancestor of HEAD.
 2. Check the hardware and free memory, choose the agent limit from section 3, and complete task L2-SETUP.
-3. Start K01, I03 and I01 in parallel if memory allows. Use the l2-* agents. One writer per file.
+3. Start the wave 1 tasks in parallel as memory allows: I03-A, K01, I02-A, I01-A, GRD-1. Use the l2-* agents. One writer
+   per file. Start a wave 2 or 3 task only when its condition in section 8 is met.
 4. For each task: read, build, self-test, independent QA by a different agent, desktop browser test, database and
-   security checks, fix, QA PASS, commit, push to parallel-development, update the handover file.
+   security checks, fix, commit, complete local Docker check from section 9, QA PASS, update the handover file, push to
+   parallel-development.
 5. After each push tell me the task ID and commit SHA so I can inform Laptop 1. Then start the next task at once.
 
-Limits: never push to main, never force push, rebase shared commits, reset or delete volumes. Edit only the authorized
-files in section 7. No real AWS, GitHub deployment, identity provider or client access; label simulated results. Never
+Unfinished or dependency-sensitive features stay behind their feature flag, off by default. Use the contracts in section 7.
+
+Limits: never push to dev, staging, uat or main, never force push, rebase shared commits, reset or delete volumes. Edit
+only the authorized files in section 7. No real AWS, GitHub deployment, identity provider or client access; label simulated results. Never
 write or print a secret. Never edit Terraform files. Never weaken or skip a test. Report NOT RUN honestly.
 
 Make routine technical and staffing decisions yourself. For a restricted file, new dependency or scope change, record a

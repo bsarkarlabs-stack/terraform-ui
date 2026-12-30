@@ -1,12 +1,15 @@
 # Current status
 
-**Updated 2026-12-30 14:45 (Laptop 1). This block replaces older statements below about held work, uncommitted work and main-only.**
+**Updated 2026-12-30 14:55 (Laptop 1).**
 
-- Baseline committed on local `main`: `98e85f1`, work in progress, not accepted, no full regression on it. `origin/main` is still `9d6be53`.
-- Two-laptop model: D-028 to D-033. Work split: `docs/TASK_REGISTER.md`. Tests: `docs/TESTING_BACKLOG.md`. Laptop 2: `docs/LAPTOP_2_DEVELOPMENT_PLAN.md`.
-- `parallel-development` is **not pushed**: GitHub branch rules, webhooks and connected apps could not be viewed from this laptop.
-- Active: E.20 (Tanvi), C02 (Neha), F04 with E.17 and F.10 (Kabir), real validator proofs (Omkar). Ritu 14:40 on 10 rewritten tests: 46 passed, 6 xfailed. T1-05 and T1-07 PASS; F04 and the validator group FAIL because three tests do not prove their behaviour.
-- C-F accepted: 0/19.
+- Laptop 1 works on `dev`. Promotion: `dev` -> `staging` -> `uat` -> `main` (D-036). `origin/main` is still `9d6be53`.
+- C-F baseline `98e85f1`: work in progress, not accepted, no full regression on it. C-F accepted: **0/19**.
+- Work split after dependency analysis (D-034): `docs/DEPENDENCY_ANALYSIS.md`, `docs/TASK_REGISTER.md`. Tests: `docs/TESTING_BACKLOG.md`.
+- Feature flags are built and off by default (D-035). Independent QA open.
+- Nothing is pushed: GitHub branch rules, webhooks and connected apps could not be viewed from this laptop (D-033).
+- Active: E.20 (Tanvi), C02 follow-up (Neha), F04 with E.17 and F.10 (Kabir), D04 (Ananya), C02 test tools (Priya), real validator proofs (Omkar).
+- Ritu 14:40 on 10 rewritten tests: 46 passed, 6 xfailed. T1-05 and T1-07 PASS; F04 and the validator group FAIL because three tests do not prove their behaviour.
+- Naina 14:45: NOT ALIGNED (shared files, missing rows, outdated records). Corrected at 14:55; closure is checked at the next review.
 
 ## Earlier record, 14:27
 
@@ -20,13 +23,7 @@ Cand5 freeze: TEMP `sbe-cand5-full` 12:24. Isolated full API suite 12:24–12:32
 
 Ritu 14:13 full `--project=desktop` on sbe-e2e as `e2e-admin`: **76 collected, 48 passed, 5 failed, 23 skipped**, exit 1 (13:31 was 41/12/23). **FAIL.** T-C8 x1 and T-C9 x3 failed on identity; they passed 13:59 and 14:03 in separate runs, which does not repair this run. T-C10 failed on API restart; not reproduced in 3 runs, likely laptop standby, not proven. Ritu 14:26, after two harness fixes: T-C10 **3 passed**; T-C15 e2e **2 passed** (simulated MCP client); targeted runs on the working tree, not acceptance. C03 open. Fixme and skips are not a pass. Naina 14:22: NOT ALIGNED. Accepted remains 0/19. Push not done.
 
-This laptop stays testing-only. Deployment/publish held: G01–G04, H01–H03, Z03, real apply. Aborted independent QA (Aman T1, Zoya T-F04, Meera F rewrites) is not a PASS and is not re-dispatched unless the user asks. New freeze required after writer returns.
-
-C-F accepted: **0/19**. All C-F product work remains uncommitted on the working tree. WIP backup `wip/cf-handover-20261230` = 828cebd is unaccepted and is not delivery (D-016: main only).
-
-Directive this session: testing and bug fixing only. No new feature development (C02, D04, E02, G-K held).
-
-Old assignment table removed (stale). Assignments and state: docs/LEDGER_CF.md.
+The testing-only hold, the uncommitted state and the main-only rule recorded here ended at 14:36 (D-028, D-029, D-036).
 
 ## C-F status
 See docs/LEDGER_CF.md (the only current record). `docs/verdicts.tsv` still holds earlier T-F02/F03/F05 FAIL rows until a frozen independent PASS is recorded.

@@ -1,5 +1,7 @@
 # Delivery plan · autonomous local completion
 
+> Two laptops work in parallel ([task register](docs/TASK_REGISTER.md), [dependency analysis](docs/DEPENDENCY_ANALYSIS.md)). Code moves `dev` -> `staging` -> `uat` -> `main` ([gates](docs/runbooks/RELEASE.md)). "Publish" below means the last of these steps.
+
 **Goal.** Complete the application through K, test end to end with dummy external services, publish the exact passing platform revision to its verified default branch and verify a fresh checkout. No user decisions or external credentials are needed to exercise the local product.
 
 Use the [master plan](SBE_AI_Terraform_Platform_Architecture.md) as the product contract. The [task register](TASKS.md) controls execution. The [gap review](docs/GAP_REVIEW.md) identifies known risks. This plan supersedes any old staffing, session, branch and approval choreography.

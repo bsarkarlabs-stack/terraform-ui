@@ -11,10 +11,12 @@ is not deleted, weakened or counted as a pass, and its phase cannot be accepted 
 | Independent QA of the changed behaviour | When the writer finishes the task |
 | Security pack (below) | With every change that touches the area |
 | Workflow integration tests | During the phase that owns the workflow |
-| Full API suite and full desktop suite | At each milestone: C-F complete, each Laptop 2 integration into `main`, G-H complete, release |
-| Comprehensive security test | Stage I |
-| Complete product E2E | Once, after all approved phases |
-| Performance, load and resource use | Before release |
+| Full API suite and full desktop suite | Before each promotion `dev` -> `staging`, once per milestone: C-F, Laptop 2 integration, G-H, release |
+| Workflow integration with accepted flags on and off | Before `staging` -> `uat` |
+| Complete local Docker check on Laptop 2 | Before every handover |
+| Comprehensive security test | Stage I, and complete before `uat` -> `main` |
+| Complete product E2E | Once, after all approved phases, before `uat` -> `main` |
+| Performance, load and resource use | Before `uat` -> `main` |
 | Mobile | Excluded (D-026) |
 
 Unchanged tests are not repeated. A run is repeated only when its code, fixtures, image or environment changed, or when
@@ -56,17 +58,23 @@ Agent time to run or build the test. Run-only figures marked * are measured. S =
 | T-SI-01..08, T-I02 | Two-process safety, database roles, TLS, restore | P1 | I02 code | I | Laptop 2 task returned | L | Deferred to Laptop 2 | Behaviour does not exist |
 | T-SI-19 | Events held by a long transaction | P2 | event code | I | Laptop 1 change returned | S | Deferred | Behaviour does not exist |
 | T-SI-20 | No unapproved component | P2 | I04-PREP | I | Laptop 2 task returned | S | Deferred to Laptop 2 | Behaviour does not exist |
-| T-I04, comprehensive security test | Whole-platform security review | P1 | I01-I03, F02 | I | I integrated into `main` | L | Deferred | Needs all of Stage I |
+| T-I04, comprehensive security test | Whole-platform security review | P1 | I01-I03, F02 | I | I integrated into `dev` | L | Deferred | Needs all of Stage I |
 | G cases (41) and `request.completed` | Plan, approval, simulated apply | P1 | G code | G | Matching G task returned | L | Deferred | Phase not started. T5-01 must be rewritten to D-012 before use |
 | T-G01..T-G04, T-H01..T-H03, H-IMP (4) | Deployment controls and pilots | P1 | G, D05 | G, H | Task returned | L | Deferred | Phase not started |
 | T-J6-01, 02, T-J01 | Background executor | P2 | H, J01 | J | J01 returned | S | Deferred | Phase not started |
 | Other J cases (13), T-J02 | Second client, simulated sign-in, offboarding | P2 | K05, H, J02 | J | J02 returned | M | Deferred to Laptop 2 | Phase not started |
-| Full regression after integration | Laptop 2 work together with `main` | P1 | Laptop 2 handover | Integration | Each integration into `main` | 16 min* | Deferred | Milestone test |
+| Full regression after integration | Laptop 2 work together with `dev` | P1 | Laptop 2 handover | Integration | Next promotion to `staging` | 16 min* | Deferred | Milestone test |
 | PERF-1 page and API response time | Speed at normal use | P1 | PERF-01 scripts | Release | All phases integrated | M | Deferred | Results on unfinished code would not hold |
 | PERF-2 load | Concurrent requests, claims, live updates | P1 | PERF-01 scripts | Release | All phases integrated | M | Deferred | Same |
 | PERF-3 resource use | Memory, CPU, connections, growth over time | P1 | PERF-01 scripts | Release | All phases integrated | M | Deferred | Same |
 | T-Z01, T-Z02 with complete product E2E | Release verdict | P1 | every phase accepted | Release | All phases accepted | L | Deferred | Final test |
 | T-Z03, T-Z04 | Publication and fresh-checkout test | P1 | T-Z02, repository settings seen | Release | T-Z02 PASS | L | Deferred | Final step |
+| Feature flags | Off by default, refused when unknown or not accepted | P1 | none | Now | FLAG-1 QA | S | Writer tests done, QA queued | Not deferred |
+| Flagged features, on and off | Nothing leaks when off, everything works when on | P1 | matching feature | With each feature | Feature returned, and `staging` -> `uat` | S each | Deferred | Features not built |
+| T-C15 on the running stack | Simulated Cursor round trip | P1 | rebuilt `sbe-e2e` | C | C-F milestone | S | Targeted PASS 14:26 | Repeats on the C-F commit |
+| B.4 tool name, F.11, T-SI-10, T-SI-11, T-SI-17 | Tool name, moved base, audit protection, lock file | P1 | none | C-F verdicts | C-F milestone | S | Targeted PASS 14:19 | Repeats on the C-F commit |
+| `users.status` cases (2 skips) | Runtime role cannot change user status wrongly | P1 | a runtime path that updates it | B or K | B02 verdict: decide path or replace the case | S | Deferred, skipped today | No code path exists yet |
+| Windows path case (1 skip) | Mount comparison on Windows | P2 | Windows host run | R | R03 verdict | S | Deferred, skipped in the container | Needs a Windows host |
 | T-SI-22, T-SI-23 | Independent security sign-off | P1 | genuine reviewer | External | A real sign-off exists | - | External | Cannot be self-signed |
 | T-E-REAL-01..03, E11-1..4 | Real Cursor IDE run | P1 | real Cursor setup | External | Setup available | - | External | Only simulated Cursor here |
 | F5-3, real discovery, T5-10, T-SEC-G2, T-SI-09, real sign-in | Real AWS, GitHub and identity provider | P1 | authorized access | External | Access approved | - | External | No live service in this assignment |
