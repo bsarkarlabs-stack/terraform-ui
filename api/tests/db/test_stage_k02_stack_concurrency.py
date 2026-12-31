@@ -22,7 +22,8 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, func, select
 
-from app.db.schema import stack_dependencies, stacks
+from app.db.extensions import stack_dependencies
+from app.db.schema import stacks
 from tests.db.stage_b_support import make_project, make_user
 from tests.db.test_stage_c_api import _client
 from tests.db.test_target_stack_admin import _account, _source

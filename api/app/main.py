@@ -27,6 +27,7 @@ from app.routers import (
     me_api,
     owner_config_api,
     platform_api,
+    project_activation_api,
     project_admin_api,
     projects_api,
     requests_api,
@@ -173,6 +174,7 @@ def create_app(
     app.include_router(instance_types_api.router)
     app.include_router(agent_enrollments_api.router)
     app.include_router(features_api.router)
+    app.include_router(project_activation_api.router)
     for router in extensions.ROUTERS:
         app.include_router(router)
     mount_mcp(app, mcp, cfg.token)
