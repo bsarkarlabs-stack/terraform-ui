@@ -32,11 +32,16 @@ FEATURES: dict[str, Feature] = {
     "token_rotation": Feature("I03", "Rotation of the MCP token"),
     "connection_tests": Feature("K03", "Simulated connection tests"),
     "project_activation": Feature("K04", "Project activation"),
+    "ec2_pilot": Feature("H02", "Dedicated EC2 pilot eligibility (synthetic evidence only)"),
+    "subnet_pilot": Feature("H01", "Private subnet pilot plan"),
+    "validation_feedback": Feature("F06", "Validation feedback panel on the request page"),
+    "cursor_context_panel": Feature("E02", "Read-only Cursor-side context of a request"),
     "plan_and_approval": Feature("G02", "Saved plan and approval"),
     "simulated_apply": Feature("G03", "Simulated apply"),
     "background_runs": Feature("J01", "Background executor"),
     "oidc_sign_in": Feature("J02", "Company sign-in"),
     "client_lifecycle": Feature("J02", "Second client and offboarding"),
+    "agent_recovery": Feature("E04", "Recovery timeline after simulated agent loss (read only)"),
 }
 
 

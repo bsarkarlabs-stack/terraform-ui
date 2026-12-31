@@ -7,30 +7,35 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from datetime import timedelta
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import Engine
 
 from app.config import AppSettings, ConfigError
+from app.feature_flags import require_feature
 from app.db.engine import make_engine
 from app.mcp_server import build_mcp, mcp_lifespan, mount_mcp
 from app.routers import (
     agent_enrollments_api,
+    agents_api,
     catalog,
     events_api,
     extensions,
     features_api,
     instance_types_api,
     inventory_api,
+    mcp_context_api,
     me_api,
     owner_config_api,
     platform_api,
     project_activation_api,
     project_admin_api,
     projects_api,
+    projects_ec2_pilot_api,
     requests_api,
+    runs_api,
     subnets,
     validation_api,
 )
@@ -175,6 +180,14 @@ def create_app(
     app.include_router(agent_enrollments_api.router)
     app.include_router(features_api.router)
     app.include_router(project_activation_api.router)
+    # Each route of runs_api checks the simulated_apply flag itself (off answers 404).
+    app.include_router(runs_api.router)
+    # E04 recovery timeline: off by default (D-035). The flag check here is the whole gate.
+    app.include_router(agents_api.router, dependencies=[Depends(require_feature("agent_recovery"))])
+    # Cursor-side context of a request (E02). Off answers 404.
+    app.include_router(mcp_context_api.router, dependencies=[Depends(require_feature("cursor_context_panel"))])
+    # EC2 pilot eligibility (H02). Each route checks the ec2_pilot flag itself.
+    app.include_router(projects_ec2_pilot_api.router)
     for router in extensions.ROUTERS:
         app.include_router(router)
     mount_mcp(app, mcp, cfg.token)
