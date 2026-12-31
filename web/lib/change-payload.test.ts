@@ -206,3 +206,33 @@ describe("stackConflictMessage (one open request per stack)", () => {
     expect(stackConflictMessage(failureFor(409, null))).toBeNull();
   });
 });
+
+// D-041: a different actor gets the generic detail, with no request code, state, summary or origin.
+describe("stackConflictMessage for another actor's open request (D-041)", () => {
+  const GENERIC = "stack already has open request held by another actor";
+  const EXPECTED =
+    "This stack already has an open change request from someone else in this project. Finish or reject it before you send another change to this stack.";
+
+  it("gives the fixed other-actor text, with no req- code", () => {
+    const message = stackConflictMessage(failureFor(409, { detail: GENERIC }));
+    expect(message).toBe(EXPECTED);
+    expect(message).not.toMatch(/req-/);
+  });
+
+  it("is exact, so a longer or prefixed detail is not taken for the other-actor text", () => {
+    expect(stackConflictMessage(failureFor(409, { detail: `${GENERIC} req-fbc181ae` }))).toBeNull();
+    expect(stackConflictMessage(failureFor(409, { detail: `${GENERIC}.` }))).toBeNull();
+    expect(stackConflictMessage(failureFor(409, { detail: GENERIC.toUpperCase() }))).toBeNull();
+  });
+
+  it("is not given for a 400 with the same detail", () => {
+    expect(stackConflictMessage(failureFor(400, { detail: GENERIC }))).toBeNull();
+  });
+
+  it("keeps the same-actor branch unchanged", () => {
+    const message = stackConflictMessage(failureFor(409, { detail: "stack already has open request req-fbc181ae" }));
+    expect(message).toBe(
+      "This stack already has an open change request (req-fbc181ae). Finish or reject it before you send another change to this stack.",
+    );
+  });
+});

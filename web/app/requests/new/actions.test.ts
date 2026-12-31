@@ -206,6 +206,32 @@ describe("submitChange refusals (C01)", () => {
     expect(result.ok === false && result.fields).toEqual({});
   });
 
+  // D-041: a different actor's open request gets the generic detail. The form shows no request code.
+  it("says a stack is held by someone else, with no request code, and marks no inventory field (D-041)", async () => {
+    answer(409, { detail: "stack already has open request held by another actor" });
+    const result = await submitChange({
+      ...input,
+      operation: "modify",
+      existingItemId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+      resourceReference: "aws_instance.web",
+    });
+    expect(result).toEqual({
+      ok: false,
+      message:
+        "This stack already has an open change request from someone else in this project. Finish or reject it before you send another change to this stack.",
+      fields: {},
+    });
+    expect(result.ok === false && result.message).not.toMatch(/req-|already open for this target/);
+  });
+
+  it("keeps the generic already-open text for an unrelated 409 detail", async () => {
+    answer(409, { detail: "some unrelated conflict" });
+    const result = await submitChange(input);
+    expect(result.ok === false && result.message).toBe(
+      "This change is already open for this target, or this attempt was sent with different values. Change the values, or start again.",
+    );
+  });
+
   it("shows a stale inventory source on a modify", async () => {
     const detail = "the latest source read no longer saw this resource; refresh discovery";
     answer(409, { detail });
