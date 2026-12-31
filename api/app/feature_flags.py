@@ -42,6 +42,7 @@ FEATURES: dict[str, Feature] = {
     "oidc_sign_in": Feature("J02", "Company sign-in"),
     "client_lifecycle": Feature("J02", "Second client and offboarding"),
     "agent_recovery": Feature("E04", "Recovery timeline after simulated agent loss (read only)"),
+    "onboarding_edit": Feature("K05", "Onboarding edit and disconnect"),
 }
 
 
