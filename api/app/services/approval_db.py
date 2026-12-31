@@ -47,6 +47,7 @@ class GateEvidence:
     request_id: str
     plan_digest: str
     approver: str  # the approver's user id, the value the requester is compared with
+    approval_id: str  # the approvals row this evidence came from; simulated apply records it as the one use
 
 
 @dataclass(frozen=True)
@@ -264,4 +265,9 @@ class DbApprovalGate:
             used = conn.execute(select(simulated_runs.c.id).where(simulated_runs.c.approval_id == approval.id)).first()
             if used is not None:
                 return None
-        return GateEvidence(request_id=request_id, plan_digest=plan_digest, approver=str(approval.approver_user_id))
+        return GateEvidence(
+            request_id=request_id,
+            plan_digest=plan_digest,
+            approver=str(approval.approver_user_id),
+            approval_id=str(approval.id),
+        )
