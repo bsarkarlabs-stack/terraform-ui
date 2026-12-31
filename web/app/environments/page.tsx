@@ -1,6 +1,7 @@
 import { Streamed } from "@/components/Streamed";
 import { UnknownOrForbidden } from "@/components/ApiStates";
 import { EnvironmentTargetForm, StackForm } from "@/components/TargetForms";
+import { OnboardingMapping } from "@/components/onboarding-mapping/OnboardingMapping";
 import { EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
 import { getConnections } from "@/lib/api/audit-and-connections";
 import { listTargets } from "@/lib/api/projects";
@@ -105,6 +106,14 @@ async function EnvironmentsContent({ searchParams }: { searchParams: SearchParam
             </tbody>
           </table>
         </TableWrap>
+      )}
+
+      {canManage && connections?.ok && (
+        <OnboardingMapping
+          targets={targets.data}
+          accounts={connections.data.aws_accounts}
+          stacks={stacks.ok ? stacks.data : []}
+        />
       )}
 
       {canManage && connections && (
