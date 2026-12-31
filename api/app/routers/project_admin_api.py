@@ -685,6 +685,9 @@ def add_stack(
         raise HTTPException(status_code=400, detail={"field": exc.field, "reason": exc.reason}) from exc
     try:
         with engine.begin() as conn:
+            # Serialize stack creation per project: the dependency edges are read and the cycle check runs under
+            # the same project lock as the insert, so two concurrent requests cannot both pass and form a loop.
+            _lock_project(conn, ctx.project_id)
             target_id = conn.execute(
                 select(targets.c.id).where(
                     targets.c.project_id == ctx.project_id,
