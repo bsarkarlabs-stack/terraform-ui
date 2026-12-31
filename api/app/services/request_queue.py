@@ -127,6 +127,7 @@ class RequestQueue:
         heartbeat_timeout: timedelta = timedelta(seconds=120),
         stack_dir: str = ".",
         validation_min_interval: timedelta | None = None,
+        project_enabled: Callable[[str], bool] | None = None,
     ) -> None:
         self._store = store
         # The persistent store always counts runs in the database, so a restart cannot reset the retry limit.
@@ -140,6 +141,8 @@ class RequestQueue:
         )
         self._workspaces = workspaces
         self._projects = allowed_projects
+        # Per-project MCP switch from the database (migration 0031). Checked on every call, never cached.
+        self._project_enabled = project_enabled
         self._ttl = lease_ttl
         self._clock = clock
         self._max_attempts = max_attempts
@@ -157,7 +160,9 @@ class RequestQueue:
     # --- reads -------------------------------------------------------------
 
     def allows_project(self, project_slug: str) -> bool:
-        return project_slug in self._projects
+        if project_slug in self._projects:
+            return True
+        return bool(self._project_enabled and self._project_enabled(project_slug))
 
     def ensure_in_scope(self, request_id: str) -> None:
         """Raises ScopeError for a request outside this agent's projects or an unknown id (same message)."""
@@ -441,7 +446,7 @@ class RequestQueue:
 
     def _scoped(self, request_id: str) -> RequestRecord:
         record = self._store.get(request_id)
-        if record is None or record.project_id not in self._projects:
+        if record is None or not self.allows_project(record.project_id):
             raise ScopeError(NOT_IN_SCOPE)
         return record
 

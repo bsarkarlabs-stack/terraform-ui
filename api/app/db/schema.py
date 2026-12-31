@@ -130,6 +130,7 @@ projects = Table(
     Column("description", _str(500), nullable=False, server_default=""),
     Column("policy_label", _str(64), nullable=False, server_default="standard"),
     Column("status", _str(16), nullable=False, server_default="active"),
+    Column("mcp_enabled", Boolean, nullable=False, server_default=text("false")),
     _created(),
     Column("updated_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
     _in("projects", "status", ("active", "archived")),

@@ -81,7 +81,7 @@ services:
       SBE_FEATURE_FLAGS: ${SBE_FEATURE_FLAGS:-}
       # MCP test loop (local only). The token comes from .env; unset means every MCP call is 401.
       SBE_MCP_TOKEN: ${SBE_MCP_TOKEN:-}
-      SBE_MCP_PROJECTS: proj-demo
+      SBE_MCP_PROJECTS: ${SBE_MCP_PROJECTS:-}
       SBE_WORK_DIR: /var/lib/sbe/work
       SBE_SOURCE_REPO: /srv/source
     volumes:
@@ -128,6 +128,8 @@ services:
     environment:
       # Server-side only: pages read the API over the compose network.
       API_BASE_URL: http://api:8000
+      # Address of this installation's MCP endpoint, shown in Connect Cursor. Set it to the address Cursor can reach.
+      SBE_MCP_PUBLIC_URL: ${SBE_MCP_PUBLIC_URL:-http://127.0.0.1:8000/mcp/}
     # Waits for the API health check (api/Dockerfile), so the first page load does not hit a cold API.
     depends_on:
       api:

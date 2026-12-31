@@ -14,8 +14,8 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import Engine
 
 from app.config import AppSettings, ConfigError
-from app.feature_flags import require_feature
 from app.db.engine import make_engine
+from app.feature_flags import require_feature
 from app.mcp_server import build_mcp, mcp_lifespan, mount_mcp
 from app.routers import (
     agent_enrollments_api,
@@ -27,6 +27,7 @@ from app.routers import (
     features_api,
     instance_types_api,
     inventory_api,
+    mcp_access_api,
     mcp_context_api,
     me_api,
     owner_config_api,
@@ -44,6 +45,7 @@ from app.services.activity import ActivityLog
 from app.services.background_runs import recover_interrupted
 from app.services.inventory_scheduler import start_scheduler
 from app.services.lifecycle_store import ValidationPipeline
+from app.services.mcp_access import mcp_project_enabled
 from app.services.request_queue import RequestQueue
 from app.services.workspace import Workspaces
 from app.services.workspace_binding import database_resolver
@@ -112,6 +114,10 @@ def create_app(
         source_env = {"APP_ENV": os.environ.get("APP_ENV", ""), "SBE_SOURCE_REPO": cfg.source_repo or ""}
         resolver = database_resolver(engine, source_env)
     workspaces = Workspaces(cfg.work_dir, cfg.source_repo, resolver)
+    # Per-project MCP switch (0031): a project admin turns it on in the dashboard.
+    # SBE_MCP_PROJECTS stays an optional extra list.
+    durable = engine is not None and isinstance(chosen, PostgresRequestStore)
+    mcp_enabled = mcp_project_enabled(engine) if durable and engine is not None else None
     queue = RequestQueue(
         store=chosen,
         workspaces=workspaces,
@@ -119,6 +125,7 @@ def create_app(
         lease_ttl=cfg.lease_ttl,
         max_attempts=base.max_attempts,
         heartbeat_timeout=base.heartbeat_timeout,
+        project_enabled=mcp_enabled,
     )
     # Cursor-origin requests and project context need the database. Without it they are refused, not faked.
     # Stage F: a stored submit is validated and, on a pass, committed to the local req/<code> branch.
@@ -183,6 +190,7 @@ def create_app(
     app.include_router(inventory_api.router)
     app.include_router(instance_types_api.router)
     app.include_router(agent_enrollments_api.router)
+    app.include_router(mcp_access_api.router)
     app.include_router(features_api.router)
     app.include_router(project_activation_api.router)
     # Each route of runs_api checks the simulated_apply flag itself (off answers 404).

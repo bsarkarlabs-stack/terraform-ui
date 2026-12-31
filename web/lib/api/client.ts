@@ -23,7 +23,7 @@ export type ApiFailure =
 
 export type ApiResult<T> = { ok: true; data: T } | ({ ok: false } & ApiFailure);
 
-type Method = "GET" | "POST" | "PATCH" | "DELETE";
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 type RequestOptions = {
   body?: unknown;
@@ -199,6 +199,10 @@ export function apiPost<T>(path: string, body: unknown, headers?: Record<string,
 
 export function apiPatch<T>(path: string, body: unknown): Promise<ApiResult<T>> {
   return apiCall<T>("PATCH", path, { body });
+}
+
+export function apiPut<T>(path: string, body: unknown): Promise<ApiResult<T>> {
+  return apiCall<T>("PUT", path, { body });
 }
 
 // Path segments come from user input or from the URL. A value that could walk out of its prefix is refused:

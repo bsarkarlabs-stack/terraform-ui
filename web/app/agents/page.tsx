@@ -5,6 +5,9 @@ import { EmptyState, ErrorState, PageHeader } from "@/components/ui";
 import { listAgents } from "@/lib/api/audit-and-connections";
 import { DEFAULT_PAGE_SIZE, parsePage } from "@/lib/agent-sessions";
 import { resolveProject } from "@/lib/project-session";
+import { getMcpAccess } from "@/lib/api/mcp-access";
+import { featureEnabled } from "@/lib/features";
+import { ConnectCursorPanel } from "@/components/connect-cursor/ConnectCursorPanel";
 
 type SearchParams = Promise<{ project?: string; page?: string }>;
 
@@ -33,9 +36,14 @@ async function AgentsContent({ searchParams }: { searchParams: SearchParams }) {
     return <ErrorState title="Agents could not be loaded. Try again in a moment." />;
   }
 
+  // Connect Cursor (flag cursor_context_panel). Only a project admin gets the access status; others see the list only.
+  const connect = (await featureEnabled("cursor_context_panel")) ? await getMcpAccess(slug) : null;
+  const mcpUrl = process.env.SBE_MCP_PUBLIC_URL ?? "http://127.0.0.1:8000/mcp/";
+
   return (
     <>
       <PageHeader title="Agents" subtitle="Cursor agents that work on this project's requests. Each status is shown as it is." />
+      {connect && connect.ok ? <ConnectCursorPanel slug={slug} initial={connect.data} mcpUrl={mcpUrl} /> : null}
       <AgentListView projectSlug={slug} agents={live.data.items} total={live.data.total} page={requested} />
     </>
   );

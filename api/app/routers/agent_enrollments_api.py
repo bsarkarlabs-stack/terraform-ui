@@ -14,9 +14,11 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 
 from app.auth.identity import runtime_engine
 from app.auth.rbac import ProjectContext, require_project
+from app.db.schema import projects
 from app.routers.project_admin_api import _refuse_reference  # the shared reference refusal (labels and reasons)
 from app.services.agent_enrollment import create_enrollment, revoke_session
 
@@ -47,6 +49,9 @@ def create_agent_enrollment(
 ) -> EnrollmentOut:
     engine = runtime_engine(request)
     with engine.begin() as conn:
+        enabled = conn.execute(select(projects.c.mcp_enabled).where(projects.c.id == ctx.project_id)).scalar_one()
+        if not enabled:
+            raise HTTPException(status_code=409, detail="Turn on MCP access for this project before creating a code.")
         created = create_enrollment(
             conn,
             project_id=ctx.project_id,
