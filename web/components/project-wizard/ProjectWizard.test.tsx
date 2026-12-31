@@ -54,3 +54,26 @@ describe("ProjectWizard (first step, no draft)", () => {
     expect(html).toContain("Check draft");
   });
 });
+
+describe("ProjectWizard (step 5, terraform folder)", () => {
+  const draft = {
+    id: "00000000-0000-4000-8000-000000000001",
+    name: "",
+    step: 5,
+    status: "draft",
+    project_slug: null,
+    payload: {},
+    updated_at: "2027-01-01T00:00:00Z",
+  };
+  const html = renderToStaticMarkup(<ProjectWizard draft={draft} meta={META} canCreate={false} />);
+
+  it("marks the terraform and modules folders as optional, with no asterisk", () => {
+    expect(html).toContain("Terraform folder (Optional)");
+    expect(html).toContain("Modules folder (Optional)");
+    expect(html).not.toContain("*");
+  });
+
+  it("does not claim that stack folders are scanned in this step", () => {
+    expect(html).toContain("does not scan the repository");
+  });
+});

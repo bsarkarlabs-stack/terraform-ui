@@ -180,3 +180,22 @@ def test_wizard_meta_follows_the_configured_mandatory_tags(monkeypatch):
     assert meta["fixed_values"]["Environment"] == ["dev", "uat", "staging", "production"]
     assert [s["step"] for s in meta["steps"]] == list(range(1, 10))
     assert {s["step"] for s in meta["steps"] if s["validated"]} == {1, 2, 5}
+
+
+def test_secret_shaped_text_is_found_in_any_saved_step_and_never_echoed() -> None:
+    # Steps that only store answers are checked on save too. The reported path names the field, not the value.
+    payload = _valid()
+    payload["cloud"] = {"account_label": "password=wizard-test-123"}
+    payload["team"] = {"admins": ["alice", "ghp_" + "a" * 24]}
+    found = wiz.refused_text_path(payload)
+    assert found in {"cloud.account_label", "team.admins.1"}
+    assert "wizard-test-123" not in str(found)
+
+
+def test_ordinary_saved_text_is_not_refused() -> None:
+    payload = _valid()
+    payload["cloud"] = {"account_label": "Sandbox account", "region": "us-east-1"}
+    payload["environments"] = ["dev", "uat", "production"]
+    payload["team"] = {"admins": ["platform-lead", "ledger-owner"]}
+    assert wiz.refused_text_path(payload) is None
+    assert wiz.refused_text_path({}) is None

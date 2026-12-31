@@ -1,6 +1,14 @@
 // Pure helpers for the wizard form. No I/O, so they are unit-tested directly. The API validates; these only shape input.
 import type { CustomTag, DraftPayload } from "@/lib/api/project-drafts";
 
+// The message for a 409 from creating a project. The API's slug text is matched here and never shown as it is.
+export const DRAFT_CREATED_MESSAGE = "This draft already created its project.";
+export const SLUG_TAKEN_MESSAGE = "Another project already uses this short name. Choose a different one.";
+
+export function createConflictMessage(detail: string | undefined): string {
+  return detail === "A project with this slug already exists." ? SLUG_TAKEN_MESSAGE : DRAFT_CREATED_MESSAGE;
+}
+
 // Parses a comma or newline separated answer into trimmed, non-empty items (environments, admins, branches).
 export function parseList(text: string): string[] {
   return text

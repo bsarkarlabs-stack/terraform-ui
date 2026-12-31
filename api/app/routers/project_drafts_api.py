@@ -17,16 +17,20 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 
 from app.auth.identity import Identity, current_identity, runtime_engine
-from app.db.schema import project_drafts
+from app.db.schema import project_drafts, projects
 from app.feature_flags import require_feature
 from app.routers.project_admin_api import _refuse_account_ids, create_project
 from app.services.project_wizard import (
     FIXED_VALUES,
     PROVIDER_HOSTS,
+    SLUG_RE,
+    SLUG_TAKEN_MESSAGE,
     STEP_TITLES,
     VALIDATED_STEPS,
+    Issue,
     blocking_issues,
     mandatory_tags,
+    refused_text_path,
     validate_draft,
 )
 
@@ -37,6 +41,9 @@ router = APIRouter(
 )
 
 MAX_PAYLOAD_BYTES = 64 * 1024
+# Fixed 409 texts. The web action matches them to its own wording; the text is never shown as it is.
+DRAFT_CREATED_DETAIL = "This draft already created its project."
+PROJECT_SLUG_TAKEN_DETAIL = "A project with this slug already exists."
 
 
 class _Strict(BaseModel):
@@ -84,6 +91,21 @@ def _check_size(payload: dict[str, Any]) -> None:
     if len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) > MAX_PAYLOAD_BYTES:
         raise HTTPException(status_code=413, detail="The draft is too large to save.")
     _refuse_account_ids(_Carrier(payload))
+    # Every saved text, including steps that are only stored, is checked for secret shapes. The value is not echoed.
+    path = refused_text_path(payload)
+    if path is not None:
+        raise HTTPException(
+            status_code=400,
+            detail={"field": f"payload.{path}", "reason": "This value looks like a secret and is not stored."},
+        )
+
+
+def _slug_in_use(conn: Any, payload: dict[str, Any]) -> bool:
+    project = payload.get("project")
+    slug = str(project.get("slug", "")).strip() if isinstance(project, dict) else ""
+    if SLUG_RE.fullmatch(slug) is None:
+        return False
+    return conn.execute(select(projects.c.id).where(projects.c.slug == slug)).first() is not None
 
 
 class _Carrier:
@@ -200,7 +222,7 @@ def save_draft(
     with runtime_engine(request).begin() as conn:
         row = _owned(conn, draft_id, identity)
         if row.status == "created":
-            raise HTTPException(status_code=409, detail="This draft already created its project.")
+            raise HTTPException(status_code=409, detail=DRAFT_CREATED_DETAIL)
         values: dict[str, Any] = {"payload": body.payload, "updated_at": datetime.now().astimezone()}
         if body.name is not None:
             values["name"] = body.name.strip()
@@ -220,10 +242,18 @@ def validate(
 ) -> ValidationOut:
     with runtime_engine(request).connect() as conn:
         row = _owned(conn, draft_id, identity)
-    report = validate_draft(row.payload or {})
-    ready = not blocking_issues(row.payload or {})
+        # A draft that already created its project keeps its slug, so only a draft still to create is checked.
+        slug_taken = row.status != "created" and _slug_in_use(conn, row.payload or {})
+    payload = row.payload or {}
+    report = validate_draft(payload)
+    issues = blocking_issues(payload)
+    if slug_taken:
+        taken = Issue("project.slug", SLUG_TAKEN_MESSAGE)
+        issues.append(taken)
+        report[1]["status"] = "invalid"
+        report[1]["issues"] = [*report[1]["issues"], taken.as_dict()]
     return ValidationOut(
-        ready=ready,
+        ready=not issues,
         steps={step: StepStatusOut(**data) for step, data in report.items()},
     )
 
@@ -239,7 +269,7 @@ def create(
     with runtime_engine(request).connect() as conn:
         row = _owned(conn, draft_id, identity)
     if row.status == "created":
-        raise HTTPException(status_code=409, detail="This draft already created its project.")
+        raise HTTPException(status_code=409, detail=DRAFT_CREATED_DETAIL)
     issues = blocking_issues(row.payload or {})
     if issues:
         raise HTTPException(
@@ -247,15 +277,21 @@ def create(
             detail={"ready": False, "issues": [issue.as_dict() for issue in issues]},
         )
     project = (row.payload or {}).get("project") or {}
-    created = create_project(
-        request=request,
-        raw={
-            "slug": str(project.get("slug", "")).strip(),
-            "name": str(project.get("name", "")).strip(),
-            "description": str(project.get("description", "")).strip(),
-        },
-        identity=identity,
-    )
+    try:
+        created = create_project(
+            request=request,
+            raw={
+                "slug": str(project.get("slug", "")).strip(),
+                "name": str(project.get("name", "")).strip(),
+                "description": str(project.get("description", "")).strip(),
+            },
+            identity=identity,
+        )
+    except HTTPException as exc:
+        # The shared route answers 409 for a taken slug. Only the draft's own refusal is worded for the draft.
+        if exc.status_code == 409:
+            raise HTTPException(status_code=409, detail=PROJECT_SLUG_TAKEN_DETAIL) from exc
+        raise
     with runtime_engine(request).begin() as conn:
         conn.execute(
             update(project_drafts)

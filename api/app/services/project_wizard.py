@@ -68,6 +68,8 @@ STEP_TITLES: dict[int, str] = {
 }
 # Steps with rules in this release. The others store answers only.
 VALIDATED_STEPS: tuple[int, ...] = (1, 2, 5)
+# Shown at check time when another project already uses the short name (the router looks the slug up).
+SLUG_TAKEN_MESSAGE = "Another project already uses this short name. Choose a different one."
 
 
 @dataclass(frozen=True)
@@ -235,3 +237,25 @@ def validate_draft(payload: dict[str, Any]) -> dict[int, dict[str, Any]]:
 def blocking_issues(payload: dict[str, Any]) -> list[Issue]:
     """The issues that stop project creation: every validated step, not the stored-only ones."""
     return validate_project(payload) + validate_git(payload) + validate_terraform(payload)
+
+
+def refused_text_path(value: Any, path: str = "") -> str | None:
+    """Where the first text value that looks like a secret sits (for example git.branches.0), or None.
+
+    Runs on every saved draft, so text in steps that are only stored is checked too. The value is never returned.
+    """
+    if isinstance(value, dict):
+        for key, item in value.items():
+            found = refused_text_path(item, f"{path}.{key}" if path else str(key))
+            if found is not None:
+                return found
+        return None
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            found = refused_text_path(item, f"{path}.{index}" if path else str(index))
+            if found is not None:
+                return found
+        return None
+    if isinstance(value, str) and contains_secret(value):
+        return path or "payload"
+    return None

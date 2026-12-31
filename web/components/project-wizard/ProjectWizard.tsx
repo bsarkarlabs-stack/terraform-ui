@@ -45,18 +45,14 @@ export function ProjectWizard({ draft, meta, canCreate }: Props) {
     }
     setId(result.id);
     setStep(nextStep);
-    if (!quiet) setMessage({ kind: "ok", text: "Draft saved." });
+    setMessage(quiet ? null : { kind: "ok", text: "Draft saved." });
     return true;
   }
 
+  // Moving between steps saves the draft first, so the work on a step is kept when the page is reloaded.
   async function goTo(target: number) {
     if (target < 1 || target > 9) return;
-    if (id === null) {
-      await save(target, true);
-      return;
-    }
-    setStep(target);
-    setMessage(null);
+    await save(target, true);
   }
 
   async function check() {
@@ -372,10 +368,10 @@ function StepCloud({ payload, onChange }: { payload: DraftPayload; onChange: (ne
   return (
     <>
       <p className="hint">
-        Accounts are connected on the <Link href="/accounts">AWS accounts page</Link>. Enter the label of an account you
-        already added there.
+        Accounts are connected on the <Link href="/accounts">AWS accounts page</Link>. An account can only be attached to
+        a project that exists, so attach it there after you create the project.
       </p>
-      <Field label="Account label (Optional)">
+      <Field label="Account label (Optional)" hint="A note only. The account itself is added on the AWS accounts page after the project is created.">
         <input
           value={cloud.account_label ?? ""}
           onChange={(e) => onChange(withSection(payload, "cloud", { account_label: e.target.value }))}
@@ -393,23 +389,23 @@ function StepTerraform({ payload, onChange }: { payload: DraftPayload; onChange:
   return (
     <>
       <Field
-        label="Terraform folder"
-        hint="A folder inside the repository, such as envs/network, or . for the root. Cursor writes the Terraform; the platform only reads it."
+        label="Terraform folder (Optional)"
+        hint="A folder inside the repository, such as envs/network. Leave it empty or enter . for the root. Cursor writes the Terraform; the platform only reads it."
       >
         <input
           value={tf.directory ?? "."}
           onChange={(e) => onChange(withSection(payload, "terraform", { directory: e.target.value }))}
         />
       </Field>
-      <Field label="Modules folder (Optional)" hint="For example modules.">
+      <Field label="Modules folder (Optional)" hint="A folder inside the repository, for example modules.">
         <input
           value={tf.modules_directory ?? ""}
           onChange={(e) => onChange(withSection(payload, "terraform", { modules_directory: e.target.value }))}
         />
       </Field>
       <p className="hint">
-        Stack folders are detected from the linked source on the Environments page after the project exists. This step
-        does not scan the repository yet.
+        This step checks the folder names only. It does not scan the repository. Stack folders can be listed on the
+        repository mapping screen once the project exists and a Terraform source is linked.
       </p>
     </>
   );

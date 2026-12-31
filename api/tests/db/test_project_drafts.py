@@ -119,6 +119,7 @@ def test_create_refused_without_platform_admin_then_creates_with_a_valid_draft(a
     with pytest.raises(HTTPException) as again:
         api.create(draft_id, req, admin)
     assert again.value.status_code == 409
+    assert again.value.detail == api.DRAFT_CREATED_DETAIL
     with pytest.raises(HTTPException) as locked:
         api.save_draft(draft_id, api.DraftSaveIn(payload={}), req, owner)
     assert locked.value.status_code == 409
@@ -149,3 +150,34 @@ def test_account_id_in_a_draft_is_refused_before_it_is_stored(app_engine: Engine
     with pytest.raises(HTTPException) as refused:
         api.create_draft(api.DraftCreateIn(payload=payload), req, owner)
     assert refused.value.status_code == 400
+
+
+def test_slug_already_used_is_reported_at_check_time_and_refused_at_create(app_engine: Engine) -> None:
+    req = _request(app_engine)
+    slug = _slug()
+    admin = _identity(app_engine, admin=True)
+    first = api.create_draft(api.DraftCreateIn(payload=_valid_payload(slug)), req, admin)
+    api.create(uuid.UUID(first.id), req, admin)  # the short name now belongs to a project
+
+    second = api.create_draft(api.DraftCreateIn(payload=_valid_payload(slug)), req, admin)
+    report = api.validate(uuid.UUID(second.id), req, admin)
+    assert report.ready is False
+    assert report.steps[1].status == "invalid"
+    assert any(issue["field"] == "project.slug" for issue in report.steps[1].issues)
+
+    with pytest.raises(HTTPException) as refused:
+        api.create(uuid.UUID(second.id), req, admin)
+    assert refused.value.status_code == 409
+    assert refused.value.detail == api.PROJECT_SLUG_TAKEN_DETAIL
+
+
+def test_secret_shaped_text_is_refused_on_save_even_in_a_stored_step(app_engine: Engine) -> None:
+    req = _request(app_engine)
+    owner = _identity(app_engine)
+    payload = _valid_payload(_slug())
+    payload["cloud"] = {"account_label": "password=wizard-test-123"}
+    with pytest.raises(HTTPException) as refused:
+        api.create_draft(api.DraftCreateIn(payload=payload), req, owner)
+    assert refused.value.status_code == 400
+    assert refused.value.detail["field"] == "payload.cloud.account_label"
+    assert "wizard-test-123" not in str(refused.value.detail)

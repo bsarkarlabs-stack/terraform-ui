@@ -12,6 +12,7 @@ import {
   type DraftValidation,
 } from "@/lib/api/project-drafts";
 import { projectQuery } from "@/lib/project-session";
+import { createConflictMessage } from "@/components/project-wizard/payload";
 
 export type WizardResult<T = object> = ({ ok: true } & T) | { ok: false; message: string; fields: Record<string, string> };
 
@@ -45,7 +46,7 @@ export async function createProjectAction(id: string): Promise<WizardResult<{ hr
   const created = await createProjectFromDraft(id);
   if (!created.ok) {
     if (created.kind === "forbidden") return fail("Only a platform admin can create a project.");
-    if (created.kind === "conflict") return fail("This draft already created its project.");
+    if (created.kind === "conflict") return fail(createConflictMessage(created.detail));
     if (created.kind === "invalid") return fail("Some steps still have problems. Fix them and check again.");
     if (created.kind === "not_found") return fail("This draft was not found.");
     return fail("The project could not be created. Try again in a moment.");

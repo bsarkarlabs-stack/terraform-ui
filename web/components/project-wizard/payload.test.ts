@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { normalisePayload, parseList, withCustomTags, withSection, withTag } from "./payload";
+import { PROJECT_SLUG_TAKEN } from "@/lib/actions/result";
+import {
+  DRAFT_CREATED_MESSAGE,
+  SLUG_TAKEN_MESSAGE,
+  createConflictMessage,
+  normalisePayload,
+  parseList,
+  withCustomTags,
+  withSection,
+  withTag,
+} from "./payload";
 
 describe("parseList", () => {
   it("splits on commas and newlines and drops empty items", () => {
@@ -44,5 +54,16 @@ describe("normalisePayload", () => {
     expect(out.automation?.approval_required).toBe(true);
     expect(out.cursor?.enable_mcp).toBe(false);
     expect(out).not.toHaveProperty("legacy");
+  });
+});
+
+describe("createConflictMessage", () => {
+  it("names a short name that another project already uses", () => {
+    expect(createConflictMessage(PROJECT_SLUG_TAKEN)).toBe(SLUG_TAKEN_MESSAGE);
+  });
+
+  it("says the draft already created its project for any other 409", () => {
+    expect(createConflictMessage("This draft already created its project.")).toBe(DRAFT_CREATED_MESSAGE);
+    expect(createConflictMessage(undefined)).toBe(DRAFT_CREATED_MESSAGE);
   });
 });
