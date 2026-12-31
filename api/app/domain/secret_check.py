@@ -28,6 +28,18 @@ SECRET_VALUE_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"[^\s\"',;{}]{6,}"
         ),
     ),
+    # A URL or DSN whose userinfo has a password: "scheme://user:password@". The password may contain "/" (a generated
+    # password can), so it is any run up to "@" that stops at "?", "#" or whitespace. A query or fragment
+    # ("https://host:443?user=bob@corp") therefore never matches, because the "?" or "#" ends the run first.
+    # Credential-free URLs and scp-style git addresses have no "user:password@" part and are not flagged.
+    # Known false positive (backlog): "http://host:8080/path:x@y" is flagged, because a path with ":" and a later "@"
+    # looks like userinfo. Missing a real secret is worse than one false positive, so detection is kept.
+    # Known false negative (backlog, PM decision): a password containing "#" or "?" is not flagged,
+    # because the run stops there.
+    (
+        "connection-string-with-password",
+        re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s/?#'\"@:]*:[^\s'\"?#@]+@"),
+    ),
 )
 SECRET_VALUE = re.compile("|".join(f"(?:{pattern.pattern})" for _, pattern in SECRET_VALUE_RULES))
 
