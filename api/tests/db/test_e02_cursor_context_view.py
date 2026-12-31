@@ -1,5 +1,6 @@
 """E02 end to end on real PostgreSQL 16: the dashboard reads the Cursor-side view of a request, and the MCP tools
-and the dashboard agree on the same request. The router is mounted on the test app only (app.main is not edited here).
+and the dashboard agree on the same request. The router comes from create_app, enabled by the
+cursor_context_panel flag set in this test.
 
 Simulated client only: no real Cursor. Synthetic identifiers. Nothing is committed on submit.
 """
@@ -18,7 +19,6 @@ from sqlalchemy import Engine, insert, update
 from app.config import AppSettings
 from app.db.schema import projects, stacks
 from app.main import create_app
-from app.routers.mcp_context_api import router as cursor_context_router
 from app.settings import McpSettings
 from tests.db.helpers import uid
 from tests.db.stage_b_support import (
@@ -53,9 +53,10 @@ def _client(engine: Engine, tmp_path: Path, slug: str, login: str) -> TestClient
         dev_user_login=login,
         heartbeat_timeout=timedelta(seconds=120),
         sweep_interval=timedelta(seconds=15),
+        # create_app mounts the cursor-context router behind this flag; off answers 404.
+        features=frozenset({"cursor_context_panel"}),
     )
     app = create_app(mcp_settings, app_settings=settings, engine=engine)
-    app.include_router(cursor_context_router)  # test-only mount; app.main owns the real one
     return TestClient(app, base_url="http://127.0.0.1:8000")
 
 
@@ -126,13 +127,19 @@ def test_e02_dashboard_shows_the_cursor_side_of_a_request_and_matches_mcp(app_en
         assert stack["stack_directory"] == body["stack_directory"]
 
         # Cursor -> dashboard: a Cursor-origin request shows its creating agent on the same view.
+        # The first request holds its stack, so the Cursor-origin request uses a second target and stack.
+        other_target = make_target(app_engine, project)
+        with app_engine.begin() as conn:
+            conn.execute(
+                insert(stacks).values(project_id=project["id"], target_id=other_target["id"], source_dir="stack")
+            )
         from_cursor = _ok(
             client,
             credential,
             "create_request_from_cursor",
             project_slug=project["slug"],
             holder="sim-cursor",
-            target_key=target["key"],
+            target_key=other_target["key"],
             operation="create",
             resource_type="aws_subnet",
             summary="E02 from Cursor",
