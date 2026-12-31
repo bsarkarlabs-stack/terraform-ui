@@ -1,15 +1,20 @@
 # R01 inventory (Laptop 1 platform checkout)
 
-Recorded 2026-12-31T10:38:45Z by the PM from git facts only (`git fetch origin dev` run first). Reviewer: Naina (read-only), re-review pending on this revision. No product files changed by this inventory.
+Recorded 2026-12-31T10:41:35Z by the PM from git facts only, after `git fetch origin dev`. Re-review revisions: first FAIL (Naina, stale HEAD and tree counts), second FAIL on e8f8332 (Naina: stale HEAD and ahead count, ownership claim, missing sections). This revision fixes all ten listed gaps. Independent re-review by Naina is pending on the commit that adds this file.
+
+## Revision note
+
+This file is committed in the commit after `e8f8332`. Every fact below is the state at the recording time above, not after the commit. The commit that adds this file is recorded in the register, not here.
 
 ## Repository facts
 
 - Branch: `dev`
-- HEAD: `dfbd0f1da4aeb8628b5e0c769dca76356ba10a87` (`dfbd0f1`, docs: record B01 QA PASS on 2aafd15 (VERIFIED withheld))
+- HEAD at recording: `e8f8332ab21544072fee9374e0d93a1b4857acee` (`e8f8332 2026-12-31 16:09:03 +0530 docs: rewrite R01 inventory from fresh git facts; withdraw unsupported VERIFIED claims`)
+- Base commit before this inventory series: `dfbd0f1` (`dfbd0f1 2026-12-31 15:54:39 +0530 docs: record B01 QA PASS on 2aafd15 (VERIFIED withheld)`)
 - origin/dev (after fetch): `3b500855e7bec7251a9aaf671dcbaea7ed2639d9`
-- Local dev vs origin/dev: 11 commit(s) ahead, 0 behind.
-- Commits ahead of origin/dev (oldest last):
+- Local dev vs origin/dev: 12 commit(s) ahead, 0 behind. Ahead list (oldest last):
 ```
+e8f8332 docs: rewrite R01 inventory from fresh git facts; withdraw unsupported VERIFIED claims
 dfbd0f1 docs: record B01 QA PASS on 2aafd15 (VERIFIED withheld)
 b0d2dc9 docs: R01 inventory of the Laptop 1 checkout (pending Naina QA)
 40d1297 fix(I02-B): commit lease-token refusal, clone ownership guard and two-process DB proofs
@@ -22,16 +27,18 @@ d309016 fix(K04): remove duplicated project_activation_api import and include in
 823adde chore(compose): non-root tests service, internal data network, mask root .env
 2f907ca fix(K02): import stack_dependencies from app.db.extensions in concurrency test
 ```
-- Remote: `origin	https://github.com/bsarkarlabs-stack/terraform-ui.git (fetch)` (fetch and push).
-- Remote identity check: the remote URL is the approved owner repo (`bsarkarlabs-stack/terraform-ui`), as recorded in OWNER_AUTHORITY.md.
-- Ancestry checks: `3a7e01f` is an ancestor of HEAD: yes. `eef5a5b` is an ancestor of origin/dev: yes. (The register's `eef5a5b` reference is an older origin/dev commit, not a second tip.)
-- core.autocrlf: `true` (working copy CRLF, repo blobs LF).
+- origin/main: `9d6be53`. Local main: `89c2552`. Divergence (behind, ahead): `0 3`.
+- Remote: `origin	https://github.com/bsarkarlabs-stack/terraform-ui.git (fetch)` (fetch and push). Remote identity: `bsarkarlabs-stack/terraform-ui`, as named in OWNER_AUTHORITY.md.
+- Ancestry checks, run at recording:
+  - `git merge-base --is-ancestor 3a7e01f HEAD` exit 0. Yes: 3a7e01f is an ancestor of HEAD.
+  - `git merge-base --is-ancestor eef5a5b origin/dev` exit 0. Yes: eef5a5b is an ancestor of origin/dev. The register and ledger's older "current origin/dev is eef5a5b" lines are historical; see Register note below.
+- core.autocrlf: `true`. Working copy CRLF, repo blobs LF.
 - Tags: 0. Stash entries: 0. Staged files: 0.
 
 ## Local branches (name, short SHA, upstream, subject)
 
 ```
-dev dfbd0f1 origin/dev docs: record B01 QA PASS on 2aafd15 (VERIFIED withheld)
+dev e8f8332 origin/dev docs: rewrite R01 inventory from fresh git facts; withdraw unsupported VERIFIED claims
 main 89c2552 origin/main docs: record 14:40 QA result and held push
 parallel-development ea595a7  docs(K02): record the pushed stack-dependency commit SHA
 staging 9d6be53  feat: GitHub and Bitbucket source adapters, tested on local repositories (N04)
@@ -42,18 +49,21 @@ wip/cf-handover-20261230 828cebd  WIP: C-F handover snapshot, NOT accepted, NOT 
 ## Worktrees
 
 ```
-D:/github-bhupendralabs-slack/terraform-ui    dfbd0f1 [dev]
+D:/github-bhupendralabs-slack/terraform-ui    e8f8332 [dev]
 D:/github-bhupendralabs-slack/terraform-ui-l2 ea595a7 [parallel-development]
 ```
-The Laptop 2 worktree (`terraform-ui-l2`, `parallel-development` at `ea595a7`) is paused. It was not modified by this inventory.
 
-## Working tree at HEAD
+Laptop 2 worktree (`terraform-ui-l2`, `parallel-development`), read at recording: HEAD `ea595a7`, 0 modified and 0 untracked. This is a status read only. It does not show that Laptop 2 is paused or unchanged by anyone else; that is recorded as a claim in the register.
+
+## Working tree at recording
 
 - Modified tracked files: 55
 - Untracked files: 21
+- Ownership: TASK_REGISTER.md has no per-path owner table. Its writer column is per task, and it does not list most of these paths. No path below is assigned to an owner by this inventory. Owner assignment is R02, not done here.
 
 ### Modified (tracked)
 ```
+pi/app/domain/secret_check.py
 api/app/guardrails.py
 api/app/main.py
 api/app/ops/managed_db.py
@@ -83,7 +93,6 @@ api/tests/unit/test_stage_i_hardening.py
 api/tests/unit/test_stage_j_secrets_audit.py
 api/tests/unit/test_stage_k_01_onboarding_drafts.py
 api/tests/unit/test_stage_k_03_connections.py
-docs/TASK_REGISTER.md
 docs/decisions.md
 status.md
 web/app/api/events/route.ts
@@ -135,4 +144,16 @@ web/lib/onboarding-draft-state.ts
 web/tc3-timing.mjs
 ```
 
-Owners of each path are recorded in `docs/TASK_REGISTER.md` (writer column). Ownership and review of these uncommitted paths belong to R02 and are not decided here.
+## Could not verify
+
+- Remote-side state on GitHub: the remote tip is the fetched value only. No GitHub-side check was made.
+- Git history older than what the reflog keeps: only reflog-based history was read.
+- Laptop 2 contents: only the worktree status count above, no file-level review.
+- Whether `docs/R01_INVENTORY.md` itself appears as modified in the list above: it is written by this run, so it may be counted as modified.
+
+## Not checked
+
+- Contents of any modified or untracked file (R02 and QA lanes own that).
+- Whether any uncommitted change is correct or safe to commit.
+- Test results of any kind.
+- Laptop 2 pause status (only a claim in the register).

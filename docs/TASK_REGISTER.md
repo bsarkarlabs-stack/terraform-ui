@@ -7,7 +7,7 @@ cases in [TEST_PLAN.md](../.claude/tasks/TEST_PLAN.md), deferred tests in [TESTI
 Product baseline for both laptops: `98e85f10560b23d0792b31a95289e1e641b4e86c`. It is a work-in-progress baseline and
 is not accepted. No full regression has been run on it.
 
-16:28: the user approved Laptop 2 setup and Wave 1. 20:39: the user ordered logical `dev` commits and a push to `origin/dev`. First `origin/dev` is `84f600e`; current `origin/dev` is `eef5a5b`. Do not push `staging`, `uat` or `main`.
+16:28: the user approved Laptop 2 setup and Wave 1. 20:39: the user ordered logical `dev` commits and a push to `origin/dev`. First `origin/dev` is `84f600e`; `origin/dev` was `eef5a5b` at that entry (historical, see docs/R01_INVENTORY.md for the current tip). Do not push `staging`, `uat` or `main`.
 
 ## Rules
 
