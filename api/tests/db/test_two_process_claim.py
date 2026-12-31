@@ -18,7 +18,7 @@ import pytest
 from sqlalchemy import Engine, func, select, update
 from sqlalchemy.exc import DBAPIError
 
-from app.db.schema import audit_events, job_attempts, jobs, leases, requests
+from app.db.schema import agent_sessions, agents, audit_events, job_attempts, jobs, leases, platform_events, requests
 from app.domain.leases import LeaseError, acquire
 from app.domain.request_state import RequestState
 from app.store.postgres_requests import PostgresRequestStore
@@ -279,3 +279,77 @@ def test_the_runtime_role_cannot_update_the_claim_audit_row(app_engine: Engine, 
     with app_engine.connect() as conn:
         outcome = conn.execute(select(audit_events.c.outcome).where(audit_events.c.id == audit.id)).scalar_one()
     assert outcome == "allowed"  # the refused UPDATE changed nothing
+
+
+class _InjectedFailure(RuntimeError):
+    """Raised by the injected fault after the claim rows are written, inside the same transaction."""
+
+
+def _claim_residue(engine: Engine, project_id: Any, request_id: Any, code: str, holder: str) -> dict[str, int]:
+    """Row counts of every table one claim writes, read only. Equal before and after a rolled-back claim."""
+
+    def count(table: Any, *where: Any) -> int:
+        with engine.connect() as conn:
+            return int(conn.execute(select(func.count()).select_from(table).where(*where)).scalar_one())
+
+    return {
+        "agents": count(agents, agents.c.project_id == project_id, agents.c.name == holder),
+        "agent_sessions": count(agent_sessions, agent_sessions.c.project_id == project_id),
+        "jobs": count(jobs, jobs.c.request_id == request_id),
+        "job_attempts": count(job_attempts, job_attempts.c.request_id == request_id),
+        "leases": count(leases, leases.c.request_id == request_id),
+        "platform_events": count(platform_events, platform_events.c.request_id == request_id),
+        "claim_audit": count(
+            audit_events,
+            audit_events.c.target_type == "request",
+            audit_events.c.target_id == code,
+            audit_events.c.action == "request.claim",
+        ),
+    }
+
+
+def test_a_failure_after_the_claim_write_rolls_back_every_row_of_the_claim(
+    app_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T-B04 rollback: the claim transaction writes agent, session, job, attempt, lease and events, then a fault is
+    injected before the commit. Nothing may remain, the request must be unchanged, no clone may exist, and a clean
+    claim afterwards must still get epoch 1 (the failed claim consumed no epoch)."""
+    source = make_source_repo(tmp_path)
+    work = tmp_path / "work"
+    project = make_project(app_engine)
+    target = make_target(app_engine, project)
+    code = seed_request(app_engine, project, target)
+    request_id = _request_row(app_engine, code).id
+    before_row = _request_row(app_engine, code)
+    before = _claim_residue(app_engine, project["id"], request_id, code, "agent-0")
+
+    original_open_claim = PostgresRequestStore._open_claim
+
+    def failing_open_claim(self: PostgresRequestStore, conn: Any, row: Any, lease: Any, epoch: int, now: Any) -> None:
+        original_open_claim(self, conn, row, lease, epoch, now)  # the claim rows are written in the open transaction
+        raise _InjectedFailure("injected after the claim write")
+
+    monkeypatch.setattr(PostgresRequestStore, "_open_claim", failing_open_claim)
+    queue = queue_for(app_engine, work, source, frozenset({project["slug"]}), Clock())
+
+    with pytest.raises(_InjectedFailure):
+        queue.claim(code, "agent-0")
+
+    # Rolled back: no row of the claim survives, and the request is exactly as it was.
+    assert _claim_residue(app_engine, project["id"], request_id, code, "agent-0") == before
+    after_row = _request_row(app_engine, code)
+    assert after_row.state == before_row.state
+    assert after_row.state_version == before_row.state_version
+    assert _lease_rows(app_engine, request_id) == []
+    assert _job_rows(app_engine, request_id) == []
+    assert _attempt_rows(app_engine, request_id) == []
+    assert not (work / code).exists()  # the clone is created only after the lease commit, so none was made
+
+    # The fault is gone: a clean claim wins with epoch 1, so the rolled-back attempt left no epoch or lease behind.
+    monkeypatch.setattr(PostgresRequestStore, "_open_claim", original_open_claim)
+    _, token = queue.claim(code, "agent-0")
+    assert token
+    assert _lease_rows(app_engine, request_id) == [(1, True)]
+    attempts = _attempt_rows(app_engine, request_id)
+    assert [(a.attempt_no, a.lease_epoch, a.status) for a in attempts] == [(1, 1, "claimed")]
+    assert _claim_residue(app_engine, project["id"], request_id, code, "agent-0")["claim_audit"] == 1
