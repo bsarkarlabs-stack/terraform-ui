@@ -66,7 +66,10 @@ export function ConnectionTests({ slug, initial }: { slug: string; initial: Conn
       <ul>
         {rows.map((row) => (
           <li key={`${row.kind}:${row.label}`}>
-            {row.kind} {row.label}: {row.reference}{" "}
+            {row.kind} {row.label}: <code>{row.reference}</code>{" "}
+            <span className="redacted" aria-label="Value redacted">
+              (reference only, value redacted)
+            </span>{" "}
             <button
               className="btn"
               type="button"

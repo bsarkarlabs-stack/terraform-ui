@@ -49,6 +49,15 @@ describe("secrets page", () => {
     expect(html).toContain("Secret input is off");
   });
 
+  it("shows each reference with its fingerprint and a redacted value cell in the UI", async () => {
+    api.featureEnabled.mockResolvedValue(true);
+    const html = await renderSecrets();
+    expect(html).toContain("Secret references");
+    expect(html).toContain("<code>db</code>");
+    expect(html).toContain('aria-label="Value redacted"');
+    expect(html).toContain("Redacted: never shown");
+  });
+
   it("shows the fingerprint and never a secret value when secret_input is on", async () => {
     api.featureEnabled.mockResolvedValue(true);
     const html = await renderSecrets();

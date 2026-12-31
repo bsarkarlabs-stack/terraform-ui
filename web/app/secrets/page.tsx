@@ -1,6 +1,6 @@
 import { Streamed } from "@/components/Streamed";
 import { UnknownOrForbidden } from "@/components/ApiStates";
-import { Alert, EmptyState, ErrorState, PageHeader } from "@/components/ui";
+import { Alert, EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
 import { listSecrets } from "@/lib/api/secrets";
 import { featureEnabled } from "@/lib/features";
 import { resolveProject } from "@/lib/project-session";
@@ -42,13 +42,34 @@ async function SecretsContent({ searchParams }: { searchParams: SearchParams }) 
         <EmptyState title="No secret references yet">Store a value with the write-only form. Only the fingerprint is kept on this page.</EmptyState>
       )}
       {inputOn && listed?.ok && listed.data.length > 0 && (
-        <ul>
-          {listed.data.map((item) => (
-            <li key={item.name}>
-              {item.name}: <code>{item.fingerprint}</code>
-            </li>
-          ))}
-        </ul>
+        <TableWrap caption="Secret references">
+          <table>
+            <thead>
+              <tr>
+                <th>Reference</th>
+                <th>Fingerprint</th>
+                <th>Value</th>
+              </tr>
+            </thead>
+            <tbody>
+              {listed.data.map((item) => (
+                <tr key={item.name}>
+                  <td>
+                    <code>{item.name}</code>
+                  </td>
+                  <td>
+                    <code>{item.fingerprint}</code>
+                  </td>
+                  <td>
+                    <span className="redacted" aria-label="Value redacted">
+                      Redacted: never shown
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableWrap>
       )}
       {inputOn && <SecretWriteForm slug={resolved.project.slug} />}
     </>
