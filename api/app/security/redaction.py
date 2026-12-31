@@ -22,7 +22,13 @@ _BENIGN = re.compile(
 
 
 def _without_benign(text: str) -> str:
-    return _BENIGN.sub(" ", text)
+    def _blank(match: re.Match[str]) -> str:
+        # Only the value after "=" or ":" is checked, so the label ("token" in "tokenizer") is not read as a secret
+        # name. "tokenizer=AKIA..." keeps its match because its value holds an AKIA shape.
+        value = re.split(r"[:=]", match.group(0), maxsplit=1)[-1]
+        return match.group(0) if contains_secret(value) else " "
+
+    return _BENIGN.sub(_blank, text)
 
 
 def looks_like_secret(value: object) -> bool:

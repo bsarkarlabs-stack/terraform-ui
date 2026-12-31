@@ -12,6 +12,7 @@ from typing import Any
 
 from app.secrets.aws_secrets_manager import AwsSecretsManagerProvider
 from app.secrets.reference import store_reference
+from app.security.redaction import looks_like_secret
 
 logger = logging.getLogger("sbe.secrets")
 
@@ -20,6 +21,10 @@ MAX_SECRET_BYTES = 64 * 1024
 
 class PayloadTooLargeError(Exception):
     """The secret value is larger than 64 KiB."""
+
+
+class ReferenceRefusedError(ValueError):
+    """The reference name holds a secret-shaped value. The name is never echoed or logged."""
 
 
 class MemoryStubClient:
@@ -47,15 +52,16 @@ def _as_writer(provider: Any) -> Any:
     return provider
 
 
-def write_secret_value(
-    *, reference: str, value: str, provider: Any = None, project: str = ""
-) -> dict[str, str]:
+def write_secret_value(*, reference: str, value: str, provider: Any = None, project: str = "") -> dict[str, str]:
     """Store `value` under `reference` and return `{"fingerprint": ...}` only."""
     encoded = value.encode("utf-8")
     if len(encoded) > MAX_SECRET_BYTES:
         raise PayloadTooLargeError("secret value exceeds 64 KB")
     if not reference or not reference.strip():
         raise ValueError("reference is required")
+    # The name is stored, listed and logged, so it gets the same screen as a value before anything is written.
+    if looks_like_secret(reference):
+        raise ReferenceRefusedError("reference name refused")
     digest = fingerprint_of(value)
     writer = _as_writer(provider)
     put = getattr(writer, "put_secret_value", None)

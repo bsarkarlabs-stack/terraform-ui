@@ -13,9 +13,15 @@ from typing import Any
 from sqlalchemy import Connection, insert
 
 from app.db.schema import audit_events
+from app.security.redaction import redact_text
 
 DETAIL_KEYS = frozenset({"permission", "role", "origin", "state", "reason", "count", "code"})
 MAX_TEXT = 120
+
+
+def _scrub(text: str, limit: int) -> str:
+    # A DSN, password assignment or key shape is replaced before truncation, so no part of it can survive a cut.
+    return redact_text(text)[:limit]
 
 
 def clean_detail(detail: dict[str, Any] | None) -> dict[str, Any]:
@@ -28,7 +34,7 @@ def clean_detail(detail: dict[str, Any] | None) -> dict[str, Any]:
         if isinstance(value, bool | int):
             cleaned[key] = value
         elif isinstance(value, str):
-            cleaned[key] = value[:MAX_TEXT]
+            cleaned[key] = _scrub(value, MAX_TEXT)
     return cleaned
 
 
@@ -49,11 +55,11 @@ def record(
         insert(audit_events).values(
             project_id=project_id,
             actor_type=actor_type,
-            actor_id=actor_id[:128],
-            action=action[:64],
+            actor_id=_scrub(actor_id, 128),
+            action=_scrub(action, 64),
             outcome=outcome,
-            target_type=target_type[:32] if target_type else None,
-            target_id=target_id[:128] if target_id else None,
+            target_type=_scrub(target_type, 32) if target_type else None,
+            target_id=_scrub(target_id, 128) if target_id else None,
             request_id=request_id,
             detail=clean_detail(detail),
         )

@@ -17,7 +17,7 @@ from app.auth.rbac import ProjectContext, require_project
 from app.auth.token_rotation import rotate_mcp_token
 from app.feature_flags import require_feature
 from app.secrets.reference import list_references
-from app.secrets.write_only import PayloadTooLargeError, write_secret_value
+from app.secrets.write_only import PayloadTooLargeError, ReferenceRefusedError, write_secret_value
 from app.security.redaction import looks_like_secret
 
 router = APIRouter(prefix="/api/v1", tags=["secrets"])
@@ -64,6 +64,9 @@ def write_project_secret(
         receipt = write_secret_value(reference=body.reference, value=body.value, project=slug)
     except PayloadTooLargeError:
         raise HTTPException(status_code=413, detail="payload too large") from None
+    except ReferenceRefusedError:
+        # Fixed text: the refused name is never echoed back.
+        raise HTTPException(status_code=400, detail="invalid reference name") from None
     except ValueError:
         raise HTTPException(status_code=400, detail="invalid secret input") from None
     return receipt

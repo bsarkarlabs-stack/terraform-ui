@@ -10,8 +10,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
 
+from app.discovery.config import has_account_id
 from app.domain.secret_check import contains_secret
-from app.services.requests_db import contains_account_id
 
 ConnectionKind = Literal["git", "aws", "workflow", "mcp"]
 TestStatus = Literal["available", "unavailable", "not_tested"]
@@ -57,7 +57,7 @@ def _clean_name(value: str, field: str) -> str:
     name = value.strip()
     if not name or len(name) > 120:
         raise ConnectionRefused(f"{field} must be a short reference name")
-    if contains_secret(name) or contains_account_id(name) or "://" in name or name.startswith("arn:"):
+    if contains_secret(name) or has_account_id(name) or "://" in name or name.startswith("arn:"):
         raise ConnectionRefused("raw credentials and secret values are refused")
     return name
 
@@ -92,6 +92,18 @@ def _owned(project: str, kind: str, label: str) -> str:
             if stored_kind == kind and stored_label == label and stored_project != project:
                 raise ConnectionRefused("reference belongs to another project")
     raise ConnectionRefused("reference is not in this project")
+
+
+def forget_project_connections(*, project: str) -> int:
+    """Drop every reference and stored result of one project (client offboarding). Returns how many were dropped.
+
+    The audit list is kept: a removed reference still has its history. Other projects are not touched."""
+    with _LOCK:
+        keys = [key for key in _REFS if key[0] == project]
+        for key in keys:
+            del _REFS[key]
+            _RESULTS.pop(key, None)
+    return len(keys)
 
 
 def simulate_test(*, project: str, kind: str, label: str, retry: bool = False) -> ConnectionTestResult:

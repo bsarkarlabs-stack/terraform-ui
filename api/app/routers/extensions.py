@@ -8,7 +8,14 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
+from app.routers.client_lifecycle_api import router as client_lifecycle_router
 from app.routers.connections_api import router as connections_router
+from app.routers.identity_fake_api import router as identity_fake_router
 from app.routers.secrets_api import router as secrets_router
 
-ROUTERS: tuple[APIRouter, ...] = (secrets_router, connections_router)
+ROUTERS: tuple[APIRouter, ...] = (
+    secrets_router,
+    connections_router,
+    client_lifecycle_router,
+    identity_fake_router,
+)

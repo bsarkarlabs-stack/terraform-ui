@@ -20,7 +20,6 @@ from app.main import create_app
 from app.services.connections import (
     ConnectionRefused,
     audit_events,
-    outside_call_count,
     reset_connections,
     save_reference,
     simulate_test,
@@ -150,23 +149,41 @@ def test_a_reference_of_another_project_is_refused() -> None:
         simulate_test(project="demo", kind="workflow", label="deploy")
 
 
-def test_simulated_test_is_unavailable_and_makes_zero_outside_calls(monkeypatch: pytest.MonkeyPatch) -> None:
-    def refuse(*_args: Any, **_kwargs: Any) -> None:
-        raise AssertionError("outside call")
+def _outside_attempts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """A real counter: every socket-level attempt is appended to the returned list and then refused.
 
-    monkeypatch.setattr(socket, "create_connection", refuse)
+    Patched at the socket layer, so a code path that would reach the network is counted even if it fails.
+    """
+    attempts: list[str] = []
+
+    def counted(name: str) -> Any:
+        def refuse(*_args: Any, **_kwargs: Any) -> None:
+            attempts.append(name)
+            raise AssertionError(f"outside call attempted via {name}")
+
+        return refuse
+
+    monkeypatch.setattr(socket, "create_connection", counted("create_connection"))
+    monkeypatch.setattr(socket, "getaddrinfo", counted("getaddrinfo"))
+    monkeypatch.setattr(socket.socket, "connect", counted("connect"))
+    return attempts
+
+
+def test_simulated_test_is_unavailable_and_makes_zero_outside_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    attempts = _outside_attempts(monkeypatch)
     save_reference(project="demo", kind="mcp", label="agent", reference="mcp-ref")
     result = simulate_test(project="demo", kind="mcp", label="agent")
     assert result.status == "unavailable"
     assert result.reason == "simulated connection test"
-    assert outside_call_count() == 0
+    assert attempts == []
     retried = simulate_test(project="demo", kind="mcp", label="agent", retry=True)
     assert retried.status == "unavailable"
     assert any(event["action"] == "connection.retry" for event in audit_events())
-    assert outside_call_count() == 0
+    assert attempts == []
 
 
-def test_flag_on_lists_saved_reference() -> None:
+def test_flag_on_lists_saved_reference(monkeypatch: pytest.MonkeyPatch) -> None:
+    attempts = _outside_attempts(monkeypatch)
     client = _client("connection_tests")
     created = client.post(
         "/api/v1/projects/demo/connection-refs",
@@ -183,7 +200,7 @@ def test_flag_on_lists_saved_reference() -> None:
     assert retried.status_code == 200
     assert retried.json()["status"] == "unavailable"
     assert any(event["action"] == "connection.retry" for event in audit_events())
-    assert outside_call_count() == 0
+    assert attempts == []
 
 
 def test_member_cannot_save_or_test_a_connection() -> None:
