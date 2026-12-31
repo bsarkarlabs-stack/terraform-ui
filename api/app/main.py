@@ -5,7 +5,7 @@ import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -20,6 +20,7 @@ from app.mcp_server import build_mcp, mcp_lifespan, mount_mcp
 from app.routers import (
     agent_enrollments_api,
     agents_api,
+    background_runs_api,
     catalog,
     events_api,
     extensions,
@@ -40,6 +41,7 @@ from app.routers import (
     validation_api,
 )
 from app.services.activity import ActivityLog
+from app.services.background_runs import recover_interrupted
 from app.services.inventory_scheduler import start_scheduler
 from app.services.lifecycle_store import ValidationPipeline
 from app.services.request_queue import RequestQueue
@@ -140,6 +142,9 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app_: FastAPI) -> AsyncIterator[None]:
+        if engine is not None and "background_runs" in base.features:
+            # J01 restart rule: a background job still running from an earlier process is failed, never re-run.
+            await asyncio.to_thread(recover_interrupted, engine, datetime.now(UTC))
         sweeper = asyncio.create_task(_sweep_loop(queue, base.sweep_interval.total_seconds()))
         # Scheduled discovery (D.8). Needs the database; SBE_DISCOVERY_MINUTES=0 disables it.
         scheduler = start_scheduler(engine, base.discovery_minutes) if engine is not None else None
@@ -182,6 +187,8 @@ def create_app(
     app.include_router(project_activation_api.router)
     # Each route of runs_api checks the simulated_apply flag itself (off answers 404).
     app.include_router(runs_api.router)
+    # J01 background runs: each route checks the background_runs flag itself (off answers 404).
+    app.include_router(background_runs_api.router)
     # E04 recovery timeline: off by default (D-035). The flag check here is the whole gate.
     app.include_router(agents_api.router, dependencies=[Depends(require_feature("agent_recovery"))])
     # Cursor-side context of a request (E02). Off answers 404.
