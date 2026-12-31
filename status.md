@@ -1,6 +1,8 @@
 # Current status
 
-**Updated 2026-12-30 20:55 (Laptop 1).**
+**Updated 2026-12-31 (Laptop 1).**
+
+- 2026-12-31: `origin/dev` is `878205d` (fast-forward from `78926c7`). Two commits: `47912fd` renames merge revision `0021_merge_approval_bind_and_stack_dependencies` (47 chars) to `0021_merge_bind_stack_deps` because `alembic_version.version_num` is `varchar(32)`; the acceptance stack migrate had failed on it. `878205d` makes the T-D04 keyboard focus check retry until hydration settles. Stack `sbe-e2e` rebuilt from `878205d`, migrate exit 0. **T-D04 desktop Playwright (`t-d04-inventory-refresh.spec.ts`): 6 passed** on that stack. This is a PM targeted run, not independent QA, so D04 stays Not VERIFIED until Ritu or Aman re-runs it on `878205d`. Host vitest `app/inventory` and `proxy.test.ts`: 45 passed on `78926c7`.
 
 - Laptop 1 works on `dev`. Promotion: `dev` -> `staging` -> `uat` -> `main` (D-036). `origin/main` is still `9d6be53`. First `origin/dev` push is `84f600e`. Current `origin/dev` is `eef5a5b` after INT-1 merge `269aad0` and Alembic join `0021`.
 - D-037 is in force: a task is VERIFIED after targeted tests and independent QA on an identifiable revision. Formal C–F acceptance stays a milestone gate.
