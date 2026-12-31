@@ -2,7 +2,14 @@ import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import nextConfig from "../next.config";
 import { proxy } from "../proxy";
-import { CSP_HEADER, buildContentSecurityPolicy, createNonce, STATIC_ASSET_CSP } from "./csp";
+import {
+  CSP_HEADER,
+  CSP_REPORT_ONLY_HEADER,
+  buildContentSecurityPolicy,
+  createNonce,
+  cspModeFromEnv,
+  STATIC_ASSET_CSP,
+} from "./csp";
 
 // T-SI-15 unit checks: the Content-Security-Policy string per environment, the per-request nonce, the header on every
 // proxy outcome (page, redirect-free pass, 404 rewrite, 400), and the static-asset header in next.config.ts.
@@ -254,5 +261,52 @@ describe("proxy matcher", () => {
     expect(regex.test("/_next/static/chunks/main.js")).toBe(false);
     expect(regex.test("/_next/image?url=x")).toBe(false);
     expect(regex.test("/favicon.ico")).toBe(false);
+  });
+});
+
+describe("WEB_CSP_MODE (strict by default)", () => {
+  it("is enforce when the variable is unset, empty or not exactly report-only", () => {
+    expect(cspModeFromEnv(undefined)).toBe("enforce");
+    expect(cspModeFromEnv("")).toBe("enforce");
+    expect(cspModeFromEnv("Report-Only")).toBe("enforce");
+    expect(cspModeFromEnv("off")).toBe("enforce");
+    expect(cspModeFromEnv("report-only ")).toBe("enforce");
+  });
+
+  it("is report-only only for the exact value", () => {
+    expect(cspModeFromEnv("report-only")).toBe("report-only");
+  });
+
+  it("sends the enforcing header by default, and never the report-only one", async () => {
+    vi.stubEnv("WEB_CSP_MODE", "");
+    const result = await visit("/");
+    expect(result.csp).toContain("script-src 'self'");
+    const response = await proxy(new NextRequest("http://localhost/"));
+    expect(response.headers.get(CSP_REPORT_ONLY_HEADER)).toBeNull();
+  });
+
+  it("sends the same policy as report-only when the mode is report-only, and no enforcing header", async () => {
+    vi.stubEnv("WEB_CSP_MODE", "report-only");
+    const response = await proxy(new NextRequest("http://localhost/"));
+    expect(response.headers.get(CSP_HEADER)).toBeNull();
+    const reportOnly = response.headers.get(CSP_REPORT_ONLY_HEADER) ?? "";
+    expect(reportOnly).toContain("script-src 'self'");
+    expect(directives(reportOnly).get("script-src")).not.toContain("'unsafe-inline'");
+    expect(reportOnly).not.toContain("unsafe-eval");
+  });
+
+  it("keeps the nonce in the report-only policy and on the request the nonce is read from", async () => {
+    vi.stubEnv("WEB_CSP_MODE", "report-only");
+    const response = await proxy(new NextRequest("http://localhost/"));
+    const reportOnly = response.headers.get(CSP_REPORT_ONLY_HEADER);
+    expect(nonceIn(reportOnly)).toBeTruthy();
+    expect(response.headers.get("x-middleware-request-x-nonce")).toBe(nonceIn(reportOnly));
+  });
+
+  it("an unknown mode gives the enforcing header, so a typo cannot weaken the policy", async () => {
+    vi.stubEnv("WEB_CSP_MODE", "disabled");
+    const response = await proxy(new NextRequest("http://localhost/"));
+    expect(response.headers.get(CSP_REPORT_ONLY_HEADER)).toBeNull();
+    expect(response.headers.get(CSP_HEADER)).toContain("script-src 'self'");
   });
 });

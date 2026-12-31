@@ -73,3 +73,18 @@ export function buildContentSecurityPolicy({ nonce, development }: CspOptions): 
 export function isDevelopmentBuild(): boolean {
   return process.env.NODE_ENV === "development";
 }
+
+// How the policy is delivered. "enforce" (the default, and what any unknown value gives) sends Content-Security-Policy, so
+// the browser blocks what the policy forbids. "report-only" sends Content-Security-Policy-Report-Only: the browser reports
+// violations and still runs them. Use it only to diagnose a local page, never for a shared or production environment.
+export const CSP_REPORT_ONLY_HEADER = "Content-Security-Policy-Report-Only";
+export type CspMode = "enforce" | "report-only";
+
+// Reads WEB_CSP_MODE. Anything other than the exact word "report-only" is enforce, so a typo can never weaken the policy.
+export function cspModeFromEnv(value: string | undefined): CspMode {
+  return value === "report-only" ? "report-only" : "enforce";
+}
+
+export function cspHeaderFor(mode: CspMode): string {
+  return mode === "report-only" ? CSP_REPORT_ONLY_HEADER : CSP_HEADER;
+}

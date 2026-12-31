@@ -7,6 +7,8 @@ import {
   NONCE_REQUEST_HEADER,
   buildContentSecurityPolicy,
   createNonce,
+  cspHeaderFor,
+  cspModeFromEnv,
   isDevelopmentBuild,
 } from "./lib/csp";
 
@@ -139,6 +141,9 @@ async function decide(request: NextRequest): Promise<Decision> {
 export async function proxy(request: NextRequest): Promise<NextResponse> {
   const nonce = createNonce();
   const csp = buildContentSecurityPolicy({ nonce, development: isDevelopmentBuild() });
+  // WEB_CSP_MODE selects the response header name only. The policy text, and the request header Next reads the nonce
+  // from, are the same in both modes.
+  const policyHeader = cspHeaderFor(cspModeFromEnv(process.env.WEB_CSP_MODE));
   const decision = await decide(request);
 
   if (decision === "bad-request") {
@@ -146,7 +151,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
       status: 400,
       headers: { "content-type": "text/plain; charset=utf-8" },
     });
-    response.headers.set(CSP_HEADER, csp);
+    response.headers.set(policyHeader, csp);
     return response;
   }
 
@@ -161,7 +166,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
           request: { headers: requestHeaders },
         })
       : NextResponse.next({ request: { headers: requestHeaders } });
-  response.headers.set(CSP_HEADER, csp);
+  response.headers.set(policyHeader, csp);
   return response;
 }
 
