@@ -174,3 +174,107 @@ def test_t_b2_09_audit_detail_keeps_only_allowed_keys() -> None:
     assert set(cleaned) == {"permission", "reason", "count"}
     assert len(cleaned["reason"]) == 120
     assert "secret-value" not in str(cleaned)
+
+
+# --- B02 default deny: revoked, target-only and disabled users; latent target grants ---------------
+
+
+def _denials(engine: Engine, project_id: uuid.UUID) -> int:
+    return len(_audit_rows(engine, project_id=project_id, outcome="denied"))
+
+
+def _target_only_user(engine: Engine, project: dict[str, Any]) -> dict[str, Any]:
+    """A user with a target grant on the project and no project membership."""
+    from app.db.schema import target_memberships, targets
+
+    login = f"target-only-{uid()}"
+    user_id = insert_user(login, "Target-only user")
+    with engine.begin() as conn:
+        target_id = conn.execute(select(targets.c.id).where(targets.c.project_id == project["project_id"])).scalar_one()
+        conn.execute(
+            insert(target_memberships).values(
+                project_id=project["project_id"], target_id=target_id, user_id=user_id, role="requester"
+            )
+        )
+    return {"login": login, "user_id": user_id}
+
+
+def test_t_b2_10_revoked_membership_is_404_on_the_next_call(
+    tmp_path: Path, app_engine: Engine, owner_engine: Engine
+) -> None:
+    member = _project_with_member(app_engine, "viewer")
+    with _client(tmp_path, app_engine, member["login"]) as client:
+        assert client.get(f"/api/v1/projects/{member['slug']}").status_code == 200
+        # The membership row is deleted with the same statement remove_member runs, through the owner role.
+        with owner_engine.begin() as conn:
+            conn.execute(
+                project_memberships.delete().where(
+                    project_memberships.c.project_id == member["project_id"],
+                    project_memberships.c.user_id == member["user_id"],
+                )
+            )
+        before = _denials(app_engine, member["project_id"])
+        assert client.get(f"/api/v1/projects/{member['slug']}").status_code == 404
+    assert _denials(app_engine, member["project_id"]) == before + 1
+
+
+def test_t_b2_11_target_only_user_gets_404_on_project_routes(tmp_path: Path, app_engine: Engine) -> None:
+    project = _project_with_member(app_engine, "admin")
+    grant = _target_only_user(app_engine, project)
+    with _client(tmp_path, app_engine, grant["login"]) as client:
+        # Membership is checked first, so the target grant never opens the project.
+        assert client.get(f"/api/v1/projects/{project['slug']}").status_code == 404
+        assert client.get(f"/api/v1/projects/{project['slug']}/targets").status_code == 404
+    assert _denials(app_engine, project["project_id"]) == 2
+
+
+def test_t_b2_12_disabled_user_gets_401_on_the_next_request(
+    tmp_path: Path, app_engine: Engine, owner_engine: Engine
+) -> None:
+    from app.db.schema import users
+
+    member = _project_with_member(app_engine, "admin")
+    with _client(tmp_path, app_engine, member["login"]) as client:
+        assert client.get(f"/api/v1/projects/{member['slug']}").status_code == 200
+        with owner_engine.begin() as conn:
+            conn.execute(users.update().where(users.c.login == member["login"]).values(status="disabled"))
+        assert client.get(f"/api/v1/projects/{member['slug']}").status_code == 401
+
+
+def test_t_b2_13_latent_target_grants_survive_member_removal(tmp_path: Path, app_engine: Engine) -> None:
+    """LATENT (B02 gap 10, PM decision). Nothing in app/ writes target_memberships, so removing a project member
+    leaves that member's target grants in place. This test fails when a writer appears: add the revoke-on-removal
+    path in the same change and then update this test."""
+    import re
+
+    from app.db.schema import target_memberships
+
+    writes = re.compile(
+        r"(?:insert|update|delete)\(\s*target_memberships\b"
+        r"|target_memberships\.(?:insert|update|delete)\("
+        r"|(?i:insert\s+into|update|delete\s+from)\s+target_memberships\b"
+    )
+    app_root = Path(__file__).resolve().parents[2] / "app"
+    writers = sorted(
+        str(path.relative_to(app_root))
+        for path in app_root.rglob("*.py")
+        if writes.search(path.read_text(encoding="utf-8"))
+    )
+    assert writers == [], f"target_memberships now has a writer ({writers}): add the revoke-on-removal path"
+
+    admin = _project_with_member(app_engine, "admin")
+    grant = _target_only_user(app_engine, admin)
+    with app_engine.begin() as conn:
+        conn.execute(
+            insert(project_memberships).values(
+                project_id=admin["project_id"], user_id=grant["user_id"], role="requester"
+            )
+        )
+    with _client(tmp_path, app_engine, admin["login"]) as client:
+        removed = client.delete(f"/api/v1/projects/{admin['slug']}/members/{grant['login']}")
+        assert removed.status_code == 204
+    with app_engine.connect() as conn:
+        grants = conn.execute(
+            select(target_memberships.c.id).where(target_memberships.c.user_id == grant["user_id"])
+        ).all()
+    assert len(grants) == 1
