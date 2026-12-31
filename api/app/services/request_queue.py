@@ -172,7 +172,7 @@ class RequestQueue:
         now = self._clock()
         found: list[RequestRecord] = []
         for record in self._store.list_all():
-            if record.project_id not in self._projects:
+            if not self.allows_project(record.project_id):
                 continue
             record = self._sweep(record, now)
             if record.state in CLAIMABLE:
