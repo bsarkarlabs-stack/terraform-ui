@@ -6,7 +6,7 @@ Every project route goes through require_project, so unauthorized access is deci
 from __future__ import annotations
 
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
@@ -15,9 +15,6 @@ from sqlalchemy import select
 from app.auth.identity import Identity, current_identity, runtime_engine
 from app.auth.rbac import ProjectContext, require_project, visible_target_ids
 from app.db.schema import audit_events, project_memberships, projects, stacks, targets
-
-if TYPE_CHECKING:
-    from app.routers.project_admin_api import StackOut
 
 router = APIRouter(prefix="/api/v1/projects", tags=["projects"])
 
@@ -36,6 +33,14 @@ class TargetOut(BaseModel):
     environment: str
     region_label: str
     status: str
+
+
+class StackOut(BaseModel):
+    target_key: str
+    source_dir: str
+    state_key_ref: str | None
+    status: str
+    depends_on: str | None = None
 
 
 class AuditOut(BaseModel):
@@ -140,9 +145,6 @@ def list_stacks(
 ) -> list[StackOut]:
     """Read-only stack list for project members (D-031). Limited to this project. Stacks on a restricted target
     the caller cannot read are omitted, the same way GET /targets hides that target."""
-    # Imported here: project_admin_api already imports ProjectOut and TargetOut from this module.
-    from app.routers.project_admin_api import StackOut
-
     engine = runtime_engine(request)
     with engine.connect() as conn:
         visible = visible_target_ids(conn, ctx, "read")
