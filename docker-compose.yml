@@ -6,7 +6,10 @@
 #
 # Only web and api are reachable from the host, and only on 127.0.0.1.
 # Secrets come from .env (git-ignored). Copy .env.example to .env and set real local values.
-# migrate, api and web run as the non-root user of their image. Only the one-off `tests` service runs as root.
+# No service in this file runs as root: migrate, api, web and tests use their image's app user, validator uses 10001.
+# The db image starts its entrypoint as root and drops to the postgres user itself.
+# Networks: `app` is the normal network (web reaches api). `data` is internal (no route out) and only the services that
+# use PostgreSQL join it: db, migrate, api and tests. web cannot reach db.
 # Before the first start: scripts/make-mock-source.sh and `mkdir -p work/_validation`.
 # Linux hosts: export SBE_APP_UID=$(id -u) SBE_APP_GID=$(id -g) before building, so the api user can write ./work.
 name: sbe-platform
@@ -29,7 +32,9 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
-    # No host port: only other containers reach the database (test override adds 127.0.0.1:5433).
+    # No host port. Reachable only on the internal `data` network, by the services listed under `networks` below.
+    networks:
+      - data
 
   # One-shot: owner role runs the migrations, then the local demo seed. Exits when done.
   migrate:
@@ -42,6 +47,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    networks:
+      - data
     environment:
       APP_ENV: local
       DATABASE_URL_MIGRATE: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
@@ -58,6 +65,9 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+    networks:
+      - app
+      - data
     environment:
       APP_ENV: local
       # Runtime role only. The owner role is not used by the running API.
@@ -118,6 +128,8 @@ services:
       API_BASE_URL: http://api:8000
     depends_on:
       - api
+    networks:
+      - app
     ports:
       # Host port is 3000 for the laptop stack; the acceptance driver sets WEB_HOST_PORT=13000.
       - "127.0.0.1:${WEB_HOST_PORT:-3000}:3000"
@@ -129,19 +141,33 @@ services:
     build:
       context: ./api
       dockerfile: Dockerfile.test
-    user: root  # reads the root-owned read-only mount
+      args: *api-user
+    # Non-root: the image's app user (Dockerfile.test), the same uid as the api image.
     depends_on:
       db:
         condition: service_healthy
+    networks:
+      - data
     environment:
       APP_ENV: local
       TEST_OWNER_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/sbe_test
       TEST_APP_DATABASE_URL: postgresql+psycopg://sbe_app:${APP_DB_PASSWORD}@db:5432/sbe_test
-    # Tests read repository files (compose files, .cursor, web), so the whole repository is mounted, read-only.
+    # Tests read repository files (compose files, .cursor, web, docs), so the whole repository is mounted, read-only.
+    # The root .env is hidden behind an empty file, so the container never sees the secrets in it. No test opens
+    # REPO_ROOT/.env (grep of api/tests). Compose reads .env on the host for ${...} interpolation, so nothing from it
+    # needs to be inside this container.
     working_dir: /srv/repo/api
     volumes:
       - ./:/srv/repo:ro
+      - ./docker/tests/empty-env.txt:/srv/repo/.env:ro
     command: ["pytest", "-q", "--tb=short", "-p", "no:cacheprovider"]
+
+networks:
+  # Normal network. web reaches api here, and api publishes the host port on 127.0.0.1.
+  app:
+  # No route to the host or the internet. Holds PostgreSQL and the services that use it.
+  data:
+    internal: true
 
 volumes:
   db-data:

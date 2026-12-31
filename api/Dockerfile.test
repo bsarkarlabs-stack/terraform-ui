@@ -12,3 +12,13 @@ RUN apt-get update \
 COPY requirements.lock requirements.txt requirements-dev.txt ./
 RUN pip install --no-cache-dir --require-hashes -r requirements.lock \
  && pip install --no-cache-dir -r requirements-dev.txt
+
+# Non-root test user, the same uid and gid handling as the api image (api/Dockerfile). Root is refused.
+# The repository mount is read-only, so the user only needs to read it. Tests write to tmp_path under /tmp.
+ARG APP_UID=10001
+ARG APP_GID=10001
+RUN test "$APP_UID" -ne 0 && test "$APP_GID" -ne 0 \
+ && groupadd --non-unique --gid "$APP_GID" app \
+ && useradd --non-unique --no-log-init --uid "$APP_UID" --gid "$APP_GID" --home-dir /home/app --create-home app
+
+USER app
