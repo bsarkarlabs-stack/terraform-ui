@@ -25,6 +25,22 @@ export function postRepository(
   return apiPost<ReferenceOut>(`/api/v1/projects/${segment(slug)}/repositories`, body);
 }
 
+// Names only from the installation's source registry (D6). Paths are never sent to the portal.
+export function listSourceNames(slug: string): Promise<ApiResult<{ names: string[] }>> {
+  return apiGet<{ names: string[] }>(`/api/v1/projects/${segment(slug)}/source-registry`);
+}
+
+export function linkRepositorySource(
+  slug: string,
+  label: string,
+  sourceName: string | null,
+): Promise<ApiResult<{ label: string; source_name: string | null }>> {
+  return apiPatch<{ label: string; source_name: string | null }>(
+    `/api/v1/projects/${segment(slug)}/repositories/${segment(label)}/source`,
+    { source_name: sourceName },
+  );
+}
+
 export function listMembers(slug: string): Promise<ApiResult<MemberOut[]>> {
   return apiGet<MemberOut[]>(`/api/v1/projects/${segment(slug)}/members`);
 }

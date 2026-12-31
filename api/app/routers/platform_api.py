@@ -220,6 +220,7 @@ def list_connections(request: Request, ctx: ProjectContext = Depends(require_pro
                 repository_connections.c.repo_ref,
                 repository_connections.c.default_branch,
                 repository_connections.c.status,
+                repository_connections.c.source_name,
             )
             .where(repository_connections.c.project_id == ctx.project_id)
             .order_by(repository_connections.c.label)
@@ -235,7 +236,13 @@ def list_connections(request: Request, ctx: ProjectContext = Depends(require_pro
             for a in accounts
         ],
         "repositories": [
-            {"label": r.label, "repo_ref": r.repo_ref, "default_branch": r.default_branch, "status": r.status}
+            {
+                "label": r.label,
+                "repo_ref": r.repo_ref,
+                "default_branch": r.default_branch,
+                "status": r.status,
+                "source_name": r.source_name,
+            }
             for r in repos
         ],
     }

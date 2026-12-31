@@ -126,7 +126,14 @@ export type AgentOut = {
 
 export type AwsAccountOut = { label: string; environment: string; connection_status: string; status: string };
 
-export type RepositoryOut = { label: string; repo_ref: string; default_branch: string; status: string };
+// source_name is the linked local source name from the operator's registry, or null. Never a path.
+export type RepositoryOut = {
+  label: string;
+  repo_ref: string;
+  default_branch: string;
+  status: string;
+  source_name: string | null;
+};
 
 export type ConnectionsOut = { aws_accounts: AwsAccountOut[]; repositories: RepositoryOut[] };
 

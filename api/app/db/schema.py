@@ -220,9 +220,15 @@ repository_connections = Table(
     Column("repo_ref", _str(200), nullable=False),  # owner/name only
     Column("default_branch", _str(120), nullable=False, server_default="main"),
     Column("credential_ref", _str(120), nullable=True),  # secret reference name only
+    # 0035: the name of a local source in the operator's source registry (D6). Never a path.
+    Column("source_name", _str(63), nullable=True),
     Column("status", _str(16), nullable=False, server_default="unverified"),
     _created(),
     UniqueConstraint("project_id", "label", name="uq_repository_connections_project_label"),
+    CheckConstraint(
+        "source_name IS NULL OR source_name ~ '^[a-z0-9][a-z0-9-]{0,62}$'",
+        name="ck_repository_connections_source_name",
+    ),
     UniqueConstraint("id", "project_id", name="uq_repository_connections_id_project"),
     _in("repository_connections", "provider", REPO_PROVIDERS),
     _in("repository_connections", "status", REPO_STATUS),

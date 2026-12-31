@@ -2,6 +2,7 @@
 
 // K03 connection references and simulated tests. Server-only. Flag connection_tests.
 import { retryConnection, saveConnection, testConnection, type ConnectionRefOut, type ConnectionTestOut } from "@/lib/api/connections";
+import { linkRepositorySource } from "@/lib/api/references";
 import { featureEnabled } from "@/lib/features";
 import { explainFailure, fail, type ManageResult } from "@/lib/actions/result";
 
@@ -62,4 +63,17 @@ export async function retryConnectionAction(input: {
     return explainFailure(retried, "retrying a connection test") as Extract<ManageResult, { ok: false }>;
   }
   return { ok: true, data: retried.data };
+}
+
+// Link a repository reference to a name from the source registry (D6). Admin only on the server.
+export async function linkRepositorySourceAction(input: {
+  slug: string;
+  label: string;
+  sourceName: string | null;
+}): Promise<{ ok: true } | { ok: false; message: string }> {
+  const result = await linkRepositorySource(input.slug, input.label, input.sourceName);
+  if (!result.ok) {
+    return { ok: false, message: "The source could not be linked. Check that the name is listed for this installation." };
+  }
+  return { ok: true };
 }

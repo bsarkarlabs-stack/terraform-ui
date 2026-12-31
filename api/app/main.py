@@ -39,6 +39,7 @@ from app.routers import (
     projects_ec2_pilot_api,
     requests_api,
     runs_api,
+    source_registry_api,
     source_stacks_api,
     subnets,
     validation_api,
@@ -194,6 +195,7 @@ def create_app(
     app.include_router(agent_enrollments_api.router)
     app.include_router(mcp_access_api.router)
     app.include_router(source_stacks_api.router)
+    app.include_router(source_registry_api.router)
     app.include_router(project_drafts_api.router)
     app.include_router(features_api.router)
     app.include_router(project_activation_api.router)

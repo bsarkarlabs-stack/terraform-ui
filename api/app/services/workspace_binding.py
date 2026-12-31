@@ -13,8 +13,10 @@ from pathlib import Path
 
 from sqlalchemy import Engine, select
 
-from app.db.schema import leases, repository_connections, requests, stacks
+from app.db.schema import leases, requests, stacks
 from app.discovery.config import resolve_project_source
+from app.discovery.source_registry import linked_path
+from app.services.connection_sources import connection_name_for_stack
 from app.services.workspace import WorkspaceError
 
 
@@ -40,11 +42,7 @@ def database_resolver(engine: Engine, environ: Mapping[str, str]) -> BindingReso
             ).first()
             if row is None:
                 raise WorkspaceError("Workspace cannot be bound: unknown request.")
-            connected = conn.execute(
-                select(repository_connections.c.id)
-                .where(repository_connections.c.project_id == row.project_id)
-                .limit(1)
-            ).first()
+            connected, linked_name = connection_name_for_stack(conn, row.project_id, row.stack_id)
             query = select(stacks.c.source_dir).where(stacks.c.project_id == row.project_id)
             if row.stack_id is not None:
                 query = query.where(stacks.c.id == row.stack_id, stacks.c.status == "active")
@@ -55,7 +53,7 @@ def database_resolver(engine: Engine, environ: Mapping[str, str]) -> BindingReso
                 select(leases.c.agent_session_id).where(leases.c.request_id == row.id, leases.c.released_at.is_(None))
             ).scalar()
         source = resolve_project_source(
-            has_connection=connected is not None, connection_source=None, environ=settings
+            has_connection=connected, connection_source=linked_path(linked_name, settings), environ=settings
         ).path
         if source is None:
             raise WorkspaceError("No Terraform source is configured for this request's project.")

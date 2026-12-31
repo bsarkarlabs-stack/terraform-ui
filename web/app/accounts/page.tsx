@@ -4,6 +4,8 @@ import { AwsAccountForm, RepositoryForm } from "@/components/ManageForms";
 import { EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
 import { getConnections } from "@/lib/api/audit-and-connections";
 import { listConnections } from "@/lib/api/connections";
+import { listSourceNames } from "@/lib/api/references";
+import { LinkSourceForm } from "@/components/accounts/LinkSourceForm";
 import { featureEnabled } from "@/lib/features";
 import { resolveProject } from "@/lib/project-session";
 import { ConnectionTests } from "./ConnectionTests";
@@ -35,6 +37,7 @@ async function AccountsContent({ searchParams }: { searchParams: SearchParams })
   const canManage = resolved.project.role === "admin";
   const testsOn = await featureEnabled("connection_tests");
   const savedConnections = testsOn ? await listConnections(slug) : null;
+  const sourceNames = canManage ? await listSourceNames(slug) : null;
 
   return (
     <>
@@ -95,6 +98,7 @@ async function AccountsContent({ searchParams }: { searchParams: SearchParams })
                 <th>Repository</th>
                 <th>Default branch</th>
                 <th>Status</th>
+                <th>Linked source</th>
               </tr>
             </thead>
             <tbody>
@@ -106,6 +110,13 @@ async function AccountsContent({ searchParams }: { searchParams: SearchParams })
                   </td>
                   <td>{r.default_branch}</td>
                   <td>{r.status}</td>
+                  <td>
+                    {canManage && sourceNames?.ok ? (
+                      <LinkSourceForm slug={slug} label={r.label} current={r.source_name} names={sourceNames.data.names} />
+                    ) : (
+                      (r.source_name ?? "Not linked")
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

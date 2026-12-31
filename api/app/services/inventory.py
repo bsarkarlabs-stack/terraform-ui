@@ -69,6 +69,7 @@ from app.discovery.reconcile import (
     TerraformDeclaration,
     reconcile,
 )
+from app.discovery.source_registry import linked_path
 from app.domain.inventory_verification import effective_status
 from app.integrations.aws_discovery import (
     AwsDiscoveryResult,
@@ -80,6 +81,7 @@ from app.integrations.aws_discovery import (
 )
 from app.integrations.interfaces import NotConfiguredError
 from app.services.audit import record
+from app.services.connection_sources import connection_name_for_stack
 from app.services.instance_type_catalog import CatalogCollector, refresh_catalog
 
 if TYPE_CHECKING:  # the HCL parser is loaded only when a source is read (see _source_facts)
@@ -315,23 +317,22 @@ def configured_source_root() -> Path | None:
         return None
 
 
-def source_root_for_project(has_connection: bool, environ: Mapping[str, str]) -> Path | None:
+def source_root_for_project(
+    has_connection: bool, environ: Mapping[str, str], connection_source: str | None = None
+) -> Path | None:
     """B6 / H5: the Terraform source root of one project, through resolve_project_source. A project with a repository
     connection never gets SBE_SOURCE_REPO. The schema stores no source reference on a connection yet (decision D6,
     open), so a connected project resolves to not configured: its AWS items get ownership unknown, never unmanaged."""
-    return resolve_project_source(has_connection=has_connection, connection_source=None, environ=environ).path
+    return resolve_project_source(
+        has_connection=has_connection, connection_source=connection_source, environ=environ
+    ).path
 
 
 def project_source_root(engine: Engine, project_id: uuid.UUID) -> Path | None:
-    """The per-run source of a project (B6). Reads only whether the project has a repository connection."""
+    """The per-run source of a project (B6, D6). The linked registry name gives the path; none is stored."""
     with engine.connect() as conn:
-        has_connection = (
-            conn.execute(
-                select(repository_connections.c.id).where(repository_connections.c.project_id == project_id).limit(1)
-            ).first()
-            is not None
-        )
-    return source_root_for_project(has_connection, os.environ)
+        has_connection, name = connection_name_for_stack(conn, project_id, None)
+    return source_root_for_project(has_connection, os.environ, linked_path(name, os.environ))
 
 
 @dataclass(frozen=True)
