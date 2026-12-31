@@ -215,9 +215,10 @@ class RequestQueue:
         try:
             final = self._store.put(saved.with_changes(workspace=folder))
         except Exception:
-            # The clone exists but the claim was not recorded with it. Remove it and give the request back.
-            self._discard_workspace(record.id)
+            # The clone exists but the claim was not recorded with it. Give the request back first: the lease is
+            # released, so the I02-B ownership check in _discard_workspace no longer refuses the removal.
             self._store.put(saved.with_changes(state=record.state, lease=None, workspace=None))
+            self._discard_workspace(record.id)
             raise
         return final, token
 
@@ -490,11 +491,17 @@ class RequestQueue:
     def _discard_workspace(self, request_id: str) -> None:
         """The one removal path for a request's clone (E5-1). Called only after the lease change is stored.
 
-        A folder that cannot be removed now is left for the recovery pass, which removes it at startup and on each
-        interval. The state change is not undone for it. Only the error type is logged, because the error text
+        I02-B: a store that checks ownership (PostgresRequestStore) removes the clone only when no lease is open on the
+        request, under the request row lock. When it refuses, the folder is kept and logged; the recovery pass decides
+        later. A folder that cannot be removed now is left for the recovery pass, which removes it at startup and on
+        each interval. The state change is not undone for it. Only the error type is logged, because the error text
         contains the local path."""
+        guard = getattr(self._store, "remove_clone_if_unclaimed", None)
         try:
-            self._workspaces.remove(request_id)
+            if guard is None:
+                self._workspaces.remove(request_id)
+            elif not guard(request_id, lambda: self._workspaces.remove(request_id)):
+                logger.info("workspace of %s kept: a live claim owns it; the recovery pass decides.", request_id)
         except OSError as exc:
             logger.warning(
                 "workspace of %s could not be removed now; the recovery pass retries: %s",
