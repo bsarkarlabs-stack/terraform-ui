@@ -7,6 +7,7 @@ export type FeatureName =
   | "token_rotation"
   | "connection_tests"
   | "project_activation"
+  | "ec2_pilot"
   | "plan_and_approval"
   | "simulated_apply"
   | "background_runs"

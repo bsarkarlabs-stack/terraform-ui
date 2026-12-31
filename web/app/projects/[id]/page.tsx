@@ -5,6 +5,7 @@ import { BACKGROUND_NOT_CONFIGURED_LABEL } from "@/lib/agent-execution-status";
 import { DefinitionList, EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
 import { listAgents } from "@/lib/api/audit-and-connections";
 import { getProject, listTargets } from "@/lib/api/projects";
+import { featureEnabled } from "@/lib/features";
 
 type Params = Promise<{ id: string }>;
 
@@ -20,6 +21,8 @@ export default async function ProjectOverviewPage({ params }: { params: Params }
   }
   const [targets, agents] = await Promise.all([listTargets(id), listAgents(project.data.slug)]);
   const slug = encodeURIComponent(project.data.slug);
+  // Optional pages (D-035): a link appears only when its flag is on. Each page checks the flag and the role itself.
+  const [ec2Pilot, activation] = await Promise.all([featureEnabled("ec2_pilot"), featureEnabled("project_activation")]);
 
   return (
     <>
@@ -34,6 +37,16 @@ export default async function ProjectOverviewPage({ params }: { params: Params }
             <Link className="btn secondary" href={`/projects/${slug}/settings`}>
               Project settings
             </Link>
+            {activation && project.data.role === "admin" && (
+              <Link className="btn secondary" href={`/projects/${slug}/activation`}>
+                Activation
+              </Link>
+            )}
+            {ec2Pilot && (
+              <Link className="btn secondary" href={`/projects/${slug}/ec2-pilot`}>
+                EC2 pilot
+              </Link>
+            )}
           </>
         }
       />
