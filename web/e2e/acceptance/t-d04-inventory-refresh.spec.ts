@@ -395,8 +395,11 @@ test("T-D04: inventory and impact stay inside the selected project", async ({ pa
 
   // Filter form stays keyboard reachable after a project switch.
   await page.goto(`/inventory?project=${PROJECT}`);
-  await page.getByLabel("Target", { exact: true }).focus();
-  await expect(page.getByLabel("Target", { exact: true })).toBeFocused();
+  // The first focus can land on the server-rendered select before hydration replaces it, so retry until it sticks.
+  await expect(async () => {
+    await page.getByLabel("Target", { exact: true }).focus();
+    await expect(page.getByLabel("Target", { exact: true })).toBeFocused({ timeout: 500 });
+  }).toPass({ timeout: 10000 });
   await page.keyboard.press("Tab");
   await expect(page.getByLabel("Resource type", { exact: true })).toBeFocused();
 });
