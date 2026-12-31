@@ -16,7 +16,9 @@ export type FeatureName =
   | "subnet_pilot"
   | "validation_feedback"
   | "cursor_context_panel"
-  | "agent_recovery";
+  | "agent_recovery"
+  | "onboarding_edit"
+  | "onboarding_connections";
 
 export async function featureEnabled(name: FeatureName): Promise<boolean> {
   const result = await apiGet<Partial<Record<FeatureName, boolean>>>("/api/v1/features");

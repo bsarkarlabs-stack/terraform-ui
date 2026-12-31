@@ -43,6 +43,7 @@ FEATURES: dict[str, Feature] = {
     "client_lifecycle": Feature("J02", "Second client and offboarding"),
     "agent_recovery": Feature("E04", "Recovery timeline after simulated agent loss (read only)"),
     "onboarding_edit": Feature("K05", "Onboarding edit and disconnect"),
+    "onboarding_connections": Feature("K01", "Onboarding connection references panel"),
 }
 
 
