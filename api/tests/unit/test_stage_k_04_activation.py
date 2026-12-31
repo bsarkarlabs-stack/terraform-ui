@@ -383,7 +383,8 @@ class _FakeEngine:
 
 def _app(*, features: frozenset[str], project: uuid.UUID, role: str | None, audit: list[dict[str, Any]]) -> FastAPI:
     """Only the K04 router, with the same settings object the flag check reads. app.main is not imported, so this
-    runs without the full start-up chain; the registration in app.main is checked by the container run."""
+    runs without the full start-up chain. The registration of both routes on the real app is asserted in
+    tests/db/test_k04_activation_tenant_isolation.py (test_both_k04_routes_are_registered_on_the_app)."""
     app = FastAPI()
     app.state.app_settings = replace(AppSettings.from_env(), features=features)
     app.include_router(project_activation_api.router)
@@ -435,8 +436,17 @@ def test_a_member_without_the_admin_role_is_refused_and_audited(role: str, monke
 
 
 def test_a_non_member_gets_404_not_403(monkeypatch: pytest.MonkeyPatch) -> None:
-    client, _ = _client(_routable_snapshot(), role=None, monkeypatch=monkeypatch)
+    client, audit = _client(_routable_snapshot(), role=None, monkeypatch=monkeypatch)
     assert client.get("/api/v1/projects/acme-a/activation/preview").status_code == 404
+    denials = [row for row in audit if row.get("action") == "access.denied"]
+    assert len(denials) == 1
+    assert denials[0]["detail"] == {"permission": "manage_project", "role": "none"}
+
+
+def test_the_project_activation_flag_is_off_in_settings_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SBE_FEATURE_FLAGS", raising=False)
+    settings = AppSettings.from_env()
+    assert FLAG not in settings.features
 
 
 def test_an_admin_sees_the_routing_preview_for_their_project(monkeypatch: pytest.MonkeyPatch) -> None:
