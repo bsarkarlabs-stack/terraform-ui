@@ -56,6 +56,24 @@ is not accepted. No full regression has been run on it.
 | T-SI-19 (part of I02) | I | 1 | P2 | B06 | Rohan / QA Aman | `api/app/routers/events_api.py`, `test_stage_i_event_hold.py` | QA PASS 16:45 (VERIFIED withheld: dependency B06 has no status row, D-037): Aman independent container rerun **1 passed in 12.10s**, exit 0. Hashes unchanged: `events_api.py` `EF73B89C…`, test `9A856A6C…`. Not formal C-F acceptance | PASS Aman 16:45 | S | hashes |
 | INT-1 | - | 1 | P1 | first Laptop 2 handover | Aarav, Kavya, QA | integration on `dev`, conflicts, migration order | Merged `ea595a7` as `269aad0`. No file overlap. Empty join `0021` makes one Alembic head. Zoya static QA 2026-12-31 on 878205d: PASS on 5 static checks (merge loses no work, one Alembic head, flags OFF, no new secrets, Laptop 2 worktree untouched). Runtime checks still open: `alembic upgrade head` on fresh PostgreSQL 16, flag 404s, pytest, performance scripts, independent isolation check. Laptop 2 worktree not touched. Return to `parallel-development` waits QA | Built. QA open | M per handover | eef5a5b |
 | Z01-Z04 | Z | 1 | P1 | all accepted, PERF-01 | Aarav, Meera's role, Vikram, Naina | release evidence | Waiting: all | Open | L | - |
+| R01 | R | 1 | Not recorded | - | Aarav / Naina | Not in TRACEABILITY (no path) | Open (inventory notes only) | Open, no QA evidence (EVIDENCE.md:6, :85) | Not recorded | - |
+| R02 | R | 1 | Not recorded | R01 | Kavya / Naina | Not in TRACEABILITY | Open | Open, no evidence (TRACEABILITY.md:10 "not started") | Not recorded | - |
+| R03 | R | 1 | Not recorded | R01 | Nikhil / Aman | Not in TRACEABILITY | Open | Open, partial evidence (EVIDENCE.md:7, versions only) | Not recorded | - |
+| R04 | R | 1 | Not recorded | R03 | Meera / Naina | Not in TRACEABILITY | Open | Open, no evidence (EVIDENCE.md:9 provisional note only) | Not recorded | - |
+| R05 | R | 1 | Not recorded | R02, R04 | Kavya / Meera | Not in TRACEABILITY | Open | Open, no evidence (EVIDENCE.md:28 assignment only) | Not recorded | - |
+| R06 | R | 1 | Not recorded | R01 | Aarav / Naina | Not in TRACEABILITY | Open | Open, partial (EVIDENCE.md:8 timer listed, first firing not observed) | Not recorded | - |
+| A01 | A | 1 | Not recorded | R03 | Neha / Ritu | `web/app/` (TRACEABILITY.md:15) | Open | Open, incomplete (EVIDENCE.md:60) | Not recorded | - |
+| A02 | A | 1 | Not recorded | A01 | Ananya / Ritu | `web/components/ResourceRequestForm.tsx` (TRACEABILITY.md:16) | Failed verification | FAIL (verdicts.tsv:9; EVIDENCE.md:97 handback not accepted) | Not recorded | - |
+| A03 | A | 1 | Not recorded | A02 | Isha / Ritu | `web/` (TRACEABILITY.md:17) | Failed verification | FAIL (verdicts.tsv:10; EVIDENCE.md:60) | Not recorded | - |
+| B01 | B | 1 | Not recorded | R03, A01 | Arjun / Aman | `api/app/` (TRACEABILITY.md:18) | Targeted PASS (working tree, no commit SHA; verdicts.tsv:4) | Not VERIFIED. Rerun on df700b45 due. Frozen cand5 44 passed, 2 skipped (EVIDENCE.md:161). Earlier FAIL superseded (EVIDENCE.md:53 to :65) | Not recorded | - |
+| B02 | B | 1 | Not recorded | B01 | Sana / Aman | `api/app/` (TRACEABILITY.md:19) | Open | Open, no evidence recorded | Not recorded | - |
+| B03 | B | 1 | Not recorded | B02 | Rohan / Aman | `api/app/` (TRACEABILITY.md:20) | Open | Open, no evidence recorded | Not recorded | - |
+| B04 | B | 1 | Not recorded | B03 | Arjun / Aman | `api/app/` (TRACEABILITY.md:21; GAP-33) | Open | Open, no evidence recorded | Not recorded | - |
+| B05 | B | 1 | Not recorded | B04 | Tanvi / Aman | `api/app/` (TRACEABILITY.md:22; GAP-33) | Open | Open, no evidence recorded | Not recorded | - |
+| B06 | B | 1 | Not recorded | B03 | Rohan / Aman | `api/app/` (TRACEABILITY.md:23) | Open | Open, returned with no verdict (EVIDENCE.md:28). No status row before this one, so must not be VERIFIED | Not recorded | - |
+| B07 | B | 1 | Not recorded | B01, B05, B06 | Nikhil / Aman | `docker-compose.yml` (TRACEABILITY.md:24) | Open (review: incorrect) | Open, incorrect: mock source script missing (TRACEABILITY.md:24), no verdict | Not recorded | - |
+| I01 | I | 1 | Not recorded | R03 | Omkar / Zoya | `docker-compose.yml` (TRACEABILITY.md:44) | Open (review: incorrect). Compose hardening committed 823adde (non-root tests, internal data network) | Open, root users flagged (TRACEABILITY.md:44; EVIDENCE.md:13). Container proof pending | Not recorded | 823adde |
+| I02 (Laptop 1, split from I02/T-SI-19) | I | 1 | Not recorded | B02, B06 | Arjun / Aman | `api/migrations/` (TRACEABILITY.md:45) | Open (partial: RLS undecided) | Open, partial (TRACEABILITY.md:45; GAP-12) | Not recorded | - |
 
 ## Laptop 2 · branch `parallel-development`
 
