@@ -58,8 +58,10 @@ export async function GET(request: Request): Promise<Response> {
   // A reconnect by the browser sends the header. A page that opens a new stream after an outage passes the same id in
   // the query (last_event_id, see streamUrl). An empty value means no cursor. A value that is present but not digits
   // is refused with 400 (D-040): it is never dropped, because a stream without a cursor replays from the start.
-  const lastEventId = request.headers.get("last-event-id") ?? url.searchParams.get("last_event_id");
-  if (lastEventId !== null && lastEventId !== "") {
+  // An empty header does not hide a non-empty query value: the first non-empty source wins.
+  const headerId = request.headers.get("last-event-id") ?? "";
+  const lastEventId = headerId !== "" ? headerId : (url.searchParams.get("last_event_id") ?? "");
+  if (lastEventId !== "") {
     if (!/^\d{1,18}$/.test(lastEventId)) {
       return new Response("Last-Event-ID must be a non-negative integer.", {
         status: 400,

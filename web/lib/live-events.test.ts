@@ -205,6 +205,69 @@ describe("the /api/events proxy (C02)", () => {
     expect(await response.text()).toBe(`: stream open\n\n${frame}`);
   });
 
+  it("an empty Last-Event-ID header does not hide a numeric query cursor", async () => {
+    const calls = fakeApi([{ slug: "alpha" }]);
+    await get("?project=alpha&last_event_id=42", { "last-event-id": "" });
+    expect(streamed(calls)[0].headers["last-event-id"]).toBe("42");
+  });
+
+  it("passes an upstream read error to the browser stream instead of hanging", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        const upstream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.error(new Error("upstream reset"));
+          },
+        });
+        return new Response(upstream, { status: 200 });
+      }),
+    );
+    const response = await get("?project=alpha");
+    await expect(response.text()).rejects.toThrow("upstream reset");
+  });
+
+  it("stops the upstream stream when the browser cancels after the first chunk", async () => {
+    const upstreamCancel = vi.fn();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        const upstream = new ReadableStream<Uint8Array>({
+          pull() {
+            return new Promise<void>(() => undefined); // no event ever arrives
+          },
+          cancel: upstreamCancel,
+        });
+        return new Response(upstream, { status: 200 });
+      }),
+    );
+    const response = await get("?project=alpha");
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error("the proxy returned no body");
+    await reader.read(); // the opening comment; the read also starts pulling upstream
+    await reader.cancel("browser closed");
+    expect(upstreamCancel).toHaveBeenCalledWith("browser closed");
+  });
+
+  it("stops the upstream stream when the browser cancels before any read", async () => {
+    const upstreamCancel = vi.fn();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        const upstream = new ReadableStream<Uint8Array>({
+          pull() {
+            return new Promise<void>(() => undefined);
+          },
+          cancel: upstreamCancel,
+        });
+        return new Response(upstream, { status: 200 });
+      }),
+    );
+    const response = await get("?project=alpha");
+    await response.body?.cancel("early");
+    expect(upstreamCancel).toHaveBeenCalledWith("early");
+  });
+
   it("answers every retry of an outage with a readable 503", async () => {
     fakeApi("unreachable");
     for (const query of ["?project=alpha", "?project=alpha", ""]) {
