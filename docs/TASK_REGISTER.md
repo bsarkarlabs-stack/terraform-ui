@@ -47,7 +47,7 @@ is not accepted. No full regression has been run on it.
 | R, A, B verdicts | R-B | 1 | P2 | - | QA lanes | evidence only | Built | Targeted PASS in part | M | - |
 | I03-B | I | 1 | P1 | F04, I03-A (Laptop 2) | Priya / QA Zoya's role | live token rotation in `mcp_server.py`, `agent_session_auth.py`; flag `token_rotation` | F04 re-QA open. I03-A merged onto `dev` as INT-1 `269aad0`. I03-B stays closed until INT-1 QA and F04 re-QA | Open | M | - |
 | I04 | I | 1 | P1 | I01-I03, F02, I04-PREP | Vikram / QA Zoya's role | sign-off evidence, `test_stage_i_signoff.py` | Waiting: Stage I | Open | M | - |
-| G01 | G | 1 | P1 | F05, I03-A (Laptop 2) | Dev / QA Zoya's role | new `api/app/stage_g/**`, `api/tests/unit/test_stage_g_*` | F05 VERIFIED. I03-A pushed. G01 stays closed until INT-1 integrates I03-A onto `dev` | Open | L | - |
+| G01 | G | 1 | P1 | F05, I03-A (Laptop 2) | Dev / QA Zoya's role | new `api/app/stage_g/**`, `api/tests/unit/test_stage_g_*` | G01 QA PASS on `d4753f4` (Zoya, independent, committed revision: 45 passed, 8 clauses, ruff and mypy clean). VERIFIED withheld: F05 is QA PASS only (F04 dependency open) and I03-A runtime QA is open (INT-1). G02 stays gated until G01 is VERIFIED. | QA PASS, VERIFIED withheld | L | d4753f4 |
 | G02 | G | 1 | P1 | G01 | Kabir / QA Zoya's role | `api/app/stage_g/**` approval and policy, migrations 0013-0019 (0012 reserved for F06) | Waiting: G01 | Open | L | - |
 | G03 | G | 1 | P1 | G02 | Dev / QA Zoya's role | `api/app/stage_g/**` simulated apply, `request.completed` | Waiting: G02 | Open | L | - |
 | G04 | G | 1 | P1 | G03, F06 | Isha / QA Ritu | `web/app/deployments/**`, plan and approval components | Waiting: G03, F06 | Open | L | - |
