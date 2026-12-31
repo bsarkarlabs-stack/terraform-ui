@@ -49,6 +49,8 @@ vi.mock("@/lib/features", () => ({
 
 import RequestPlanPage from "./page";
 
+const OPERATION = "0123456789abcdef0123456789abcdef";
+
 const READY_PLAN = {
   ok: true,
   data: {
@@ -65,7 +67,7 @@ const READY_PLAN = {
     stale_reason: null,
     expires_at: "2027-01-01T00:00:00Z",
     simulated: true,
-    run_id: null,
+    operation_id: null,
   },
 };
 
@@ -156,15 +158,15 @@ describe("plan review page states (G04)", () => {
   });
 
   it("does not link to the run review when the run flag is off", async () => {
-    mocks.plan = { ok: true, data: { ...READY_PLAN.data, run_id: "run-1" } };
+    mocks.plan = { ok: true, data: { ...READY_PLAN.data, operation_id: OPERATION } };
     mocks.flags = { plan_and_approval: true, simulated_apply: false };
     const html = await render();
     expect(html).not.toContain("Open the run review");
   });
 
   it("links to the run review when the run flag is on", async () => {
-    mocks.plan = { ok: true, data: { ...READY_PLAN.data, run_id: "run-1" } };
+    mocks.plan = { ok: true, data: { ...READY_PLAN.data, operation_id: OPERATION } };
     const html = await render();
-    expect(html).toContain("/requests/REQ-1/runs/run-1?project=demo");
+    expect(html).toContain(`/requests/REQ-1/runs/${OPERATION}?project=demo`);
   });
 });

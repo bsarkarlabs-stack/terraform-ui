@@ -139,11 +139,11 @@ export default async function RequestPlanPage({ params, searchParams }: { params
         <Link href={diffHref}>Open the code diff</Link> (written by the Cursor Agent, not by this portal).
       </p>
 
-      {data.run_id && runsOn && (
+      {data.operation_id && runsOn && (
         <>
           <h2>Run</h2>
           <p>
-            <Link href={`/requests/${encodeURIComponent(detail.code)}/runs/${encodeURIComponent(data.run_id)}?project=${encodeURIComponent(slug)}`}>
+            <Link href={`/requests/${encodeURIComponent(detail.code)}/runs/${encodeURIComponent(data.operation_id)}?project=${encodeURIComponent(slug)}`}>
               Open the run review
             </Link>
           </p>

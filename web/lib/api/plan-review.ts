@@ -1,9 +1,13 @@
 // Plan review and run calls (G04). Server-only.
-// CONTRACT PENDING: G02 (saved plan, approval, rejection) and G03 (simulated apply, runs, retry). No route for these
-// exists in api/app/routers yet, and docs hold no route list for them. The paths below are PROVISIONAL. Confirm them
-// against the FastAPI OpenAPI document when the API ships them. Until then each call answers 404 or 501, and the page
-// shows "not connected yet". Nothing here invents a result.
+// Two kinds of call live here:
+// - getRunTimeline: the REAL read-only G03 route, GET /api/v1/projects/{slug}/runs/{operation_id}/timeline. It is
+//   registered in app.main only once Laptop 1 wires the G02 approval path, so until then it answers 404 and the page
+//   shows "not connected yet".
+// - getRequestPlan, approveRequestPlan, rejectRequestPlan: CONTRACT PENDING (G02). No route exists in api/app/routers
+//   yet, and docs hold no route list for them. The paths are PROVISIONAL and must be confirmed against the FastAPI
+//   OpenAPI document when G02 ships. Until then each call answers 404, and the page shows "no plan yet".
 // Only sanitized fields are typed here. No raw saved plan, state, secret or token value is ever part of these types.
+// There is no retry call. G03 never retries a partial failure: release needs a new corrective plan and approval.
 import { apiGet, apiPost, segment, type ApiResult } from "./client";
 
 export type PlanCounts = { create: number; update: number; replace: number; destroy: number };
@@ -22,27 +26,32 @@ export type PlanOut = {
   approved_by: string | null;
   rejected_by: string | null;
   rejection_reason: string | null;
-  // Why an earlier plan no longer applies (a new commit, an expired approval or a replaced artifact). Null when current.
+  // Why an earlier plan no longer applies (a new commit, an expired approval or a replaced plan). Null when current.
   stale_reason: string | null;
   expires_at: string | null;
   simulated: boolean;
-  run_id: string | null;
+  // The G03 operation id (32 lowercase hex characters) of the apply for this plan, or null before any apply.
+  operation_id: string | null;
 };
 
-export type RunState = "queued" | "running" | "succeeded" | "failed" | "partially_failed";
-
-export type RunOut = {
-  id: string;
-  state: RunState;
-  plan_id: string;
-  target_key: string;
-  attempt: number;
-  started_at: string | null;
-  finished_at: string | null;
-  // Sanitized summary text from the run. Never the raw apply output.
-  summary: string | null;
-  simulated: boolean;
+// G03 timeline, mirrored from api/app/routers/runs_api.py. Statuses and events are fixed strings from the service.
+export type TimelineEvent = {
+  seq: number;
+  event: string;
+  status: string;
+  reason: string | null;
+  run_id: number | null;
+  summary: Record<string, number> | null;
 };
+
+export type TimelineOut = {
+  operation_id: string;
+  status: string;
+  simulated: true;
+  events: TimelineEvent[];
+};
+
+const OPERATION_ID = /^[0-9a-f]{32}$/;
 
 function safe<T>(build: () => Promise<ApiResult<T>>): Promise<ApiResult<T>> {
   try {
@@ -55,6 +64,12 @@ function safe<T>(build: () => Promise<ApiResult<T>>): Promise<ApiResult<T>> {
 
 function requestBase(slug: string, code: string): string {
   return `/api/v1/projects/${segment(slug)}/requests/${segment(code)}`;
+}
+
+// GET: read-only G03 timeline of one operation. Refused before any call unless the id has the G03 shape.
+export function getRunTimeline(slug: string, operationId: string): Promise<ApiResult<TimelineOut>> {
+  if (!OPERATION_ID.test(operationId)) return Promise.resolve({ ok: false, kind: "not_found" });
+  return safe(() => apiGet<TimelineOut>(`/api/v1/projects/${segment(slug)}/runs/${segment(operationId)}/timeline`));
 }
 
 // GET: the saved plan of a request (PROVISIONAL, G02).
@@ -77,21 +92,4 @@ export function approveRequestPlan(
 // POST: reject one plan with a reason (PROVISIONAL, G02).
 export function rejectRequestPlan(slug: string, code: string, planId: string, reason: string): Promise<ApiResult<PlanOut>> {
   return safe(() => apiPost<PlanOut>(`${requestBase(slug, code)}/plan/reject`, { plan_id: planId, reason }));
-}
-
-// GET: one simulated run (PROVISIONAL, G03).
-export function getRequestRun(slug: string, code: string, runId: string): Promise<ApiResult<RunOut>> {
-  return safe(() => apiGet<RunOut>(`${requestBase(slug, code)}/runs/${segment(runId)}`));
-}
-
-// POST: retry a failed run. The API refuses a retry of a run that is not failed, and never retries blindly (PROVISIONAL, G03).
-export function retryRequestRun(
-  slug: string,
-  code: string,
-  runId: string,
-  idempotencyKey: string,
-): Promise<ApiResult<RunOut>> {
-  return safe(() =>
-    apiPost<RunOut>(`${requestBase(slug, code)}/runs/${segment(runId)}/retry`, {}, { "Idempotency-Key": idempotencyKey }),
-  );
 }

@@ -8,9 +8,11 @@ const api = vi.hoisted(() => ({
 // The real segment() stays in place, so an unsafe path segment is still refused before any call.
 vi.mock("./client", async (importOriginal) => ({ ...(await importOriginal<typeof import("./client")>()), ...api }));
 
-import { approveRequestPlan, getRequestPlan, getRequestRun, rejectRequestPlan, retryRequestRun } from "./plan-review";
+import { approveRequestPlan, getRequestPlan, getRunTimeline, rejectRequestPlan } from "./plan-review";
 
-describe("plan review client (G04, PROVISIONAL routes for G02 and G03)", () => {
+const OPERATION = "0123456789abcdef0123456789abcdef";
+
+describe("plan review client (G04, PROVISIONAL routes for G02)", () => {
   beforeEach(() => {
     api.apiGet.mockReset();
     api.apiPost.mockReset();
@@ -42,17 +44,16 @@ describe("plan review client (G04, PROVISIONAL routes for G02 and G03)", () => {
     });
   });
 
-  it("reads a run and retries it with an Idempotency-Key", async () => {
+  it("reads the G03 timeline of an operation at the registered route", async () => {
     api.apiGet.mockResolvedValue({ ok: false, kind: "not_found" });
-    api.apiPost.mockResolvedValue({ ok: false, kind: "conflict" });
-    await getRequestRun("demo", "REQ-1", "run-1");
-    await retryRequestRun("demo", "REQ-1", "run-1", "key-12345678");
-    expect(api.apiGet).toHaveBeenCalledWith("/api/v1/projects/demo/requests/REQ-1/runs/run-1");
-    expect(api.apiPost).toHaveBeenCalledWith(
-      "/api/v1/projects/demo/requests/REQ-1/runs/run-1/retry",
-      {},
-      { "Idempotency-Key": "key-12345678" },
-    );
+    await getRunTimeline("demo", OPERATION);
+    expect(api.apiGet).toHaveBeenCalledWith(`/api/v1/projects/demo/runs/${OPERATION}/timeline`);
+  });
+
+  it("makes no call for an operation id that does not have the G03 shape", async () => {
+    const result = await getRunTimeline("demo", "not-an-operation");
+    expect(result).toEqual({ ok: false, kind: "not_found" });
+    expect(api.apiGet).not.toHaveBeenCalled();
   });
 
   it("makes no call for an unsafe path segment and reports not found", async () => {

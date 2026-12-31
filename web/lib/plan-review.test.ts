@@ -1,17 +1,18 @@
 import { describe, expect, it } from "vitest";
-import type { PlanOut, RunOut } from "./api/plan-review";
+import type { PlanOut } from "./api/plan-review";
 import {
   canDecidePlan,
-  canRetryRun,
   countsSummary,
+  eventLabel,
+  holdNote,
+  operationLabel,
   planNote,
   planStateLabel,
   reasonError,
   REASON_MAX,
   REASON_REQUIRED,
-  runNote,
-  runStateLabel,
   SIMULATED_BANNER,
+  summaryText,
 } from "./plan-review";
 
 const plan: PlanOut = {
@@ -28,19 +29,7 @@ const plan: PlanOut = {
   stale_reason: null,
   expires_at: "2027-01-01T00:00:00Z",
   simulated: true,
-  run_id: null,
-};
-
-const run: RunOut = {
-  id: "run-1",
-  state: "failed",
-  plan_id: "plan-1",
-  target_key: "dev-ap-south",
-  attempt: 1,
-  started_at: "2026-12-31T10:00:00Z",
-  finished_at: "2026-12-31T10:01:00Z",
-  summary: "Simulated failure",
-  simulated: true,
+  operation_id: null,
 };
 
 describe("plan decision rules (G04, T-G02)", () => {
@@ -79,24 +68,37 @@ describe("rejection reason (G04)", () => {
   });
 });
 
-describe("retry rules (G04, T-G03)", () => {
-  it("offers a retry only for a failed or partly failed run, to an approver, admin or requester", () => {
-    expect(canRetryRun({ role: "approver", run })).toBe(true);
-    expect(canRetryRun({ role: "requester", run: { ...run, state: "partially_failed" } })).toBe(true);
-    expect(canRetryRun({ role: "viewer", run })).toBe(false);
-    expect(canRetryRun({ role: "approver", run: { ...run, state: "succeeded" } })).toBe(false);
-    expect(canRetryRun({ role: "approver", run: { ...run, state: "running" } })).toBe(false);
+describe("hold after partial failure (G03, T-G03)", () => {
+  it("says the state is held and that nothing is retried, for a partial failure or a held state", () => {
+    for (const status of ["failed_partial", "held"]) {
+      const note = holdNote(status);
+      expect(note).toMatch(/held after a partial failure/);
+      expect(note).toMatch(/Nothing is retried/);
+      expect(note).toMatch(/new corrective plan and a new approval/);
+    }
   });
 
-  it("never describes a partial failure as a blind retry", () => {
-    const note = runNote({ ...run, state: "partially_failed" });
-    expect(note).toMatch(/stopped partway/);
-    expect(note).toMatch(/never repeats the whole run blindly/);
-    expect(runNote({ ...run, state: "succeeded" })).toBeNull();
+  it("shows no hold note for any other status", () => {
+    for (const status of ["submitted", "queued", "dispatched", "succeeded", "refused", "unknown"]) {
+      expect(holdNote(status)).toBeNull();
+    }
+  });
+
+  it("labels the G03 statuses and events in words, and shows an unknown one as it is", () => {
+    expect(operationLabel("failed_partial")).toBe("Partial failure, state held");
+    expect(operationLabel("something_new")).toBe("something_new");
+    expect(eventLabel("callback_refused")).toBe("Callback refused");
+    expect(eventLabel("something_new")).toBe("something_new");
+  });
+
+  it("writes the summary counts in fixed order and shows a dash when there are none", () => {
+    expect(summaryText({ changed: 1, failed: 1 })).toBe("changed 1, failed 1");
+    expect(summaryText(null)).toBe("-");
+    expect(summaryText({})).toBe("-");
   });
 });
 
-describe("plan and run text", () => {
+describe("plan text", () => {
   it("shows the counts for create, change, replace and destroy", () => {
     expect(countsSummary({ create: 2, update: 1, replace: 0, destroy: 3 })).toBe(
       "2 to create, 1 to change, 0 to replace, 3 to destroy",
@@ -111,9 +113,9 @@ describe("plan and run text", () => {
     expect(planNote(plan)).toBeNull();
   });
 
-  it("has a label for every plan and run state", () => {
+  it("has a label for every plan state", () => {
     expect(planStateLabel("awaiting_approval")).toBe("Waiting for approval");
-    expect(runStateLabel("partially_failed")).toBe("Partly failed");
+    expect(planStateLabel("expired")).toBe("Expired");
   });
 
   it("keeps the simulated banner explicit about no plan or apply running", () => {
