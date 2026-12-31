@@ -5,11 +5,14 @@ import { AgentLeaseHolder } from "@/components/agent-lease-holder";
 import { RequestSubnav } from "@/components/RequestSubnav";
 import { StateBadge } from "@/components/StateBadge";
 import { DefinitionList, EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
+import { RequestPlanLink } from "@/components/request-plan-link";
 import { ValidationFeedback } from "@/components/validation-feedback";
 import { ValidationProgress } from "@/components/ValidationProgress";
 import { listAgents } from "@/lib/api/audit-and-connections";
 import { getRequest } from "@/lib/api/requests";
 import { getValidationReport } from "@/lib/api/validation";
+import { featureEnabled } from "@/lib/features";
+import { validationFeedbackEnabled } from "@/lib/validation-feedback-flag";
 import { resolveProject } from "@/lib/project-session";
 import { PROGRESS_PATH, stateLabel, stateNote } from "@/lib/request-view";
 import { shortTime } from "@/lib/inventory-view";
@@ -41,10 +44,13 @@ export default async function RequestDetailPage({ params, searchParams }: { para
   }
 
   const slug = resolved.project.slug;
-  const [found, agentList, report] = await Promise.all([
+  // Flags (D-035): each is off unless the API lists it as on. The API checks the flag again on every route.
+  const [found, agentList, report, feedbackOn, planOn] = await Promise.all([
     getRequest(slug, id),
     listAgents(slug),
     getValidationReport(slug, id),
+    validationFeedbackEnabled(),
+    featureEnabled("plan_and_approval"),
   ]);
   if (!found.ok) {
     if (found.kind === "not_found") notFound();
@@ -123,10 +129,14 @@ export default async function RequestDetailPage({ params, searchParams }: { para
       </p>
 
       <ValidationProgress source={report.ok ? validationSource(report.data) : { kind: "error" }} />
-      <ValidationFeedback feedback={report.ok ? (report.data.feedback ?? null) : null} />
+      {feedbackOn && <ValidationFeedback feedback={report.ok ? (report.data.feedback ?? null) : null} />}
 
       <h2>Plan</h2>
-      <EmptyState title="No plan yet">A plan arrives in Stage G, after the GitHub plan step.</EmptyState>
+      {planOn ? (
+        <RequestPlanLink requestCode={request.code} projectSlug={slug} />
+      ) : (
+        <EmptyState title="No plan yet">A plan arrives in Stage G, after the GitHub plan step.</EmptyState>
+      )}
 
       <h2>History</h2>
       {request.history.length === 0 ? (

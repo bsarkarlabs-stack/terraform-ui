@@ -41,6 +41,10 @@ vi.mock("@/components/validation-feedback", () => ({
     <p>feedback:{feedback === null ? "none" : feedback.status}</p>
   ),
 }));
+// Flags (D-035): off unless a test turns them on.
+const flags: { feedback: boolean; plan: boolean } = { feedback: false, plan: false };
+vi.mock("@/lib/validation-feedback-flag", () => ({ validationFeedbackEnabled: async () => flags.feedback }));
+vi.mock("@/lib/features", () => ({ featureEnabled: async () => flags.plan }));
 const reportState: { result: Record<string, unknown> } = { result: { ok: false, kind: "unavailable" } };
 vi.mock("@/lib/api/validation", () => ({ getValidationReport: async () => reportState.result }));
 
@@ -186,7 +190,32 @@ describe("request detail validation panel (F06)", () => {
     expect(html).toContain("validation:empty");
   });
 
+  it("hides the feedback panel and the plan link while their flags are off (default)", async () => {
+    flags.feedback = false;
+    flags.plan = false;
+    reportState.result = { ok: true, data: { code: "req-0303", latest_revision: null, max_attempts: 3, failed_attempts: 0, runs: [], commit: null, feedback: { status: "failed" } } };
+    const html = await render(null);
+    reportState.result = { ok: false, kind: "unavailable" };
+    expect(html).not.toContain("feedback:");
+    expect(html).not.toContain("Open the plan review");
+    expect(html).toContain("<h2>Plan</h2>");
+  });
+
+  it("shows the plan link when plan_and_approval is on, and the feedback panel when validation_feedback is on", async () => {
+    flags.feedback = true;
+    flags.plan = true;
+    reportState.result = { ok: true, data: { code: "req-0303", latest_revision: 2, max_attempts: 3, failed_attempts: 1, runs: [], commit: null, feedback: { status: "failed" } } };
+    const html = await render(null);
+    reportState.result = { ok: false, kind: "unavailable" };
+    flags.feedback = false;
+    flags.plan = false;
+    expect(html).toContain("feedback:failed");
+    expect(html).toContain('href="/requests/req-0303/plan?project=alpha"');
+    expect(html).not.toContain("No plan yet");
+  });
+
   it("passes the correction feedback of the report to the feedback panel, and none when the report fails", async () => {
+    flags.feedback = true;
     reportState.result = {
       ok: true,
       data: {
@@ -202,6 +231,7 @@ describe("request detail validation panel (F06)", () => {
     const withFeedback = await render(null);
     reportState.result = { ok: false, kind: "unavailable" };
     const withoutReport = await render(null);
+    flags.feedback = false;
     expect(withFeedback).toContain("feedback:failed");
     expect(withoutReport).toContain("feedback:none");
   });
