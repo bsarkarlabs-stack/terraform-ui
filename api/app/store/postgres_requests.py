@@ -127,6 +127,10 @@ class PostgresRequestStore:
                 epoch = row.fencing_epoch + 1
                 self._open_claim(conn, row, record.lease, epoch, now)
                 self._audit(conn, row, "request.claim", "agent", record.lease.holder, {"state": "Claimed"})
+            elif record.lease is not None and active is not None and active.token_digest != record.lease.token_digest:
+                # I02-B: a different lease is already open on this request. A second claim (or a stale record that
+                # carries another token) must never be written next to it, so the write is refused and nothing changes.
+                raise LeaseError("Request is already claimed by another agent.")
             elif record.lease is None and active is not None and record.state == RequestState.CODE_READY:
                 # A CodeReady request never returns to Pending and is never requeued (lifecycle item 5).
                 self._close_codeready_lease(conn, row, active, now)
@@ -211,6 +215,22 @@ class PostgresRequestStore:
         with self._engine.begin() as conn:
             conn.execute(select(requests.c.id).where(requests.c.code == request_id).with_for_update())
             yield
+
+    def remove_clone_if_unclaimed(self, request_id: str, remove: Callable[[], None]) -> bool:
+        """I02-B ownership check before a clone is deleted. Under the request row lock, remove() runs only when no lease
+        is open on the request. A claim in another process takes the same row lock, so it waits until the removal ends
+        and then creates its own clone. Returns True when remove() ran, False when a live claim owns the clone."""
+        with self._engine.begin() as conn:
+            row = conn.execute(select(requests.c.id).where(requests.c.code == request_id).with_for_update()).first()
+            if row is None:
+                raise LookupError(f"unknown request {request_id}")
+            open_lease = conn.execute(
+                select(leases.c.id).where(leases.c.request_id == row.id, leases.c.released_at.is_(None))
+            ).first()
+            if open_lease is not None:
+                return False
+            remove()
+            return True
 
     def mark_lost_sessions(self, cutoff: datetime) -> int:
         """Sessions that hold an active claim and have not sent a heartbeat since cutoff are marked lost.
