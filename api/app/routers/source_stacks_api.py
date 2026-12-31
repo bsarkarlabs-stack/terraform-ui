@@ -15,7 +15,7 @@ from app.auth.identity import runtime_engine
 from app.auth.rbac import ProjectContext, require_project
 from app.db.schema import stacks, targets
 from app.discovery.terraform_source import discover_terraform_source
-from app.services.inventory import configured_source_root
+from app.services.inventory import project_source_root
 
 router = APIRouter(prefix="/api/v1/projects", tags=["projects"])
 
@@ -72,7 +72,11 @@ def _guidance(reason: str, *, unreadable: bool = False) -> SourceGuidance:
         "Save the Terraform files in the source, then reload this page to see the detected stacks.",
     ]
     if unreadable:
-        steps.insert(0, "The source must be a local folder that the server can read. Check its path and permissions.")
+        steps.insert(
+            0,
+            "The linked source must be a local folder that the server can read. "
+            "Ask the platform administrator to check it.",
+        )
     return SourceGuidance(reason=reason, layouts=_layouts(), steps=steps)
 
 
@@ -81,12 +85,19 @@ def source_stacks(
     request: Request,
     ctx: ProjectContext = Depends(require_project("read")),
 ) -> SourceStacksOut:
-    root = configured_source_root()
+    # The same resolver the workspace claim uses (project_source_root), so a folder listed here is one a claim can open.
+    # A project with a repository connection has no linked source yet (decision D6), and is reported as not configured.
+    engine = runtime_engine(request)
+    root = project_source_root(engine, ctx.project_id)
     if root is None:
         return SourceStacksOut(
             configured=False,
             stacks=[],
-            guidance=_guidance("No Terraform source is configured for this installation yet.", unreadable=True),
+            guidance=_guidance(
+                "No Terraform source is linked to this project yet. A connected repository needs a linked source "
+                "before its stacks can be detected.",
+                unreadable=True,
+            ),
         )
     try:
         discovered = discover_terraform_source(root)
@@ -94,10 +105,9 @@ def source_stacks(
         return SourceStacksOut(
             configured=True,
             stacks=[],
-            guidance=_guidance("The configured Terraform source cannot be read.", unreadable=True),
+            guidance=_guidance("The linked Terraform source cannot be read.", unreadable=True),
         )
 
-    engine = runtime_engine(request)
     with engine.connect() as conn:
         rows = conn.execute(
             select(stacks.c.source_dir, targets.c.key)

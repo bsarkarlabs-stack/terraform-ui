@@ -41,7 +41,7 @@ def _stub_db(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _call(monkeypatch: pytest.MonkeyPatch, source) -> api.SourceStacksOut:
-    monkeypatch.setattr(api, "configured_source_root", lambda: source)
+    monkeypatch.setattr(api, "project_source_root", lambda _engine, _project_id: source)
     ctx = SimpleNamespace(project_id="00000000-0000-0000-0000-000000000001")
     return api.source_stacks(request=SimpleNamespace(), ctx=ctx)  # type: ignore[arg-type]
 
@@ -86,6 +86,6 @@ def test_no_configured_source_gives_guidance_and_no_path(monkeypatch: pytest.Mon
     assert out.configured is False
     assert out.stacks == []
     assert out.guidance is not None
-    assert out.guidance.steps[0].startswith("The source must be a local folder")
+    assert out.guidance.steps[0].startswith("The linked source must be a local folder")
     body = out.model_dump_json()
     assert "/srv" not in body and "C:" not in body and "SBE_SOURCE_REPO" not in body
