@@ -6,6 +6,7 @@ import { OnboardingDraftEditor } from "@/components/onboarding-draft-editor";
 import { OnboardingProgress, PendingIntegrations } from "@/components/OnboardingSteps";
 import { ProjectCreateForm } from "@/components/ProjectForms";
 import { Alert, EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
+import { listConnections } from "@/lib/api/connections";
 import { getMe, listTargets } from "@/lib/api/projects";
 import { listMembers } from "@/lib/api/references";
 import {
@@ -23,7 +24,9 @@ import {
   withProject,
   type OnboardingStepId,
 } from "@/lib/onboarding";
+import { featureEnabled } from "@/lib/features";
 import { resolveProject } from "@/lib/project-session";
+import { ConnectionRefsPanel } from "@/components/connection-panel/ConnectionRefsPanel";
 import { getOnboardingDraft } from "./draft-api";
 
 type SearchParams = Promise<{ step?: string; project?: string; created?: string }>;
@@ -83,6 +86,30 @@ function StepFrame({
       <StepLinks step={step} slug={slug} />
     </>
   );
+}
+
+// K03 connection references on the onboarding page. Shown only with both flags on (onboarding_connections, and
+// connection_tests for the API routes). Only a project admin gets the form, as on the Accounts page.
+async function ConnectionsSection({ slug, role }: { slug: string; role: string }) {
+  const [panelOn, testsOn] = await Promise.all([
+    featureEnabled("onboarding_connections"),
+    featureEnabled("connection_tests"),
+  ]);
+  if (!panelOn || !testsOn) return null;
+  const refs = await listConnections(slug);
+  if (!refs.ok) {
+    if (refs.kind === "not_found" || refs.kind === "forbidden") return null;
+    return <ErrorState title="Connection references could not be loaded. Try again in a moment." />;
+  }
+  if (role !== "admin") {
+    return (
+      <section aria-labelledby="onboarding-connections">
+        <h2 id="onboarding-connections">Connection references</h2>
+        <p className="hint">{refs.data.length} reference(s) saved. A project admin can change them.</p>
+      </section>
+    );
+  }
+  return <ConnectionRefsPanel slug={slug} initial={refs.data} />;
 }
 
 async function DraftSection({ slug, role }: { slug: string; role: string }) {
@@ -226,6 +253,7 @@ async function ConnectStep({ slug }: { slug: string }) {
         </li>
       </ul>
       <PendingIntegrations />
+      <ConnectionsSection slug={slug} role={resolved.project.role} />
       <DraftSection slug={slug} role={resolved.project.role} />
       <p>
         <Link className="btn primary" href={withProject(`/projects/${encodeURIComponent(slug)}`, slug)}>
