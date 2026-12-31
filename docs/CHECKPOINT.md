@@ -18,25 +18,25 @@ Counts. The task IDs C and D belong to both A–D and C–F, so they are counted
 
 | Scope | VERIFIED | Notes |
 |---|---|---|
-| Phase R | 2 of 6 | R01 (`a0931c4`), R03 (PASS-WITH-GAPS, tests image proven) |
-| A–D (19) | **7 of 19** | B01, B02, B03, B04, B05, B06, D01 |
-| C–F (19) | **1 of 19** | F02 |
-| Unique task IDs VERIFIED | 10 | R01, R03, B01–B06, D01, F02. The "/57" total is not reconciled yet (Naina item). Do not quote a percentage. |
+| Phase R | 1 of 6 | R01 (`a0931c4`). R03 PASS-WITH-GAPS, VERIFIED withheld until its record has SHA, command and counts |
+| A–D (19) | **3 of 19** | B03, B06, D01 (B01, B02, B04, B05 withheld, see 2a) |
+| C–F (19) | **0 of 19** | F02 downgraded: T-F13-01 and T-F7-04 have no independent PASS |
+| Unique task IDs VERIFIED | 4 | R01, B03, B06, D01. The "/57" total is not reconciled yet (Naina item). Do not quote a percentage. |
 | Formal acceptance (milestones) | 0 | Unchanged rule. |
 
 ### 2a. Restored or verified under D-042 (basis and evidence)
 
 | Task | Status | Basis | Evidence |
 |---|---|---|---|
-| R03 | VERIFIED | Aman PASS-WITH-GAPS: PostgreSQL 16.16, migrate to head `0021_merge_bind_stack_deps`, role checks. Tests image built `--no-cache`, uid 10001, `pip check` clean | EVIDENCE 2026-12-31 |
-| B01 | VERIFIED | Container, archive of `885cc95`: 13 passed, 1 skipped (`test_m6_4`, gated placeholder, not in T-B01 wording, backlog B-B01-2). Deps: R03 VERIFIED; A01 sequencing | EVIDENCE Aman queue |
+| R03 | withheld | Aman PASS-WITH-GAPS: PostgreSQL 16.16, migrate to head `0021_merge_bind_stack_deps`, role checks. Tests image built `--no-cache`, uid 10001, `pip check` clean | EVIDENCE 2026-12-31 |
+| B01 | withheld | Container, archive of `885cc95`: 13 passed, 1 skipped (`test_m6_4`, gated placeholder, not in T-B01 wording, backlog B-B01-2). Deps: R03 VERIFIED; A01 sequencing | EVIDENCE Aman queue |
 | B03 | VERIFIED | Archive of `c160734` (includes `034f447`): 9 + 4 + 2 + 4 + 6 + 2 passed, 0 failed, 0 skipped | EVIDENCE restoration entry |
-| B04 | VERIFIED | Archive of `5273c2f`: 5 + 8 + 14 passed (+1 xfail T-SI-09, not a B04 case), 0 failed | same |
+| B04 | withheld | Archive of `5273c2f`: 5 + 8 + 14 passed (+1 xfail T-SI-09, not a B04 case), 0 failed | same |
 | B06 | VERIFIED | Archive of `c160734`: 4 + 2 + 4 passed, 0 failed, 0 skipped. Dep B03 VERIFIED | same |
-| B02 | VERIFIED | Archive of `2ad1c57`: `test_b02_default_deny.py` 9 passed. `test_auth_rbac.py` 13 passed on `5bdf705`. Dep B01 VERIFIED | EVIDENCE Aman queue batch 2 |
-| B05 | VERIFIED | Archive of `765860a`: `test_recovery.py` 11 passed, `test_sweep_loop.py` 2 passed. Dep B04 VERIFIED | EVIDENCE Aman queue batch 1 |
+| B02 | withheld | Archive of `2ad1c57`: `test_b02_default_deny.py` 9 passed. `test_auth_rbac.py` 13 passed on `5bdf705`. Dep B01 VERIFIED | EVIDENCE Aman queue batch 2 |
+| B05 | withheld | Archive of `765860a`: `test_recovery.py` 11 passed, `test_sweep_loop.py` 2 passed. Dep B04 VERIFIED | EVIDENCE Aman queue batch 1 |
 | D01 | VERIFIED | Archive of `2ad1c57`: 167 passed, exit 0. Working copy differs only by CRLF | EVIDENCE Aman queue batch 3 |
-| F02 | VERIFIED | Restored, no retest: QA PASS 17:57 with hashes still matching. E04 edge is sequencing (section 9) | EVIDENCE restoration entry |
+| F02 | withheld | Restored, no retest: QA PASS 17:57 with hashes still matching. E04 edge is sequencing (section 9) | EVIDENCE restoration entry |
 
 ### 2b. The six tasks VERIFIED on 2026-12-30 (re-evaluated under D-042)
 
@@ -45,7 +45,7 @@ Counts. The task IDs C and D belong to both A–D and C–F, so they are counted
 | C01 | Not restored | Dep A02 (browser QA pending). Technical edge (section 9). Dep B03 is now VERIFIED. |
 | D02 | Not restored | Dep D01 is not VERIFIED (technical). A tag-only container case was added at `5d3d6b0`, its PASS is pending. |
 | F01 | Not restored | QA PASS 17:10 lists no file hashes, so the run cannot be matched to a revision. Targeted re-run needed. |
-| F02 | **Restored** | See 2a. |
+| F02 | Withheld, 2026-12-31 | Naina item 4: T-F13-01 and T-F7-04 have no independent PASS. |
 | F03 | Not restored | Dep F01 must be re-run first. F.4 diffs do not touch its validator cases. |
 | F05 | Not restored | Affected cases changed: `requests_db.py`, `stack_conflict.py`, the F.4 test file (`034f447`, `c160734`). 7 T_F4 functions need a re-run. Meera's list is in EVIDENCE. |
 
@@ -59,16 +59,16 @@ The six 2026-12-30 VERIFIED statuses were withdrawn on 2026-12-31 because their 
 
 | Item | Owner | Status | Next gate |
 |---|---|---|---|
-| B05 sweep and recovery | Tanvi / Aman | VERIFIED on `765860a` | Development follow-up only |
-| B02 default-deny | Sana / Aman | VERIFIED on `2ad1c57` | Development follow-up only |
+| B05 sweep and recovery | Tanvi / Aman | Withheld: dep B04 QA PASS partial. Own tests PASS on `765860a` | Development follow-up only |
+| B02 default-deny | Sana / Aman | Withheld: dep B01 QA PASS partial. Own tests PASS on `2ad1c57` | Development follow-up only |
 | B07 Compose boot and restart | Nikhil / Aman | Committed `5bdf705` (host 18 checks pass) | Container boot and restart run, project `sbe-aarav-b07` |
 | D01 current-hash QA | Aditya / Aman | VERIFIED on `2ad1c57` | Development follow-up only |
 | D02 S4 classification | Aditya / Zoya | Tag-only container case committed `5d3d6b0` | Container run of `test_s4_classification.py -k T_D02` on `5d3d6b0`, after D01 VERIFIED |
 | D03 target-VPC binding | Ananya / Ritu | Archive of `2e41d07`: 8 + 32 passed | Dep A02 VERIFIED (browser), then re-check |
 | A01 review screens | Neha / Ritu | `69f6193`, `8a4bd32` | Ritu browser QA (fresh stack) |
-| A02 EC2/subnet/SG review, VPC selector | Ananya / Ritu | `d04b103` | Ritu browser QA (running) |
-| A03 target change, focus | Isha / Ritu | `9bd0a78` | Ritu browser QA (running) |
-| C02 events (SSE) | Isha / Ritu | `2c861d3`, `3da1689`, spec `341e8ce` | Fresh-stack browser run (running). Last full run FAIL 6/6 |
+| A02 EC2/subnet/SG review, VPC selector | Ananya / Ritu | `d04b103` | Ritu browser run on d2483f6: FAIL (CSP nonce defect, Omkar fixing) |
+| A03 target change, focus | Isha / Ritu | `9bd0a78` | Ritu browser run on d2483f6: FAIL (CSP nonce defect, Omkar fixing) |
+| C02 events (SSE) | Isha / Ritu | `2c861d3`, `3da1689`, spec `341e8ce` | Browser run on d2483f6: FAIL (CSP nonce defect blocks hydration; Omkar fixing) |
 | C03 direct-URL tests | Sana / Ritu | `dc1f71b` (22 vitest passed) | Browser run |
 | D04 inventory | Neha / Ritu | `ed49406`, `09e3c9d` | Browser run after C02, D02, D03 VERIFIED |
 | C01 | Isha | QA PASS 19:59 (historical) | Re-QA after A02 VERIFIED |
@@ -98,6 +98,12 @@ Active agents at this checkpoint (last report): Ritu (browser A02, A03, C02 on f
 - `api/app/services/inventory.py`: working copy (CRLF) sha256 `6CEFFA5C…`. Git blob of the working file (normalised) equals the HEAD blob `605e6b4a`. That is why D01 needs a clean archive run on a commit SHA instead of this working-tree hash.
 
 ## 5. Known defects and blockers
+
+- CRITICAL: web chunk scripts miss the CSP nonce, so React does not boot and no client screen works (Ritu, d2483f6). Omkar fixing. Blocks manual testing.
+- B04 has no injected-failure rollback case (TEST_PLAN:41). B04 QA PASS partial.
+- B01 885cc95 run lacks the 0009 inspection and the ORM-consistency case. B01 QA PASS partial.
+- F02 T-F13-01 and T-F7-04 have no independent PASS. F02 QA PASS partial.
+- R03 record needs archive SHA, command and counts.
 
 - Host collection fails for any module that imports `app.main`, `hcl2` or `requests_db` (regex DLL blocked by Application Control). Host collection errors are not passes. Container runs are the only DB results.
 - A02 and C02 browser runs have not passed on current commits.

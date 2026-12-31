@@ -1402,3 +1402,10 @@ Commits `2f907ca`, `5a34e95`, `63e9e61`, `40d1297` are integrated on `dev` and a
 - Not run: B07 (`5bdf705`), D02 tag case (`5d3d6b0`), D03 re-check, F01, F05, F04, browser runs. Owner paused the queue after batch 3.
 - Counts after this entry: A–D VERIFIED 7/19 (B01, B02, B03, B04, B05, B06, D01). C–F VERIFIED 1/19 (F02). Unique VERIFIED 10.
 
+## 2026-12-31 Naina push-gate HOLD (2ad1c57) and downgrades
+
+- Naina HOLD items 1–4 are real. Downgraded until the record exists: B04 (no injected-failure rollback case), B01 (no 0009 inspection and no ORM-consistency case in 885cc95), B02 and B05 (dependency B01/B04 not PASS), F02 (T-F13-01 and T-F7-04 have no independent PASS), R03 (record needs SHA, command, counts). C–F VERIFIED 0/19. A–D VERIFIED 3/19 (B03, B06, D01). Unique VERIFIED 4.
+- Browser run on d2483f6 (Ritu, project sbe-aarav-ritu-a02, clean export): A02 FAIL, A03 FAIL, C02 FAIL. Root cause: web chunk `<script src ... async>` tags have no CSP nonce (13 of 23 tags have it). Chromium blocks them, React does not boot, EventSource never opens. The SSE endpoint itself returns 200. Omkar fixing nonce propagation. Re-run A02, A03, C02 after the fix on a new SHA.
+- Not run: t-d04 (held), C02 outage case (a stop/start step was denied by the auto-mode classifier), mobile (out of scope).
+- D01, B02 and B05 own tests are unchanged. Only their dependency status changed.
+

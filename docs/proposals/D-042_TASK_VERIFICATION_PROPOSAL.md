@@ -1,6 +1,6 @@
 # D-042 proposal: task-level VERIFIED with dependency validation
 
-Status: APPROVED by the owner on 2026-12-31 and in force. Implemented in the commit that adds `docs/CHECKPOINT.md` section 9. Nothing in `docs/decisions.md`, `docs/TASK_REGISTER.md`, `TASKS.md`, `RELEASE.md` or the feature flags has changed for this proposal. Implementation waits for the owner's approval.
+Status: APPROVED by the owner in chat on 2026-12-31 (owner message: "D-042 is APPROVED"). In force from the docs commit that records this. The approval block in section 10 is not signed in the file; the chat message is the approval record.
 
 Written for: the owner (user) and Naina Kapoor, who verifies process claims.
 
@@ -87,7 +87,7 @@ Today nothing in A–D can be VERIFIED under either reading, because the blocker
 
 So D-042 changes when a task can close, not whether the evidence is required.
 
-## 8. Implementation plan after approval (not started)
+## 8. Implementation plan (implemented 2026-12-31 in the D-042 docs commit)
 
 1. Add D-042 row to `docs/decisions.md` (no change to D-037 text, mark D-037 "refined by D-042").
 2. Update `docs/TASK_REGISTER.md` legend lines 14–15: VERIFIED definition, remove "VERIFIED withheld" convention, add the dependency-evidence field.
@@ -107,4 +107,4 @@ Steps 1–4 are docs only. No code, test or flag changes.
 
 Approve: [ ]  Approve with changes: [ ]  Reject: [ ]
 
-Owner signature / date: ______________________
+Owner signature / date: ______________________ (approval recorded from chat, 2026-12-31)
