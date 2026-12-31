@@ -212,11 +212,24 @@ export function shortTime(value: string): string {
   return value.slice(0, 16).replace("T", " ");
 }
 
+// ISO-8601 with an explicit offset (Z or +HH:MM). Only this shape is read, and the epoch is computed from its parts, so
+// no engine-dependent Date.parse is used (Date.parse varies by engine for other shapes and for long fractions).
+const ISO_WITH_OFFSET =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(Z|([+-])(\d{2}):(\d{2}))$/;
+
 // A stored time as UTC, with the zone named. An offset time is converted, so a reader cannot take it for local time.
-// A value that is not a time is shown as unknown, never as a guess.
+// A value that is not an ISO-8601 time with an offset is shown as unknown, never as a guess.
 export function utcTime(value: string): string {
-  const ms = Date.parse(value);
-  if (Number.isNaN(ms)) return "Unknown time";
+  const m = ISO_WITH_OFFSET.exec(value);
+  if (m === null) return "Unknown time";
+  const [year, month, day, hour, minute] = [m[1], m[2], m[3], m[4], m[5]].map(Number);
+  const second = m[6] === undefined ? 0 : Number(m[6]);
+  if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) return "Unknown time";
+  const wall = Date.UTC(year, month - 1, day, hour, minute, second);
+  // A day that does not exist in that month (for example the 30th of February) rolls over, so it is refused.
+  if (new Date(wall).getUTCDate() !== day) return "Unknown time";
+  const offsetMinutes = m[8] === undefined ? 0 : (m[8] === "-" ? -1 : 1) * (Number(m[9]) * 60 + Number(m[10]));
+  const ms = wall - offsetMinutes * 60000;
   return `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 

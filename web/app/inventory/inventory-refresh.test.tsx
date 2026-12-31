@@ -310,6 +310,13 @@ describe("inventory item page", () => {
     expect(html).not.toContain("Request a change");
   });
 
+  it("links a stale item to the inventory page of its own target, to refresh it", async () => {
+    fakeApi(paths(group({ freshness: "stale", freshness_reason: "refresh_failed", target: "uat" })));
+    const html = await detail();
+    expect(html).toContain("Stale:");
+    expect(html).toMatch(/<a href="\/inventory\?project=alpha&amp;target=uat"[^>]*>Refresh the inventory<\/a>/);
+  });
+
   it("is not found through another project, and a malformed id never reaches the API", async () => {
     fakeApi(paths(group()));
     await expect(detail("beta")).rejects.toThrow("notFound");

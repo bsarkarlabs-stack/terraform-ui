@@ -259,4 +259,26 @@ describe("utcTime (D04 provenance)", () => {
     expect(utcTime("")).toBe("Unknown time");
     expect(utcTime("not a time")).toBe("Unknown time");
   });
+
+  it("accepts only ISO-8601 with an explicit offset, so no engine-dependent parse is used", () => {
+    for (const value of [
+      "2026-12-30 09:00:00+02:00", // space separator
+      "2026-12-30T09:00:00", // no offset: local time, not known
+      "Wed, 30 Dec 2026 09:00:00 GMT", // RFC 2822 text that Date.parse may accept
+      "12/30/2026 09:00",
+      "2026-12-30T09:00:00+0200", // offset without colon
+      "2026-13-30T09:00:00Z", // month out of range
+      "2026-02-30T09:00:00Z", // day that does not exist
+      "2026-12-30T24:00:00Z", // hour out of range
+    ]) {
+      expect(utcTime(value), value).toBe("Unknown time");
+    }
+  });
+
+  it("keeps fractional seconds (as Postgres sends them) and the Z suffix, and converts a negative offset", () => {
+    expect(utcTime("2026-12-30T09:00:00.123456Z")).toBe("2026-12-30 09:00 UTC");
+    expect(utcTime("2026-12-30T09:00:00.123456+00:00")).toBe("2026-12-30 09:00 UTC");
+    expect(utcTime("2026-12-30T04:30:00-04:30")).toBe("2026-12-30 09:00 UTC");
+    expect(utcTime("2026-12-31T00:30:00+01:00")).toBe("2026-12-30 23:30 UTC");
+  });
 });
