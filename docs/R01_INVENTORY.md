@@ -152,7 +152,7 @@ web/tc3-timing.mjs
 - Remote-side state on GitHub: the remote tip is the fetched value only. No GitHub-side check was made.
 - Git history older than what the reflog keeps: only reflog-based history was read.
 - Laptop 2 contents: only the worktree status count above, no file-level review.
-- `docs/R01_INVENTORY.md` itself: it is written by this run and is not in the lists above, because it is untracked or modified only after this count. It is added by the next commit.
+- `docs/R01_INVENTORY.md` itself: it is written by this run and is not in the lists above, because it is untracked or modified only after this count. It is committed in a0931c4 (revision 4).
 
 ## Not checked
 
