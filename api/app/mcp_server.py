@@ -386,7 +386,10 @@ def build_mcp(
         records = queue.list_pending()
         if caller.project_slug is not None:
             records = [record for record in records if record.project_id == caller.project_slug]
-        return [_summary(record) for record in records]
+        # M4 / master 17.6: a request on a restricted, inactive or archived target is hidden from agents, as it is
+        # for claim. A list is not a refusal, so this filter writes no audit row.
+        visible = _agent_visible_request_codes(engine, [record.id for record in records])
+        return [_summary(record) for record in records if record.id in visible]
 
     @mcp.tool()
     @tool_audit("claim_request")
@@ -687,6 +690,32 @@ def _agent_target(conn: Any, project_id: uuid.UUID, target_key: str, actor: str,
         _audit_agent_denial(conn, project_id, actor, target_key, permission)
         return None
     return uuid.UUID(str(row.id))
+
+
+def _agent_visible_request_codes(engine: Engine | None, codes: list[str]) -> set[str]:
+    """Read-only M4 filter for a list: the codes whose project and target are active and whose target is not restricted.
+    Without a database there is no target state to read, so the queue alone decides (same as _agent_request_refused)."""
+    if engine is None:
+        return set(codes)
+    if not codes:
+        return set()
+    hidden_targets = select(target_memberships.c.target_id)
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(requests.c.code)
+            .select_from(
+                requests.join(projects, projects.c.id == requests.c.project_id).join(
+                    targets, targets.c.id == requests.c.target_id
+                )
+            )
+            .where(
+                requests.c.code.in_(codes),
+                projects.c.status == "active",
+                targets.c.status == "active",
+                requests.c.target_id.not_in(hidden_targets),
+            )
+        ).scalars()
+        return set(rows)
 
 
 def _active_project_id(conn: Any, project_slug: str) -> uuid.UUID | None:
