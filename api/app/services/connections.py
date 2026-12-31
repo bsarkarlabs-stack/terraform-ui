@@ -106,6 +106,21 @@ def forget_project_connections(*, project: str) -> int:
     return len(keys)
 
 
+def disconnect_reference(*, project: str, kind: str, label: str) -> None:
+    """Remove one reference of this project (K05 disconnect). Only the reference name is removed, never a value.
+
+    A reference that is missing or belongs to another project is refused, and nothing else changes."""
+    if kind not in KINDS:
+        raise ConnectionRefused("unknown connection kind")
+    clean_label = _clean_name(label, "label")
+    with _LOCK:
+        key = (project, kind, clean_label)
+        if key not in _REFS:
+            raise ConnectionRefused("reference is not in this project")
+        del _REFS[key]
+        _RESULTS.pop(key, None)
+
+
 def simulate_test(*, project: str, kind: str, label: str, retry: bool = False) -> ConnectionTestResult:
     """Return unavailable. This function never opens a network connection."""
     _owned(project, kind, label)
