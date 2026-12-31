@@ -1394,3 +1394,11 @@ Commits `2f907ca`, `5a34e95`, `63e9e61`, `40d1297` are integrated on `dev` and a
 - Q3 B05 on `765860a` (fix): NOT RUN. Queued.
 - Teardown: `sbe-aman-*` containers and volumes removed by exact name. Other projects not touched.
 
+## 2026-12-31 Aman queue batches 1–3 (archives, owner stop after batch 3)
+
+- Batch 1, B05 on `765860a` (project `sbe-aman-b05`): `tests/db/test_recovery.py` 11 passed, 0 failed, 0 skipped, exit 0. `tests/unit/test_sweep_loop.py` 2 passed. Clears the earlier order-dependence on the full file (ed49406 run: 10 passed, 1 failed). B05 VERIFIED.
+- Batch 2, B02 on `2ad1c57` (project `sbe-aman-b02b`): `tests/unit/test_b02_default_deny.py` 9 passed, 0 failed, 0 skipped. B02 VERIFIED with the 13-test `test_auth_rbac.py` run on `5bdf705` (B02 test files unchanged since `22cbe18`).
+- Batch 3, D01 on `2ad1c57` archive (project `sbe-aman-d01`): 167 passed, 0 failed, 0 skipped, exit 0. Commit-level hashes (sha256, LF archive): `inventory.py` `00360294…`, `discovery/config.py` `1164b575…`, `discovery/terraform_source.py` `baea6e9f…`, `integrations/aws_discovery.py` `1eeb9436…`, `tests/unit/test_aws_discovery.py` `4f0a5fa5…`, `tests/unit/test_discovery_config.py` `9ea9ef05…`. The working-copy run (`6ceffa5c…`) differed only by CRLF: `git diff --ignore-cr-at-eol` is empty for all six files. D01 VERIFIED on `2ad1c57`.
+- Not run: B07 (`5bdf705`), D02 tag case (`5d3d6b0`), D03 re-check, F01, F05, F04, browser runs. Owner paused the queue after batch 3.
+- Counts after this entry: A–D VERIFIED 7/19 (B01, B02, B03, B04, B05, B06, D01). C–F VERIFIED 1/19 (F02). Unique VERIFIED 10.
+

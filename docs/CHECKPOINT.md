@@ -19,9 +19,9 @@ Counts. The task IDs C and D belong to both A–D and C–F, so they are counted
 | Scope | VERIFIED | Notes |
 |---|---|---|
 | Phase R | 2 of 6 | R01 (`a0931c4`), R03 (PASS-WITH-GAPS, tests image proven) |
-| A–D (19) | **4 of 19** | B01, B03, B04, B06 |
+| A–D (19) | **7 of 19** | B01, B02, B03, B04, B05, B06, D01 |
 | C–F (19) | **1 of 19** | F02 |
-| Unique task IDs VERIFIED | 7 | R01, R03, B01, B03, B04, B06, F02. The "/57" total is not reconciled yet (Naina item). Do not quote a percentage. |
+| Unique task IDs VERIFIED | 10 | R01, R03, B01–B06, D01, F02. The "/57" total is not reconciled yet (Naina item). Do not quote a percentage. |
 | Formal acceptance (milestones) | 0 | Unchanged rule. |
 
 ### 2a. Restored or verified under D-042 (basis and evidence)
@@ -33,6 +33,9 @@ Counts. The task IDs C and D belong to both A–D and C–F, so they are counted
 | B03 | VERIFIED | Archive of `c160734` (includes `034f447`): 9 + 4 + 2 + 4 + 6 + 2 passed, 0 failed, 0 skipped | EVIDENCE restoration entry |
 | B04 | VERIFIED | Archive of `5273c2f`: 5 + 8 + 14 passed (+1 xfail T-SI-09, not a B04 case), 0 failed | same |
 | B06 | VERIFIED | Archive of `c160734`: 4 + 2 + 4 passed, 0 failed, 0 skipped. Dep B03 VERIFIED | same |
+| B02 | VERIFIED | Archive of `2ad1c57`: `test_b02_default_deny.py` 9 passed. `test_auth_rbac.py` 13 passed on `5bdf705`. Dep B01 VERIFIED | EVIDENCE Aman queue batch 2 |
+| B05 | VERIFIED | Archive of `765860a`: `test_recovery.py` 11 passed, `test_sweep_loop.py` 2 passed. Dep B04 VERIFIED | EVIDENCE Aman queue batch 1 |
+| D01 | VERIFIED | Archive of `2ad1c57`: 167 passed, exit 0. Working copy differs only by CRLF | EVIDENCE Aman queue batch 3 |
 | F02 | VERIFIED | Restored, no retest: QA PASS 17:57 with hashes still matching. E04 edge is sequencing (section 9) | EVIDENCE restoration entry |
 
 ### 2b. The six tasks VERIFIED on 2026-12-30 (re-evaluated under D-042)
@@ -56,10 +59,10 @@ The six 2026-12-30 VERIFIED statuses were withdrawn on 2026-12-31 because their 
 
 | Item | Owner | Status | Next gate |
 |---|---|---|---|
-| B05 sweep and recovery | Tanvi / Aman | Fix committed `765860a` (test-only, helper closes leases left by earlier tests) | Aman full `tests/db/test_recovery.py` on `765860a` (expected 11 passed) |
-| B02 default-deny | Sana / Aman | QA PASS partial: `test_auth_rbac.py` 13 passed on `5bdf705` | Container run of `tests/unit/test_b02_default_deny.py` (9 unit tests) |
+| B05 sweep and recovery | Tanvi / Aman | VERIFIED on `765860a` | Development follow-up only |
+| B02 default-deny | Sana / Aman | VERIFIED on `2ad1c57` | Development follow-up only |
 | B07 Compose boot and restart | Nikhil / Aman | Committed `5bdf705` (host 18 checks pass) | Container boot and restart run, project `sbe-aarav-b07` |
-| D01 current-hash QA | Aditya / Aman | Working-tree run only (167 + 12). Not a commit | Clean archive run on a commit SHA, then sha256 lines recorded |
+| D01 current-hash QA | Aditya / Aman | VERIFIED on `2ad1c57` | Development follow-up only |
 | D02 S4 classification | Aditya / Zoya | Tag-only container case committed `5d3d6b0` | Container run of `test_s4_classification.py -k T_D02` on `5d3d6b0`, after D01 VERIFIED |
 | D03 target-VPC binding | Ananya / Ritu | Archive of `2e41d07`: 8 + 32 passed | Dep A02 VERIFIED (browser), then re-check |
 | A01 review screens | Neha / Ritu | `69f6193`, `8a4bd32` | Ritu browser QA (fresh stack) |
@@ -98,11 +101,9 @@ Active agents at this checkpoint (last report): Ritu (browser A02, A03, C02 on f
 
 - Host collection fails for any module that imports `app.main`, `hcl2` or `requests_db` (regex DLL blocked by Application Control). Host collection errors are not passes. Container runs are the only DB results.
 - A02 and C02 browser runs have not passed on current commits.
-- D01 has no commit-level PASS yet.
 - F01 has no file hashes recorded. F05 record is stale.
 - F04: full case list not checked. Browser F10-1 and F10-2 are `fixme` (not passes).
 - E04 browser run: T-E20-04 is `fixme`. E04 cannot be PASS until it runs.
-- B02 `test_b02_default_deny.py` not yet run in container.
 - R02 and R04 counts are not reconciled. The "/57" total is not reconciled.
 - Docs with stale text: `docs/TRACEABILITY.md:24` says "mock source script missing". The script exists (`scripts/make-mock-source.sh`, `855b4e4`). `docker-compose.e2e.yml` CRLF comment may be stale (B07 agent).
 - Naina's push-gate hold (on `979bec5`): (a) 6/19 claim in TESTING_BACKLOG line 53 (fixed in the docs commit); (b) this file's section 1 and 6 were stale (fixed here); (c) register and EVIDENCE "awaiting push" text for `2f907ca`, `5a34e95`, `63e9e61`, `40d1297` is stale, they are ancestors of `origin/dev` (fixed in the docs commit); (d) commit metadata not inspected by Naina yet.
