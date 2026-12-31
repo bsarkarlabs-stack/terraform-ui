@@ -15,12 +15,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, func, select, update
+from sqlalchemy.exc import DBAPIError
 
-from app.db.schema import audit_events, leases, requests
+from app.db.schema import audit_events, job_attempts, jobs, leases, requests
 from app.domain.leases import LeaseError, acquire
 from app.domain.request_state import RequestState
 from app.store.postgres_requests import PostgresRequestStore
+from tests.db.helpers import sqlstate
 from tests.db.stage_b_support import TTL, Clock, make_project, make_source_repo, make_target, queue_for
 from tests.db.two_process_worker import collect, seed_request, spawn
 
@@ -124,3 +126,156 @@ def test_a_second_lease_written_next_to_an_open_one_is_refused_and_changes_nothi
             .where(leases.c.request_id == request_id, leases.c.released_at.is_(None))
         ).scalar_one()
     assert open_leases == 1
+
+
+PRIVILEGE = "42501"
+
+
+def _job_rows(engine: Engine, request_id: Any) -> list[Any]:
+    with engine.connect() as conn:
+        return conn.execute(select(jobs.c.id, jobs.c.status).where(jobs.c.request_id == request_id)).all()
+
+
+def _attempt_rows(engine: Engine, request_id: Any) -> list[Any]:
+    with engine.connect() as conn:
+        return conn.execute(
+            select(
+                job_attempts.c.job_id,
+                job_attempts.c.attempt_no,
+                job_attempts.c.lease_epoch,
+                job_attempts.c.status,
+                job_attempts.c.ended_at,
+            )
+            .where(job_attempts.c.request_id == request_id)
+            .order_by(job_attempts.c.attempt_no)
+        ).all()
+
+
+def _lease_rows(engine: Engine, request_id: Any) -> list[tuple[int, bool]]:
+    """(fencing_epoch, is_open) for every lease on the request, in epoch order. Read only."""
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(leases.c.fencing_epoch, leases.c.released_at)
+            .where(leases.c.request_id == request_id)
+            .order_by(leases.c.fencing_epoch)
+        ).all()
+    return [(row.fencing_epoch, row.released_at is None) for row in rows]
+
+
+def _race_on_new_request(app_engine: Engine, tmp_path: Path) -> tuple[str, Any, list[dict[str, Any]]]:
+    """The same two-process race as the first test. Returns the code, the row read before the race and the results."""
+    source = make_source_repo(tmp_path)
+    work = tmp_path / "work"
+    project = make_project(app_engine)
+    target = make_target(app_engine, project)
+    code = seed_request(app_engine, project, target)
+    before = _request_row(app_engine, code)
+    now = datetime.now(UTC)
+    start = time.time() + 12
+    procs = [
+        spawn(
+            "claim",
+            {
+                "code": code,
+                "holder": f"agent-{index}",
+                "slug": project["slug"],
+                "now": now.isoformat(),
+                "work": str(work),
+                "source": str(source),
+                "attempts": ATTEMPTS,
+                "start": start,
+            },
+        )
+        for index in range(WORKERS)
+    ]
+    return code, before, [collect(proc) for proc in procs]
+
+
+def test_the_race_winner_has_one_open_job_one_active_attempt_and_one_version_step(
+    app_engine: Engine, tmp_path: Path
+) -> None:
+    code, before, results = _race_on_new_request(app_engine, tmp_path)
+
+    assert sum(result["wins"] for result in results) == 1
+    assert sum(result["refusals"] for result in results) == WORKERS * ATTEMPTS - 1
+    assert all(result["other_errors"] == [] for result in results)
+
+    row = _request_row(app_engine, code)
+    # One job row for the request, open and "running" as _open_claim sets it.
+    job_rows = _job_rows(app_engine, row.id)
+    assert [job.status for job in job_rows] == ["running"]
+    # One attempt in total: the winner's, still active (ended_at NULL), on that job, epoch 1.
+    attempts = _attempt_rows(app_engine, row.id)
+    assert len(attempts) == 1
+    assert attempts[0].job_id == job_rows[0].id
+    assert attempts[0].attempt_no == 1
+    assert attempts[0].lease_epoch == 1
+    assert attempts[0].status == "claimed"
+    assert attempts[0].ended_at is None
+    # The winner's claim makes two versioned writes: the lease commit, then the clone record (same lease, no new
+    # claim). Each put bumps state_version once. Refused writers raise before any write, so they add nothing.
+    assert row.state_version == before.state_version + 2
+
+
+def test_a_released_and_reclaimed_request_gets_a_higher_epoch_and_one_open_lease(
+    app_engine: Engine, tmp_path: Path
+) -> None:
+    source = make_source_repo(tmp_path)
+    project = make_project(app_engine)
+    target = make_target(app_engine, project)
+    code = seed_request(app_engine, project, target)
+    clock = Clock()
+    queue = queue_for(app_engine, tmp_path / "work", source, frozenset({project["slug"]}), clock)
+    request_id = _request_row(app_engine, code).id
+
+    _, first_token = queue.claim(code, "agent-0")
+    assert _lease_rows(app_engine, request_id) == [(1, True)]
+
+    # The agent release path: update_status to Pending closes the lease and the attempt through the store.
+    released = queue.update_status(code, first_token, RequestState.PENDING)
+    assert released.state == RequestState.PENDING
+    assert _lease_rows(app_engine, request_id) == [(1, False)]
+    assert [job.status for job in _job_rows(app_engine, request_id)] == ["queued"]
+
+    _, second_token = queue.claim(code, "agent-0")
+    leases_after = _lease_rows(app_engine, request_id)
+    assert leases_after == [(1, False), (2, True)]
+    first_epoch, second_epoch = leases_after[0][0], leases_after[1][0]
+    assert second_epoch > first_epoch
+    assert sum(1 for _, is_open in leases_after if is_open) == 1
+    assert second_token != first_token
+
+    # Still one job row; the second attempt is the active one and carries the new epoch.
+    assert [job.status for job in _job_rows(app_engine, request_id)] == ["running"]
+    attempts = _attempt_rows(app_engine, request_id)
+    assert [(a.attempt_no, a.lease_epoch, a.status) for a in attempts] == [(1, 1, "released"), (2, 2, "claimed")]
+    assert attempts[0].ended_at is not None
+    assert attempts[1].ended_at is None
+
+
+def test_the_runtime_role_cannot_update_the_claim_audit_row(app_engine: Engine, tmp_path: Path) -> None:
+    source = make_source_repo(tmp_path)
+    project = make_project(app_engine)
+    target = make_target(app_engine, project)
+    code = seed_request(app_engine, project, target)
+    queue_for(app_engine, tmp_path / "work", source, frozenset({project["slug"]}), Clock()).claim(code, "agent-0")
+
+    with app_engine.connect() as conn:
+        audit = conn.execute(
+            select(audit_events.c.id, audit_events.c.outcome).where(
+                audit_events.c.target_type == "request",
+                audit_events.c.target_id == code,
+                audit_events.c.action == "request.claim",
+            )
+        ).one()
+    assert audit.outcome == "allowed"
+
+    # Runtime role (app_engine) only. The owner role is not used here.
+    with pytest.raises(DBAPIError) as info:
+        with app_engine.begin() as conn:
+            conn.execute(update(audit_events).where(audit_events.c.id == audit.id).values(outcome="denied"))
+    assert sqlstate(info.value) == PRIVILEGE
+
+    with app_engine.connect() as conn:
+        outcome = conn.execute(select(audit_events.c.outcome).where(audit_events.c.id == audit.id)).scalar_one()
+    assert outcome == "allowed"  # the refused UPDATE changed nothing
