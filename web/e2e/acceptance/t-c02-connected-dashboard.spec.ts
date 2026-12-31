@@ -9,7 +9,7 @@
 //   that stack with a 40-hex source revision. The API stores no modify without all of these. They are kept out of
 //   proj-demo, where a repository connection would refuse every claim and flows.spec.ts C4-5 needs no managed subnet.
 // E2E_COMPOSE_PROJECT must name the stack, because seed-inventory has no default.
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import {
   API_URL,
   PROJECT,
@@ -224,9 +224,23 @@ test.describe("T-C02: modify from the dashboard", () => {
     return form;
   }
 
-  // Waits for the new request's page and returns what the API stored.
-  async function storedRequest(page: Page, request: APIRequestContext) {
-    await page.waitForURL(/\/requests\/req-/);
+  // Waits for the new request's page and returns what the API stored. DIAGNOSTIC: when the form shows an alert or a
+  // field error instead, the test fails with the displayed text so the real refusal reason shows in the test output.
+  async function storedRequest(page: Page, request: APIRequestContext, form?: Locator) {
+    const navigated = page.waitForURL(/\/requests\/req-/).then(() => "navigated" as const);
+    const refused = form
+      ? form
+          .locator("[role=alert], [id$='-error']")
+          .first()
+          .waitFor({ state: "visible", timeout: 30_000 })
+          .then(() => "refused" as const, () => new Promise<never>(() => {}))
+      : new Promise<never>(() => {});
+    if ((await Promise.race([navigated, refused])) === "refused" && form) {
+      const shown = (await form.locator("[role=alert]:visible, [id$='-error']:visible").allInnerTexts())
+        .map((text) => text.trim())
+        .filter(Boolean);
+      throw new Error(`the form refused the submit instead of storing a request. Displayed: ${JSON.stringify(shown)}`);
+    }
     const code = new URL(page.url()).pathname.split("/").pop() ?? "";
     await expect(page.getByRole("heading", { level: 1, name: code })).toBeVisible();
     return getJson<Record<string, unknown>>(request, `/${MODIFY_PROJECT}/requests/${code}`);
@@ -247,8 +261,11 @@ test.describe("T-C02: modify from the dashboard", () => {
     await form.locator("#field-to_port").fill("8443");
     await form.locator("#field-cidr").fill("0.0.0.0/0");
     await form.locator("#field-affected_consumers").fill("E2E web service");
-    const send = form.getByRole("button", { name: "Create modify request" });
-    await send.click();
+    // A change is reviewed first (A02), then submitted from the review step.
+    const review = form.getByRole("button", { name: "Review modify request" });
+    const submit = page.getByRole("region", { name: "Review the request" }).getByRole("button", { name: "Submit request" });
+    await review.click();
+    await submit.click();
 
     await expect(form.locator("#field-cidr-error")).toContainText("Broad ingress is denied");
     await expect(form.getByRole("alert")).toContainText("Broad ingress is denied");
@@ -256,7 +273,8 @@ test.describe("T-C02: modify from the dashboard", () => {
     expect(listed.filter((item) => item.summary === summary), "a refused change must store nothing").toEqual([]);
 
     await form.locator("#field-cidr").fill("10.10.0.0/16");
-    await send.click();
+    await review.click();
+    await submit.click();
     expect(await storedRequest(page, request)).toMatchObject({
       summary,
       origin: "dashboard",
@@ -278,9 +296,10 @@ test.describe("T-C02: modify from the dashboard", () => {
     const form = await openModify(page, request, "aws_subnet.app");
     await form.locator("#f-summary").fill(summary);
     await form.locator("#field-cidr_block").fill(cidr);
-    await form.getByRole("button", { name: "Create modify request" }).click();
+    await form.getByRole("button", { name: "Review modify request" }).click();
+    await page.getByRole("region", { name: "Review the request" }).getByRole("button", { name: "Submit request" }).click();
 
-    const stored = await storedRequest(page, request);
+    const stored = await storedRequest(page, request, form);
     expect(stored).toMatchObject({ summary, operation: "modify", resource_type: "aws_subnet" });
     expect(stored.configuration).toEqual({
       cidr_block: cidr,
