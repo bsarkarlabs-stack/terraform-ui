@@ -11,6 +11,7 @@ from fastapi import APIRouter
 from app.routers.client_lifecycle_api import router as client_lifecycle_router
 from app.routers.connections_api import router as connections_router
 from app.routers.identity_fake_api import router as identity_fake_router
+from app.routers.onboarding_edit_api import router as onboarding_edit_router
 from app.routers.secrets_api import router as secrets_router
 
 ROUTERS: tuple[APIRouter, ...] = (
@@ -18,4 +19,5 @@ ROUTERS: tuple[APIRouter, ...] = (
     connections_router,
     client_lifecycle_router,
     identity_fake_router,
+    onboarding_edit_router,
 )
