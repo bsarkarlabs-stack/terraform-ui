@@ -215,17 +215,29 @@ def test_T_F04_negative_a_finding_that_needs_a_fix_stays_a_retryable_finding(sou
 
 
 def test_T_F04_retry_limit_exhaustion_is_still_findings_only(source: Path, work: Path) -> None:
-    """At the last allowed run the response is terminal operator review. It is still findings only."""
+    """At the last allowed run the request closes (F10-2) and the clone is discarded. That is a removal only.
+
+    The discard is a deliberate terminal action, not HCL generation. So the check is: the workspace after the close is a
+    subset of the workspace before it, with identical bytes for every file that survives. No file is added, no content
+    is changed or written, no HCL is generated, the source repository is untouched, and the response is findings only.
+    """
     clock = FakeClock()
     queue = _queue(source, work, clock, max_attempts=1)
     _, token = queue.claim(REQUEST, "agent-a")
     (work / REQUEST / "added.tf").write_text(_provider_block(), encoding="utf-8")
-    before = _snapshot(work / REQUEST)
+    source_before = _snapshot(source)
+    workspace_before = _snapshot(work / REQUEST)
 
     result = queue.submit_code_diff(REQUEST, token)
     response = outcome_response(result.id, result.validation, 1)
 
-    assert _snapshot(work / REQUEST) == before
+    workspace_after = _snapshot(work / REQUEST) if (work / REQUEST).exists() else {}
+    removed_only = set(workspace_after) <= set(workspace_before)
+    unchanged_bytes = all(workspace_after[name] == workspace_before[name] for name in workspace_after)
+    assert removed_only, sorted(set(workspace_after) - set(workspace_before))  # nothing added or written
+    assert unchanged_bytes, "a surviving workspace file changed"  # no content changed or generated
+    assert not any(_provider_block().encode() in data for data in workspace_after.values())
+    assert _snapshot(source) == source_before
     assert response["terminal"] is True
     assert response["next_action"] == "operator_review"
     assert decide_retry(attempts=1, max_attempts=1).outcome is RetryOutcome.FAILED
