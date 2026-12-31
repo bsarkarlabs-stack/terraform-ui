@@ -25,9 +25,9 @@ from app.auth.rbac import ProjectContext, require_project, visible_target_ids
 from app.db.inventory import inventory_items
 from app.db.schema import targets
 from app.domain.subnet_validation import SubnetRequest, validate_subnet
-from app.registry.mock_data import MockVpc
 from app.registry.network_facts import target_vpcs
 from app.registry.security_group_rules import validate_security_group
+from app.registry.target_vpc import TargetVpc
 from app.routers.requests_api import CreateRequestIn, RequestOut
 from app.routers.requests_api import create as create_change_request
 from app.schemas.inventory import SubnetOut, VpcOut
@@ -90,11 +90,11 @@ def _require_visible_target(conn: Connection, ctx: ProjectContext, target_key: s
     return uuid.UUID(str(row.id))
 
 
-def _vpcs(conn: Connection, request: Request, ctx: ProjectContext, target_id: uuid.UUID, key: str) -> list[MockVpc]:
+def _vpcs(conn: Connection, request: Request, ctx: ProjectContext, target_id: uuid.UUID, key: str) -> list[TargetVpc]:
     return target_vpcs(conn, ctx, target_id, key, request.app.state.app_settings.app_env)
 
 
-def _find_vpc(vpcs: list[MockVpc], vpc_id: str) -> MockVpc:
+def _find_vpc(vpcs: list[TargetVpc], vpc_id: str) -> TargetVpc:
     vpc = next((v for v in vpcs if v.facts.vpc_id == vpc_id), None)
     if vpc is None:
         raise HTTPException(status_code=404, detail="VPC not found for this target.")

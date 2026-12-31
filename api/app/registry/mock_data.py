@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.domain.subnet_validation import ExistingSubnet, VpcFacts
+from app.registry.target_vpc import TargetVpc
 
 
 @dataclass(frozen=True)
@@ -18,20 +19,13 @@ class Target:
     region: str
 
 
-@dataclass(frozen=True)
-class MockVpc:
-    facts: VpcFacts
-    target_id: str
-    name: str
-
-
 TARGETS: tuple[Target, ...] = (
     Target(id="unified-uat", label="Unified UAT (mock)", environment="uat", region="mock-region"),
     Target(id="client-staging", label="Client staging (mock)", environment="staging", region="mock-region"),
 )
 
-VPCS: tuple[MockVpc, ...] = (
-    MockVpc(
+VPCS: tuple[TargetVpc, ...] = (
+    TargetVpc(
         facts=VpcFacts(
             vpc_id="vpc-mock-01",
             cidr="10.10.0.0/16",
@@ -52,5 +46,5 @@ def find_target(target_id: str) -> Target | None:
     return next((t for t in TARGETS if t.id == target_id), None)
 
 
-def find_vpc(target_id: str, vpc_id: str) -> MockVpc | None:
+def find_vpc(target_id: str, vpc_id: str) -> TargetVpc | None:
     return next((v for v in VPCS if v.target_id == target_id and v.facts.vpc_id == vpc_id), None)

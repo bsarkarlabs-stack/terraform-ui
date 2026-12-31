@@ -20,7 +20,8 @@ from app.config import NON_PRODUCTION_ENVS
 from app.db.inventory import inventory_items
 from app.domain.cidr import CidrError, parse_cidr
 from app.domain.subnet_validation import ExistingSubnet, VpcFacts
-from app.registry.mock_data import VPCS, MockVpc
+from app.registry.mock_data import VPCS
+from app.registry.target_vpc import TargetVpc
 from app.services.inventory import selector_options
 
 
@@ -32,7 +33,7 @@ def _is_cidr(text: Any) -> bool:
     return True
 
 
-def inventory_vpcs(conn: Connection, ctx: ProjectContext, target_id: UUID, target_key: str) -> list[MockVpc]:
+def inventory_vpcs(conn: Connection, ctx: ProjectContext, target_id: UUID, target_key: str) -> list[TargetVpc]:
     vpcs = selector_options(conn, ctx, target_id, "vpc")
     if not vpcs:
         return []
@@ -54,14 +55,14 @@ def inventory_vpcs(conn: Connection, ctx: ProjectContext, target_id: UUID, targe
     # The zones seen on this target's subnets (one region per target). No zone list is discovered separately.
     azs = tuple(sorted({a for r in subnets if (a := attributes[r.id].get("availability_zone"))}))
 
-    found: list[MockVpc] = []
+    found: list[TargetVpc] = []
     for vpc in vpcs:
         vpc_id = str(vpc["identifier"])
         cidr = attributes.get(vpc["id"], {}).get("cidr_block")
         if not _is_cidr(cidr):
             continue  # without its range no subnet or rule can be checked, so the VPC is not offered
         found.append(
-            MockVpc(
+            TargetVpc(
                 facts=VpcFacts(
                     vpc_id=vpc_id,
                     cidr=str(cidr),
@@ -86,7 +87,7 @@ def inventory_vpcs(conn: Connection, ctx: ProjectContext, target_id: UUID, targe
 
 def target_vpcs(
     conn: Connection, ctx: ProjectContext, target_id: UUID, target_key: str, app_env: str
-) -> list[MockVpc]:
+) -> list[TargetVpc]:
     found = inventory_vpcs(conn, ctx, target_id, target_key)
     if found or app_env not in NON_PRODUCTION_ENVS:
         return found

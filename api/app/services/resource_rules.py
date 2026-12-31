@@ -29,9 +29,9 @@ from app.config import NON_PRODUCTION_ENVS
 from app.db.inventory import inventory_items
 from app.domain.cidr import CidrError, contains, overlaps, parse_cidr
 from app.domain.subnet_validation import SubnetRequest, validate_subnet
-from app.registry.mock_data import MockVpc
 from app.registry.network_facts import target_vpcs
 from app.registry.security_group_rules import validate_security_group
+from app.registry.target_vpc import TargetVpc
 from app.services.inventory import selector_options
 
 SUBNET_FIELDS = ("vpc_id", "subnet_name", "cidr_block", "availability_zone", "route_table_id")
@@ -76,11 +76,11 @@ def _group_ids(conn: Connection, ctx: ProjectContext, target_id: uuid.UUID, vpc_
     return frozenset(found)
 
 
-def _find(vpcs: list[MockVpc], vpc_id: str) -> MockVpc | None:
+def _find(vpcs: list[TargetVpc], vpc_id: str) -> TargetVpc | None:
     return next((vpc for vpc in vpcs if vpc.facts.vpc_id == vpc_id), None)
 
 
-def _subnet_modify_errors(rules: dict[str, Any], vpc: MockVpc) -> dict[str, str]:
+def _subnet_modify_errors(rules: dict[str, Any], vpc: TargetVpc) -> dict[str, str]:
     """Check only the subnet fields the modify supplied, with the same CIDR, zone and route-table rules as create."""
     errors: dict[str, str] = {}
     if "subnet_name" in rules and _SUBNET_NAME.fullmatch(_text(rules, "subnet_name")) is None:
@@ -122,11 +122,12 @@ def check_resource_rules(
     is_subnet = resource_type == "aws_subnet" and operation in ("create", "modify")
     if not is_group and not is_subnet:
         return
-    non_production = os.environ.get("APP_ENV", "production") in NON_PRODUCTION_ENVS
+    app_env = os.environ.get("APP_ENV", "production")
+    non_production = app_env in NON_PRODUCTION_ENVS
     # The facts are read by project only; this service has no user context for an agent caller.
     ctx = cast(ProjectContext, SimpleNamespace(project_id=project_id))
-    # The local fixture VPC (GAP-27) stands in for inventory outside production only.
-    vpcs = target_vpcs(conn, ctx, target_id, target_key, "local" if non_production else "production")
+    # The fixture VPC (GAP-27) stands in for inventory outside production only. The adapter decides that from app_env.
+    vpcs = target_vpcs(conn, ctx, target_id, target_key, app_env)
     vpc = _find(vpcs, _text(configuration, "vpc_id"))
 
     if not is_group:
