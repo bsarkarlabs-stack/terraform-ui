@@ -49,6 +49,7 @@ export default async function RequestPlanPage({ params, searchParams }: { params
     return <ErrorState title="This request could not be loaded. Try again in a moment." />;
   }
   const detail = request.data;
+  const planOn = await featureEnabled("plan_and_approval");
 
   const header = (
     <>
@@ -57,11 +58,11 @@ export default async function RequestPlanPage({ params, searchParams }: { params
         subtitle={`${detail.summary} · ${detail.target_key}`}
         actions={<StateBadge state={detail.state} />}
       />
-      <RequestSubnav requestId={detail.code} projectSlug={slug} current="plan" />
+      <RequestSubnav requestId={detail.code} projectSlug={slug} current="plan" planEnabled={planOn} />
     </>
   );
 
-  if (!(await featureEnabled("plan_and_approval"))) {
+  if (!planOn) {
     return (
       <>
         {header}

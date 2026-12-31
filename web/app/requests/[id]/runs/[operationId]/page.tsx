@@ -26,6 +26,7 @@ export const instant = false; // blocking: notFound() gives a real 404 status
 // releases a run. A held state needs a new corrective plan and approval, which is decided on the plan page.
 export default async function RequestRunPage({ params, searchParams }: { params: Params; searchParams: SearchParams }) {
   if (!(await featureEnabled("simulated_apply"))) notFound();
+  const planOn = await featureEnabled("plan_and_approval");
   const { id, operationId } = await params;
   const { project: raw } = await searchParams;
   const resolved = await resolveProject(raw);
@@ -49,7 +50,7 @@ export default async function RequestRunPage({ params, searchParams }: { params:
       return (
         <>
           <PageHeader title={`${detail.code}: run review`} subtitle={detail.summary} />
-          <RequestSubnav requestId={detail.code} projectSlug={slug} current="plan" />
+          <RequestSubnav requestId={detail.code} projectSlug={slug} current="plan" planEnabled={planOn} />
           <EmptyState title="No run yet">{TIMELINE_NONE}</EmptyState>
         </>
       );
@@ -70,7 +71,7 @@ export default async function RequestRunPage({ params, searchParams }: { params:
         subtitle={`${detail.summary} · ${detail.target_key}`}
         actions={<strong>{operationLabel(data.status)}</strong>}
       />
-      <RequestSubnav requestId={detail.code} projectSlug={slug} current="plan" />
+      <RequestSubnav requestId={detail.code} projectSlug={slug} current="plan" planEnabled={planOn} />
 
       <Alert tone="info">{SIMULATED_BANNER}</Alert>
       {note && <p role="status">{note}</p>}

@@ -6,6 +6,7 @@ import { RequestSubnav } from "@/components/RequestSubnav";
 import { StateBadge } from "@/components/StateBadge";
 import { Alert, EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
 import { getRequest, getRequestDiff } from "@/lib/api/requests";
+import { featureEnabled } from "@/lib/features";
 import { resolveProject } from "@/lib/project-session";
 
 type Params = Promise<{ id: string }>;
@@ -27,7 +28,11 @@ export default async function RequestDiffPage({ params, searchParams }: { params
   }
 
   const slug = resolved.project.slug;
-  const [request, diff] = await Promise.all([getRequest(slug, id), getRequestDiff(slug, id)]);
+  const [request, diff, planOn] = await Promise.all([
+    getRequest(slug, id),
+    getRequestDiff(slug, id),
+    featureEnabled("plan_and_approval"),
+  ]);
   if (!request.ok) {
     if (request.kind === "not_found") notFound();
     if (request.kind === "forbidden") return <UnknownOrForbidden id={slug} />;
@@ -42,7 +47,7 @@ export default async function RequestDiffPage({ params, searchParams }: { params
         subtitle={`${detail.summary} · ${detail.target_key}`}
         actions={<StateBadge state={detail.state} />}
       />
-      <RequestSubnav requestId={detail.code} projectSlug={slug} current="diff" />
+      <RequestSubnav requestId={detail.code} projectSlug={slug} current="diff" planEnabled={planOn} />
 
       {!diff.ok ? (
         <ErrorState title="The code diff could not be loaded. Try again in a moment." />
