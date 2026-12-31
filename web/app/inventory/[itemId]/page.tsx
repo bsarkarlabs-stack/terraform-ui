@@ -20,8 +20,8 @@ import {
   OWNERSHIP_LABELS,
   RESOURCE_TYPE_LABELS,
   safeText,
-  shortTime,
   SOURCE_LABELS,
+  utcTime,
 } from "@/lib/inventory-view";
 import { resolveProject } from "@/lib/project-session";
 import { stateLabel } from "@/lib/request-view";
@@ -71,7 +71,11 @@ export default async function InventoryItemPage({ params, searchParams }: { para
       />
       {freshness.note && (
         <Alert tone="warn">
-          <strong>{freshness.label}:</strong> {freshness.note} Refresh the inventory before you rely on it.
+          <strong>{freshness.label}:</strong> {freshness.note}{" "}
+          <Link href={`/inventory?project=${encodeURIComponent(slug)}&target=${encodeURIComponent(item.target)}`}>
+            Refresh the inventory
+          </Link>{" "}
+          before you rely on it.
         </Alert>
       )}
 
@@ -100,7 +104,7 @@ function provenance(item: InventoryItem): [string, ReactNode][] {
   const file = item.attributes.source_file;
   return [
     ["Evidence", evidenceOf(item)],
-    ["Observed", shortTime(item.observed_at)],
+    ["Observed", utcTime(item.observed_at)],
     ["Observed by refresh", <code key="run">{item.observed_run_id}</code>],
     ["AWS account reference", safeText(item.account_ref)],
     ["Region", safeText(item.region)],

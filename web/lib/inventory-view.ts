@@ -212,6 +212,14 @@ export function shortTime(value: string): string {
   return value.slice(0, 16).replace("T", " ");
 }
 
+// A stored time as UTC, with the zone named. An offset time is converted, so a reader cannot take it for local time.
+// A value that is not a time is shown as unknown, never as a guess.
+export function utcTime(value: string): string {
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms)) return "Unknown time";
+  return `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+}
+
 export type Freshness = { label: string; tone: "good" | "attention" | "neutral"; note: string | null };
 
 const STALE_NOTES: Readonly<Record<string, string>> = {

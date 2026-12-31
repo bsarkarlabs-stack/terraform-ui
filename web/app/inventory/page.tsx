@@ -22,12 +22,12 @@ import {
   RESOURCE_TYPE_LABELS,
   RESOURCE_TYPES,
   safeText,
-  shortTime,
   SOURCE_LABELS,
   SOURCE_STATUSES,
   stateTone,
   targetDiscovery,
   targetRefresh,
+  utcTime,
 } from "@/lib/inventory-view";
 import { resolveProject } from "@/lib/project-session";
 import { catalogTypeFor, modifyChoices } from "@/lib/selector-fields";
@@ -67,7 +67,7 @@ async function InventoryContent({ searchParams }: { searchParams: SearchParams }
   ]);
   // Switching project keeps the target filter in the URL. A target that this project does not have (or that the caller
   // cannot see) is not a missing project, so it gets its own answer and no rows.
-  if (filters.target !== "" && targets.ok && runs.ok && !items.ok && items.kind === "not_found") {
+  if (filters.target !== "" && targets.ok && !items.ok && items.kind === "not_found") {
     return (
       <EmptyState
         title="This target is not in this project"
@@ -77,12 +77,16 @@ async function InventoryContent({ searchParams }: { searchParams: SearchParams }
       </EmptyState>
     );
   }
-  for (const result of [targets, runs, items]) {
+  for (const result of [targets, items]) {
     if (!result.ok) {
       if (result.kind === "not_found" || result.kind === "forbidden") return <UnknownOrForbidden id={slug} />;
       return <ErrorState title="The inventory could not be loaded. Try again in a moment." />;
     }
   }
+  // The refresh state is read apart from the rows. When it cannot be read, the rows still show (with their own
+  // freshness labels) and the page says the refresh state is unknown. No refresh is offered and no run is assumed.
+  if (!runs.ok && (runs.kind === "not_found" || runs.kind === "forbidden")) return <UnknownOrForbidden id={slug} />;
+  const refreshKnown = runs.ok;
   const targetList = targets.ok ? targets.data : [];
   const runList = runs.ok ? runs.data.runs : [];
   // The rows are the API's rows as they are. The modify link is decided from them too (S4).
@@ -96,8 +100,9 @@ async function InventoryContent({ searchParams }: { searchParams: SearchParams }
       discovery: targetDiscovery(t.key, runList),
       refresh: targetRefresh(t.key, runList),
     }));
-  const pending = shown.filter((p) => !p.discovery.succeeded);
-  const ready = shown.filter((p) => p.discovery.succeeded);
+  // Without the refresh state, neither "not started" nor "refresh available" is true, so no panel or button is shown.
+  const pending = refreshKnown ? shown.filter((p) => !p.discovery.succeeded) : [];
+  const ready = refreshKnown ? shown.filter((p) => p.discovery.succeeded) : [];
   // Only these rows can start a modify request (D.10-3). The same rule as the new change form's selector.
   const eligible = new Set(modifyChoices(rows).map((choice) => choice.id));
 
@@ -107,6 +112,13 @@ async function InventoryContent({ searchParams }: { searchParams: SearchParams }
         title="Inventory"
         subtitle="Resources in this project's AWS accounts, and how each one relates to Terraform. Each status is shown on its own."
       />
+
+      {!refreshKnown && (
+        <Alert tone="warn">
+          <strong>Refresh status could not be loaded.</strong> The rows below are what the platform returned. Whether a
+          refresh is running, and when the last good one finished, is unknown. Try again in a moment.
+        </Alert>
+      )}
 
       {pending.map((p) => (
         <div key={p.key} style={{ marginBottom: 16 }}>
@@ -137,7 +149,7 @@ async function InventoryContent({ searchParams }: { searchParams: SearchParams }
             disabled={p.refresh.running}
           />
         );
-        const lastGood = p.refresh.lastGood === null ? "unknown" : shortTime(p.refresh.lastGood);
+        const lastGood = p.refresh.lastGood === null ? "unknown" : utcTime(p.refresh.lastGood);
         return p.refresh.problem === null ? (
           <div key={p.key} className="panel" style={{ marginBottom: 16 }}>
             <strong>Refresh for {p.label}:</strong> last good refresh {lastGood}.
@@ -345,7 +357,7 @@ function InventoryRow({
       <td>{labelOf(OWNERSHIP_LABELS, item.ownership_status)}</td>
       <td>{labelOf(SOURCE_LABELS, item.source_status)}</td>
       <td>
-        {shortTime(item.observed_at)} <span className={`badge ${freshness.tone}`}>{freshness.label}</span>
+        {utcTime(item.observed_at)} <span className={`badge ${freshness.tone}`}>{freshness.label}</span>
         <div className="hint">{evidenceOf(item)}</div>
         {freshness.note && <div className="hint">{freshness.note}</div>}
       </td>

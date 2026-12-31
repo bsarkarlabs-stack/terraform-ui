@@ -184,6 +184,24 @@ describe("refresh of a target that already has data", () => {
     expect(html).not.toMatch(/arn:|\d{12}/);
   });
 
+  it("shows the rows and says the refresh state is unknown when the runs cannot be read", async () => {
+    fakeApi({ "/alpha/discovery/runs": 503, "/alpha/inventory": { items: [group()] } });
+    const html = await list();
+    expect(html).toContain("Refresh status could not be loaded.");
+    expect(rowsOf(html)).toContain("sg-0123456789abcdef0");
+    expect(html).not.toContain("Refresh inventory for");
+    expect(html).not.toContain("Run discovery for");
+    expect(html).not.toContain("No discovery run has been started");
+    expect(html).not.toMatch(/arn:|(?<!\d)\d{12}(?!\d)/);
+  });
+
+  it("shows the observed time in UTC with the zone named", async () => {
+    fakeApi({ "/alpha/inventory": { items: [group({ observed_at: "2026-12-30T11:00:00+02:00" })] } });
+    const html = await list();
+    expect(rowsOf(html)).toContain("2026-12-30 09:00 UTC");
+    expect(html).toContain("last good refresh 2026-12-30 09:00 UTC");
+  });
+
   it("never calls a row current when the API does not say so", async () => {
     fakeApi({ "/alpha/inventory": { items: [group({ freshness: undefined })] } });
     expect(rowsOf(await list())).toContain("Freshness unknown");

@@ -17,6 +17,7 @@ import {
   stateTone,
   targetDiscovery,
   targetRefresh,
+  utcTime,
 } from "./inventory-view";
 
 function item(overrides: Partial<InventoryItem> = {}): InventoryItem {
@@ -245,5 +246,17 @@ describe("refresh state, freshness and impact helpers (D04)", () => {
     expect(safeText("web-20261230")).toBe("web-20261230");
     expect(isItemId("00000000-0000-0000-0000-000000000001")).toBe(true);
     expect(isItemId("../runs")).toBe(false);
+  });
+});
+
+describe("utcTime (D04 provenance)", () => {
+  it("converts an offset time to UTC and names the zone", () => {
+    expect(utcTime("2026-12-30T11:00:00+02:00")).toBe("2026-12-30 09:00 UTC");
+    expect(utcTime("2026-12-30T09:00:00Z")).toBe("2026-12-30 09:00 UTC");
+  });
+
+  it("shows an unknown time as unknown, never as a guess", () => {
+    expect(utcTime("")).toBe("Unknown time");
+    expect(utcTime("not a time")).toBe("Unknown time");
   });
 });
