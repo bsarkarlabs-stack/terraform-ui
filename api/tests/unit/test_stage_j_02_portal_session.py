@@ -34,12 +34,30 @@ class _Result:
         return self.value
 
 
+def _sql_with_literals(stmt: Any) -> str:
+    try:
+        return str(stmt.compile(compile_kwargs={"literal_binds": True}))
+    except Exception:  # a bind type the default dialect cannot print: fall back to the parameter form
+        return str(stmt)
+
+
 class _Conn:
+    """Answers the one users query. It honours the login and the active filter in the WHERE clause, so an unknown
+    or disabled login gets no row, as PostgreSQL would answer."""
+
     def __init__(self, row: Any) -> None:
         self.row = row
 
     def execute(self, stmt: Any) -> _Result:
-        return _Result(self.row if "users.login" in str(stmt) else None)
+        text = str(stmt)
+        if "users.login" not in text or self.row is None:
+            return _Result(None)
+        sql = _sql_with_literals(stmt)
+        if f"'{self.row.login}'" not in sql:
+            return _Result(None)
+        if "'active'" in sql and self.row.status != "active":
+            return _Result(None)
+        return _Result(self.row)
 
 
 class _Engine:
@@ -180,3 +198,35 @@ def test_sign_out_clears_the_cookie(user: SimpleNamespace, env: None) -> None:
     response = client.post("/api/v1/identity-fake/sign-out")
     assert response.status_code == 204
     assert "max-age=0" in response.headers["set-cookie"].lower() or "expires=" in response.headers["set-cookie"].lower()
+
+
+def test_local_login_signs_in_an_active_user_and_sets_the_cookie(user: SimpleNamespace, env: None) -> None:
+    client = _client(user)
+    response = client.post("/api/v1/identity-fake/local-login", json={"login": LOGIN})
+    assert response.status_code == 200
+    assert response.json() == {"login": LOGIN, "platform_admin": False}
+    assert client.get("/api/v1/me").json() == {"login": LOGIN, "platform_admin": False}
+
+
+def test_local_login_refuses_an_unknown_or_disabled_login_without_a_cookie(user: SimpleNamespace, env: None) -> None:
+    client = _client(user)
+    user.login = "someone-else"  # the database has no active row for LOGIN any more
+    response = client.post("/api/v1/identity-fake/local-login", json={"login": LOGIN})
+    assert response.status_code == 401
+    assert "set-cookie" not in response.headers
+    user.login = LOGIN
+    user.status = "disabled"
+    disabled = client.post("/api/v1/identity-fake/local-login", json={"login": LOGIN})
+    assert disabled.status_code == 401
+    assert "set-cookie" not in disabled.headers
+
+
+def test_local_login_is_refused_outside_local_and_test(user: SimpleNamespace, env: None) -> None:
+    client = _client(user, app_env="production")
+    assert client.post("/api/v1/identity-fake/local-login", json={"login": LOGIN}).status_code == 503
+
+
+def test_local_login_rejects_extra_fields_and_unsafe_logins(user: SimpleNamespace, env: None) -> None:
+    client = _client(user)
+    assert client.post("/api/v1/identity-fake/local-login", json={"login": LOGIN, "role": "admin"}).status_code == 422
+    assert client.post("/api/v1/identity-fake/local-login", json={"login": "a b"}).status_code == 422

@@ -12,6 +12,7 @@ import os
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from app.auth.identity import runtime_engine
@@ -97,11 +98,9 @@ def admin_probe(request: Request) -> dict[str, str]:
     return {"status": "ok"}
 
 
-@router.post("/session")
-def start_session(request: Request) -> Response:
-    """Sign in with a fake provider token. The token's subject must be an active platform user (the login). The
-    answer sets an HttpOnly session cookie. The identity is read from the database on every later request."""
-    claims, _ = _caller(request)
+def _start(request: Request, subject: str) -> Response:
+    """Look up the active platform user named by `subject` and answer with a session cookie. The lookup is the
+    database check, so an unknown or disabled login gets 401 and no cookie."""
     key = session_key(request.app.state.app_settings.app_env)
     if key is None:
         raise HTTPException(status_code=503, detail="session key not configured")
@@ -109,7 +108,7 @@ def start_session(request: Request) -> Response:
     with engine.connect() as conn:
         row = conn.execute(
             select(users.c.id, users.c.login, users.c.platform_admin).where(
-                users.c.login == claims.subject, users.c.status == "active"
+                users.c.login == subject, users.c.status == "active"
             )
         ).first()
     if row is None:
@@ -126,6 +125,29 @@ def start_session(request: Request) -> Response:
         path="/",
     )
     return response
+
+
+@router.post("/session")
+def start_session(request: Request) -> Response:
+    """Sign in with a fake provider token. The token's subject is the platform login. The answer sets an HttpOnly
+    session cookie. The identity is read from the database on every later request."""
+    claims, _ = _caller(request)
+    return _start(request, claims.subject)
+
+
+class LocalLoginIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    login: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
+
+
+@router.post("/local-login")
+def local_login(body: LocalLoginIn, request: Request) -> Response:
+    """Local and test runs only: the fake provider issues a token for `login` and signs in with it, so the portal
+    can be tried by hand without a second tool. Outside APP_ENV local or test this route answers 503."""
+    provider = _local_provider(request)
+    if provider is None:
+        raise HTTPException(status_code=503, detail="identity provider not configured")
+    return _start(request, body.login)
 
 
 @router.post("/sign-out", status_code=204)
