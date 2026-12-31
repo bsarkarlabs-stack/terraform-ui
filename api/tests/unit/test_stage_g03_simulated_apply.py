@@ -29,6 +29,7 @@ import pytest
 
 from app.feature_flags import FEATURES, parse_feature_flags
 from app.secrets.reference import reset_references, store_reference
+from app.services.approval_db import GateEvidence
 from app.services.approval_policy import PlanSummary
 from app.services.callback_service import CallbackRejected
 from app.services.dispatch_service import SimulatedDispatcher
@@ -534,3 +535,31 @@ def test_secret_like_reference_is_refused_and_absent_from_timeline(expected: Exp
 def test_simulated_apply_flag_is_off_by_default() -> None:
     assert FEATURES["simulated_apply"].accepted is False
     assert parse_feature_flags("", non_production=False) == frozenset()
+
+
+class _DbGateLike:
+    """Shaped like approval_db.DbApprovalGate: returns the G02 GateEvidence, approval id included."""
+
+    def approval_for(self, request_id: str, plan_digest: str) -> GateEvidence:
+        return GateEvidence(
+            request_id=request_id,
+            plan_digest=plan_digest,
+            approver=APPROVER_ID,
+            approval_id=str(uuid.UUID(int=99)),
+        )
+
+
+def test_db_gate_evidence_is_accepted_and_its_approval_id_is_the_single_use_key(expected: Expectation) -> None:
+    workflow = DummyProtectedWorkflow(default_ref="main")
+    service = SimulatedApplyService(
+        SimulatedDispatcher(workflow, RunRegistry()), _DbGateLike(), MemoryApplyStore(), clock=lambda: NOW
+    )
+    plan = _plan()
+    service.register_plan(plan)
+    first = _submit(service, plan, None, expected, corr=1)
+    assert first.status == "dispatched"
+    assert first.approval is not None and first.approval.approval_id == str(uuid.UUID(int=99))
+    with pytest.raises(ApplyRefused) as refused:
+        _submit(service, plan, None, expected, corr=2)
+    assert refused.value.reason == "replayed"
+    assert len(workflow.requests) == 1
