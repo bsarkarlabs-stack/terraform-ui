@@ -13,6 +13,30 @@ function unavailable(): Response {
   });
 }
 
+// Next.js sends the response headers only with the first body chunk (next/dist/server/pipe-readable.js). The API sends
+// no frame until an event exists, or its 15 s keep-alive, so the browser would stay "connecting" until then. An SSE
+// comment (a line that starts with a colon) has no event and no id: EventSource ignores it, and it opens the stream at once.
+const OPENING_COMMENT = new TextEncoder().encode(": stream open\n\n");
+
+function withOpeningComment(body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(OPENING_COMMENT);
+    },
+    async pull(controller) {
+      if (reader === undefined) reader = body.getReader();
+      const { done, value } = await reader.read();
+      if (done) controller.close();
+      else controller.enqueue(value);
+    },
+    // The browser went away: stop the upstream stream too, through the reader that holds it (the body is locked).
+    cancel(reason) {
+      return reader === undefined ? body.cancel(reason) : reader.cancel(reason);
+    },
+  });
+}
+
 export async function GET(request: Request): Promise<Response> {
   const url = new URL(request.url);
   let slug = url.searchParams.get("project") ?? "";
@@ -32,9 +56,18 @@ export async function GET(request: Request): Promise<Response> {
 
   const headers: Record<string, string> = { accept: "text/event-stream" };
   // A reconnect by the browser sends the header. A page that opens a new stream after an outage passes the same id in
-  // the query (last_event_id, see streamUrl). Only digits are forwarded either way.
+  // the query (last_event_id, see streamUrl). An empty value means no cursor. A value that is present but not digits
+  // is refused with 400 (D-040): it is never dropped, because a stream without a cursor replays from the start.
   const lastEventId = request.headers.get("last-event-id") ?? url.searchParams.get("last_event_id");
-  if (lastEventId && /^\d{1,18}$/.test(lastEventId)) headers["last-event-id"] = lastEventId;
+  if (lastEventId !== null && lastEventId !== "") {
+    if (!/^\d{1,18}$/.test(lastEventId)) {
+      return new Response("Last-Event-ID must be a non-negative integer.", {
+        status: 400,
+        headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+      });
+    }
+    headers["last-event-id"] = lastEventId;
+  }
 
   let upstream: Response;
   try {
@@ -51,7 +84,7 @@ export async function GET(request: Request): Promise<Response> {
     const status = upstream.status === 404 || upstream.status === 403 || upstream.status === 401 ? upstream.status : 503;
     return new Response(null, { status, headers: { "cache-control": "no-store" } });
   }
-  return new Response(upstream.body, {
+  return new Response(withOpeningComment(upstream.body), {
     status: 200,
     headers: {
       "content-type": "text/event-stream; charset=utf-8",

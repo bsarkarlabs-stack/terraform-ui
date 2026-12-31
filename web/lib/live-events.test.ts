@@ -155,12 +155,54 @@ describe("the /api/events proxy (C02)", () => {
     expect(calls).toEqual([]);
   });
 
-  it("forwards a numeric cursor from the header or the query, and nothing else", async () => {
+  it("forwards a numeric cursor from the header or the query", async () => {
     const calls = fakeApi([{ slug: "alpha" }]);
     await get("?project=alpha&last_event_id=42");
     await get("?project=alpha&last_event_id=42", { "last-event-id": "50" });
-    await get("?project=alpha&last_event_id=1e3");
-    expect(calls.map((call) => call.headers["last-event-id"])).toEqual(["42", "50", undefined]);
+    expect(calls.map((call) => call.headers["last-event-id"])).toEqual(["42", "50"]);
+  });
+
+  it("refuses a malformed cursor with 400 and never replays from the start (D-040)", async () => {
+    const calls = fakeApi([{ slug: "alpha" }]);
+    for (const response of [
+      await get("?project=alpha&last_event_id=1e3"),
+      await get("?project=alpha&last_event_id=-1"),
+      await get("?project=alpha", { "last-event-id": "abc" }),
+      await get("?project=alpha&last_event_id=1234567890123456789"),
+    ]) {
+      expect(response.status).toBe(400);
+    }
+    expect(streamed(calls)).toEqual([]);
+  });
+
+  // Next.js sends the response headers only with the first body chunk. The API sends nothing until an event exists
+  // (or its 15 s keep-alive), so without an opening chunk the page stays "connecting" until then (C02 live status).
+  it("sends the first bytes at once, before the API has any event", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(new ReadableStream<Uint8Array>({ start() {} }), { status: 200 })),
+    );
+    const response = await get("?project=alpha");
+    expect(response.status).toBe(200);
+    const body = response.body;
+    if (!body) throw new Error("the proxy returned no body");
+    const reader = body.getReader();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const first = await Promise.race([
+      reader.read(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("no bytes before the first event")), 1000);
+      }),
+    ]).finally(() => clearTimeout(timer));
+    expect(new TextDecoder().decode(first.value)).toBe(": stream open\n\n");
+    await reader.cancel();
+  });
+
+  it("passes the API's frames through unchanged, after the opening comment", async () => {
+    const frame = 'id: 7\nevent: request.created\ndata: {"id":7}\n\n';
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(frame, { status: 200 })));
+    const response = await get("?project=alpha");
+    expect(await response.text()).toBe(`: stream open\n\n${frame}`);
   });
 
   it("answers every retry of an outage with a readable 503", async () => {
