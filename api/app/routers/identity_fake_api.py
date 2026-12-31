@@ -10,9 +10,14 @@ from __future__ import annotations
 
 import os
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+from sqlalchemy import select
 
+from app.auth.identity import runtime_engine
 from app.auth.oidc_fake import FakeIdentityProvider, ProviderUnavailable, TokenRefused, VerifiedClaims
+from app.auth.session import SESSION_COOKIE, SESSION_TTL_SECONDS, issue_session, session_key
+from app.db.schema import users
 from app.feature_flags import require_feature
 
 router = APIRouter(
@@ -90,3 +95,41 @@ def admin_probe(request: Request) -> dict[str, str]:
     if role != "admin":
         raise HTTPException(status_code=403, detail="not allowed for your role")
     return {"status": "ok"}
+
+
+@router.post("/session")
+def start_session(request: Request) -> Response:
+    """Sign in with a fake provider token. The token's subject must be an active platform user (the login). The
+    answer sets an HttpOnly session cookie. The identity is read from the database on every later request."""
+    claims, _ = _caller(request)
+    key = session_key(request.app.state.app_settings.app_env)
+    if key is None:
+        raise HTTPException(status_code=503, detail="session key not configured")
+    engine = runtime_engine(request)
+    with engine.connect() as conn:
+        row = conn.execute(
+            select(users.c.id, users.c.login, users.c.platform_admin).where(
+                users.c.login == claims.subject, users.c.status == "active"
+            )
+        ).first()
+    if row is None:
+        raise HTTPException(status_code=401, detail="authentication required", headers=_CHALLENGE)
+    token = issue_session(key, user_id=row.id, login=str(row.login))
+    body = {"login": str(row.login), "platform_admin": bool(row.platform_admin)}
+    response = JSONResponse(content=body)
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        max_age=SESSION_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+        path="/",
+    )
+    return response
+
+
+@router.post("/sign-out", status_code=204)
+def end_session() -> Response:
+    response = Response(status_code=204)
+    response.delete_cookie(SESSION_COOKIE, path="/", httponly=True, samesite="lax")
+    return response
