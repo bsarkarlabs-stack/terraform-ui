@@ -235,7 +235,7 @@ Confirmed from the same cand5 `-ra` summary. Skip line counts sum to 16.
 
 | Group | Count | File | Reason on cand5 | Task | Category |
 |---|---:|---|---|---|---|
-| `users.status` has no runtime update path | 2 | `db/test_m6_users_update_column_grant.py` | no runtime code path sets `users.status`; no runtime user-update function | B02 | REQ (decision), SEC |
+| `users.status` has no runtime update path | 1 | `db/test_m6_users_update_column_grant.py::test_m6_4` | no runtime user-update function; `test_m6_3` now runs the migration 0007 `status` grant (B01, container run pending) | B02 | REQ (decision), SEC |
 | Real validator worker not opted in | 1 | `db/test_validation_app_real.py` | no real validator worker (`SBE_REAL_VALIDATOR_WORK`) | F03 | REQ |
 | Real validator worker not opted in | 2 | `unit/test_validation_real_validator.py` | no real validator worker (`SBE_REAL_VALIDATOR_WORK`) | F03 | REQ |
 | E2E opt-in (`SBE_E2E=1` not set) | 10 | `e2e/test_t_c15` (2), `c16` (1), `c4` (1), `c5` (2), `c9` (4) | acceptance stack not running | C02 / C03 | REQ, SEC |

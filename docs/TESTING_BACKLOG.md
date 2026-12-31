@@ -74,7 +74,7 @@ Agent time to run or build the test. Run-only figures marked * are measured. S =
 | Flagged features, on and off | Nothing leaks when off, everything works when on | P1 | matching feature | With each feature | Feature returned, and `staging` -> `uat` | S each | Deferred | Features not built |
 | T-C15 on the running stack | Simulated Cursor round trip | P1 | rebuilt `sbe-e2e` | C | C-F milestone | S | Targeted PASS 14:26 | Repeats on the C-F commit |
 | B.4 tool name, F.11, T-SI-10, T-SI-11, T-SI-17 | Tool name, moved base, audit protection, lock file | P1 | none | C-F verdicts | C-F milestone | S | Targeted PASS 14:19 | Repeats on the C-F commit |
-| `users.status` cases (2 skips) | Runtime role cannot change user status wrongly | P1 | a runtime path that updates it | B or K | B02 verdict: decide path or replace the case | S | Deferred, skipped today | No code path exists yet |
+| `users.status` user-update route (1 skip, `test_m6_4`) | App user-update path keeps working | P1 | a runtime user-update route | B or K | B02 verdict: add the route test or delete the placeholder (owner decision) | S | Deferred, skipped today | No runtime route exists; `test_m6_3` now runs the 0007 status grant (B01) |
 | Windows path case (1 skip) | Mount comparison on Windows | P2 | Windows host run | R | R03 verdict | S | Deferred, skipped in the container | Needs a Windows host |
 | T-SI-22, T-SI-23 | Independent security sign-off | P1 | genuine reviewer | External | A real sign-off exists | - | External | Cannot be self-signed |
 | T-E-REAL-01..03, E11-1..4 | Real Cursor IDE run | P1 | real Cursor setup | External | Setup available | - | External | Only simulated Cursor here |

@@ -63,15 +63,16 @@ def test_m6_2_runtime_role_can_update_display_name(app_engine: Engine) -> None:
     assert name == "M6 renamed"
 
 
-@pytest.mark.skip(
-    reason="no runtime code path sets users.status: api/app has no UPDATE of users.status (checked app/, "
-    "app/routers, app/services, app/store, app/auth); the owner decides whether sbe_app needs it"
-)
 def test_m6_3_runtime_role_can_update_status(app_engine: Engine) -> None:
+    # Migration 0007 grants UPDATE (display_name, status) to sbe_app on purpose, so this is a grant check on the
+    # migration contract. It does not need an app code path; the app need not call it for the grant to be tested.
     user = make_user(app_engine)
     user_id = user["id"]
     with app_engine.begin() as conn:
         conn.execute(update(users).where(users.c.id == user_id).values(status="disabled"))
+    with app_engine.connect() as conn:
+        status = conn.execute(select(users.c.status).where(users.c.id == user_id)).scalar_one()
+    assert status == "disabled"
 
 
 @pytest.mark.skip(
