@@ -27,8 +27,10 @@ services:
     volumes:
       - db-data:/var/lib/postgresql/data
       - ./db/init:/docker-entrypoint-initdb.d:ro
+    # TCP probe on purpose. Without -h, pg_isready uses the Unix socket, which the temporary server of the image
+    # entrypoint accepts while db/init scripts run. That reports healthy before the final server listens.
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -126,8 +128,10 @@ services:
     environment:
       # Server-side only: pages read the API over the compose network.
       API_BASE_URL: http://api:8000
+    # Waits for the API health check (api/Dockerfile), so the first page load does not hit a cold API.
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     networks:
       - app
     ports:
