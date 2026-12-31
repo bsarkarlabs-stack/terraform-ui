@@ -327,3 +327,53 @@ def test_one_open_job_one_active_attempt_one_active_lease(owner_engine: Engine) 
     )
     with owner_engine.begin() as conn:
         conn.execute(insert(leases).values(**_lease_values(chain, epoch=2, token_digest=digest("d"))))
+
+
+# --- T-B1-04 (B01 gap): the runtime role cannot TRUNCATE or ALTER TABLE -----------------------------------
+
+
+def test_t_b1_04_runtime_role_cannot_truncate_history_or_ordinary_tables(
+    owner_engine: Engine, app_engine: Engine
+) -> None:
+    with owner_engine.begin() as conn:
+        project = new_project(conn)
+        user = new_user(conn)
+        target = new_target(conn, project)
+        new_request(conn, project, target, user_id=user)
+        conn.execute(
+            insert(audit_events).values(
+                project_id=project, actor_type="system", actor_id="test", action="test.b01", outcome="allowed"
+            )
+        )
+
+    # TRUNCATE is a blanket delete. The runtime role gets insufficient_privilege (42501) on an append-only
+    # history table and on an ordinary table, and the rows stay.
+    expect_sqlstate(app_engine, {PRIVILEGE}, lambda c: c.execute(text("TRUNCATE audit_events")))
+    expect_sqlstate(app_engine, {PRIVILEGE}, lambda c: c.execute(text("TRUNCATE requests")))
+
+    with owner_engine.connect() as conn:
+        assert count(conn, "SELECT count(*) FROM audit_events WHERE project_id = :p", p=project) == 1
+        assert count(conn, "SELECT count(*) FROM requests WHERE project_id = :p", p=project) == 1
+
+
+def test_t_b1_04_runtime_role_cannot_alter_table(owner_engine: Engine, app_engine: Engine) -> None:
+    probe_column = "b01_alter_probe"
+
+    # ADD COLUMN succeeds only if the runtime role holds ALTER on requests. It must be refused with 42501. If the
+    # statement ever succeeded, expect_sqlstate would fail with "DID NOT RAISE" and roll the transaction back.
+    expect_sqlstate(
+        app_engine,
+        {PRIVILEGE},
+        lambda c: c.execute(text(f"ALTER TABLE requests ADD COLUMN {probe_column} int")),
+    )
+
+    # The refused probe left no change behind: the column is still absent on the owner connection.
+    with owner_engine.connect() as conn:
+        assert (
+            count(
+                conn,
+                "SELECT count(*) FROM information_schema.columns WHERE table_name = 'requests' AND column_name = :c",
+                c=probe_column,
+            )
+            == 0
+        )

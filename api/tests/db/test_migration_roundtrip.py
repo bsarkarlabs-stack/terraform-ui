@@ -1,5 +1,9 @@
 """T-B1-05: the Stage B migration goes down to base and back up to head on real PostgreSQL 16, and the
-result matches the SQLAlchemy metadata. The test leaves the database at head for the other tests."""
+result matches the SQLAlchemy metadata. The test leaves the database at head for the other tests.
+
+The round trip drops the schema. These tests run only against the disposable test database named by
+TEST_OWNER_DATABASE_URL (the compose test profile), never a real database. The managed helper is called with
+allow_destructive=True only here."""
 
 from __future__ import annotations
 
@@ -44,3 +48,20 @@ def test_t_b1_05_migration_round_trip(owner_engine: Engine, monkeypatch: pytest.
     # The append-only trigger function comes back with the migration.
     with owner_engine.connect() as conn:
         assert conn.execute(text("SELECT to_regproc('sbe_reject_change') IS NOT NULL")).scalar_one()
+
+
+def test_managed_round_trip_helper_runs_on_the_disposable_database(
+    owner_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.ops.managed_db import ROUND_TRIP_STEPS, migration_round_trip
+
+    monkeypatch.delenv("DATABASE_URL_MIGRATE", raising=False)
+    report = migration_round_trip(
+        role="sbe_owner",
+        url=os.environ["TEST_OWNER_DATABASE_URL"],  # disposable test database only
+        allow_destructive=True,
+    )
+    assert report.status == "PASS", report.reason
+    assert report.steps == list(ROUND_TRIP_STEPS)
+    expected = {table.name for table in metadata.sorted_tables}
+    assert expected <= _public_tables(owner_engine)

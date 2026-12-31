@@ -18,8 +18,13 @@ from app.db.schema import metadata as target_metadata  # noqa: E402
 
 
 def database_url() -> str:
-    # Migrations use the owner role (DATABASE_URL_MIGRATE). DATABASE_URL (runtime role) is only a fallback.
-    url = os.environ.get("DATABASE_URL_MIGRATE") or os.environ.get("DATABASE_URL")
+    # A URL passed in the Alembic config by app.ops.managed_db wins. Otherwise migrations use the owner role
+    # (DATABASE_URL_MIGRATE). DATABASE_URL (runtime role) is only a fallback.
+    url = (
+        config.attributes.get("database_url")
+        or os.environ.get("DATABASE_URL_MIGRATE")
+        or os.environ.get("DATABASE_URL")
+    )
     if not url:
         raise RuntimeError("DATABASE_URL_MIGRATE is not set. Set it in the environment, never in alembic.ini.")
     return url

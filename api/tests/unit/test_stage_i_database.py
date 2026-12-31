@@ -7,25 +7,133 @@ No AWS calls, no network.
 
 from __future__ import annotations
 
+import socket
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from sqlalchemy.exc import OperationalError
+
+# Reserved .invalid names: no test in this module may reach a real host. Every connection is faked.
+UNREACHABLE_MIGRATE_URL = "postgresql+psycopg://u:p@round-trip.invalid:5432/disposable"
+UNREACHABLE_SOURCE_URL = "postgresql+psycopg://u:p@restore-source.invalid:5432/src"
+UNREACHABLE_TARGET_URL = "postgresql+psycopg://u:p@restore-target.invalid:5432/dst"
 
 
-def test_migration_round_trip_runs_through_the_migration_role_only() -> None:
-    from app.ops.managed_db import migration_round_trip  # SI-2.4, not built
+@pytest.fixture(autouse=True)
+def _no_socket_opens(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A unit test that tries to open a socket fails at once instead of waiting for a network timeout."""
 
-    steps = migration_round_trip(role="sbe_owner")
-    assert steps == ["upgrade head", "downgrade base", "upgrade head"]
+    def _blocked(self: socket.socket, *args: object, **kwargs: object) -> None:
+        raise RuntimeError("unit tests must not open sockets")
+
+    monkeypatch.setattr(socket.socket, "connect", _blocked)
 
 
-def test_restore_drill_matches_source_row_counts_and_audit_rows_within_recovery_targets() -> None:
-    from app.ops.managed_db import restore_drill  # SI-2.5, not built
+def test_migration_round_trip_runs_through_the_migration_role_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.ops.managed_db import migration_round_trip
 
-    report = restore_drill(source="managed", target="restore-check")
-    assert report.row_counts_match is True
-    assert report.audit_rows_match is True
-    assert report.within_recovery_targets is True  # targets from OD-12
+    monkeypatch.delenv("DATABASE_URL_MIGRATE", raising=False)
+    report = migration_round_trip(role="sbe_owner")
+    # No URL configured: nothing ran, and the report says so. It never lists steps that were not executed.
+    assert report.status == "NOT_RUN"
+    assert report.steps == []
+    with pytest.raises(PermissionError):
+        migration_round_trip(role="sbe_app", url=UNREACHABLE_MIGRATE_URL, allow_destructive=True)
+
+
+def test_migration_round_trip_reports_a_failed_connection_without_completing_a_step(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.ops import managed_db
+    from app.ops.managed_db import migration_round_trip
+
+    monkeypatch.delenv("DATABASE_URL_MIGRATE", raising=False)
+
+    def _unreachable_upgrade(cfg: object, revision: str) -> None:
+        # The first step fails the way an unreachable server fails. Alembic is replaced, so nothing connects.
+        raise OperationalError("SELECT 1", {}, Exception("connection refused"))
+
+    monkeypatch.setattr(managed_db.command, "upgrade", _unreachable_upgrade)
+    report = migration_round_trip(role="sbe_owner", url=UNREACHABLE_MIGRATE_URL, allow_destructive=True)
+    assert report.status == "FAIL"
+    assert report.steps == []
+    assert report.reason == "OperationalError"  # the exception type name only
+    assert "round-trip.invalid" not in report.reason  # the URL and its password are never echoed
+
+
+def test_destructive_round_trip_is_refused_without_opt_in_and_never_connects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.ops import managed_db
+    from app.ops.managed_db import migration_round_trip
+
+    calls: list[str] = []
+
+    def _forbidden(name: str) -> Callable[..., None]:
+        def _record(*args: object, **kwargs: object) -> None:
+            calls.append(name)
+            raise AssertionError(f"{name} must not run without allow_destructive=True")
+
+        return _record
+
+    monkeypatch.setattr(managed_db.command, "upgrade", _forbidden("upgrade"))
+    monkeypatch.setattr(managed_db.command, "downgrade", _forbidden("downgrade"))
+    monkeypatch.setattr(managed_db, "create_engine", _forbidden("create_engine"))
+
+    # Explicit URL, default opt-in (False).
+    report = migration_round_trip(role="sbe_owner", url=UNREACHABLE_MIGRATE_URL)
+    assert report.status == "REFUSED"
+    assert report.steps == []
+    assert report.reason == "destructive round trip not allowed"
+
+    # Explicit False, and a URL that only comes from DATABASE_URL_MIGRATE.
+    monkeypatch.setenv("DATABASE_URL_MIGRATE", UNREACHABLE_MIGRATE_URL)
+    report = migration_round_trip(role="sbe_owner", allow_destructive=False)
+    assert report.status == "REFUSED"
+    assert calls == []
+
+
+def test_restore_drill_without_configured_databases_is_not_run_and_claims_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.ops.managed_db import restore_drill
+
+    monkeypatch.delenv("RESTORE_DRILL_SOURCE_URL", raising=False)
+    monkeypatch.delenv("RESTORE_DRILL_TARGET_URL", raising=False)
+    report = restore_drill()
+    assert report.status == "NOT_RUN"
+    assert report.row_counts_match is None
+    assert report.audit_rows_match is None
+    assert report.within_recovery_targets is None  # never True without a measurement (OD-12)
+
+
+def test_restore_drill_refuses_the_same_database_as_source_and_target() -> None:
+    from app.ops.managed_db import restore_drill
+
+    same = UNREACHABLE_SOURCE_URL
+    report = restore_drill(source=same, target=same)
+    assert report.status == "ERROR"
+    assert report.row_counts_match is None
+
+
+def test_restore_drill_unreachable_target_reports_error_not_a_match(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.ops import managed_db
+    from app.ops.managed_db import restore_drill
+
+    class _UnreachableEngine:
+        def connect(self) -> None:
+            raise OperationalError("SELECT 1", {}, Exception("connection refused"))
+
+        def dispose(self) -> None:
+            return None
+
+    monkeypatch.setattr(managed_db, "create_engine", lambda url, **kwargs: _UnreachableEngine())
+    report = restore_drill(source=UNREACHABLE_SOURCE_URL, target=UNREACHABLE_TARGET_URL)
+    assert report.status == "ERROR"
+    assert report.reason == "OperationalError"
+    assert report.row_counts_match is None
+    assert report.audit_rows_match is None
 
 
 def test_application_role_has_no_ddl_and_the_api_refuses_an_owner_role() -> None:
@@ -119,7 +227,7 @@ def test_startup_outside_local_requires_verify_full_and_the_ca_bundle(
 def test_make_engine_keeps_working_for_a_local_url_without_sslmode() -> None:
     from app.db.engine import make_engine
 
-    engine = make_engine("postgresql+psycopg://sbe_app@127.0.0.1:5432/sbe")
+    engine = make_engine("postgresql+psycopg://sbe_app@sbe-db.invalid:5432/sbe")
     assert engine is not None
     engine.dispose()
 
