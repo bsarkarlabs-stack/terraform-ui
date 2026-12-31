@@ -128,7 +128,7 @@ export default async function RequestDetailPage({ params, searchParams }: { para
 
       <h2>Code diff</h2>
       <p>
-        <Link href={`/requests/${encodeURIComponent(request.code)}/diff?project=${encodeURIComponent(slug)}`}>
+        <Link href={`/requests/${encodeURIComponent(request.code)}/diff?project=${encodeURIComponent(slug)}`} prefetch={false}>
           Open the code diff
         </Link>{" "}
         (written by the Cursor Agent, not by this portal).

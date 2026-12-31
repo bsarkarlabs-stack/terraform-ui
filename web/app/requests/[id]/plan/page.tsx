@@ -144,7 +144,7 @@ export default async function RequestPlanPage({ params, searchParams }: { params
         <>
           <h2>Run</h2>
           <p>
-            <Link href={`/requests/${encodeURIComponent(detail.code)}/runs/${encodeURIComponent(data.operation_id)}?project=${encodeURIComponent(slug)}`}>
+            <Link href={`/requests/${encodeURIComponent(detail.code)}/runs/${encodeURIComponent(data.operation_id)}?project=${encodeURIComponent(slug)}`} prefetch={false}>
               Open the run review
             </Link>
           </p>

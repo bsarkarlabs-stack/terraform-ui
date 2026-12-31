@@ -6,7 +6,7 @@ export function RequestPlanLink({ requestCode, projectSlug }: { requestCode: str
   const href = `/requests/${encodeURIComponent(requestCode)}/plan?project=${encodeURIComponent(projectSlug)}`;
   return (
     <p>
-      <Link href={href}>Open the plan review</Link>. The saved plan and its approval are shown there.
+      <Link href={href} prefetch={false}>Open the plan review</Link>. The saved plan and its approval are shown there.
     </p>
   );
 }

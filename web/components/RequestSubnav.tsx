@@ -23,7 +23,7 @@ export function RequestSubnav({
   return (
     <nav className="subnav" aria-label="Request sections">
       {items.map((item) => (
-        <Link key={item.key} href={item.href} aria-current={item.key === current ? "page" : undefined}>
+        <Link key={item.key} href={item.href} prefetch={false} aria-current={item.key === current ? "page" : undefined}>
           {item.label}
         </Link>
       ))}
