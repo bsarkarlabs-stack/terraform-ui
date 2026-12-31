@@ -4,7 +4,9 @@ platform event, the idempotency record and the audit row commit together or not 
 Rules enforced here:
 - Only resource types in the catalog policy (ENABLED, not blocked) can be requested.
 - The target must be an active target of the same project (composite foreign key as the last line of defence).
-- Idempotency: same key and same input returns the same request (200); same key with different input is 409.
+- Idempotency (D-039): the key is scoped to the actor (actor_type, actor_id). Same actor, same key and same input
+  returns the same request (200); same actor, same key and different input is 409. Another actor never retrieves
+  this request through the key. Whitespace around target_key, resource_type and summary is stripped before hashing.
 - An identical open request for the same target is 409 (partial unique index).
 - A second open request on the same stack is 409 and names the other request code (F.4).
 - Subnet and security-group rules apply to every origin (services/resource_rules.py).
@@ -227,6 +229,13 @@ def target_id_for(conn: Connection, project_id: uuid.UUID, target_key: str) -> u
     return uuid.UUID(str(row.id))
 
 
+def scoped_idempotency_key(actor: Actor, client_key: str) -> str:
+    """The stored key of a client key, scoped to the actor (D-039). Two actors who send the same client key never
+    share a record. The actor type and id contain no colon (login and agent name patterns), so the input is
+    unambiguous. Always 64 hex characters, inside the 128-character limit."""
+    return hashlib.sha256(f"{actor.actor_type}:{actor.actor_id}:{client_key}".encode()).hexdigest()
+
+
 def _stored_idempotency(conn: Connection, project_id: uuid.UUID, idempotency_key: str) -> Any:
     return conn.execute(
         select(idempotency_records.c.request_hash, idempotency_records.c.result_request_id).where(
@@ -263,6 +272,11 @@ def create_request(
     existing_item_id (D.7) names an inventory item of this project and target for a modify request. It is stored in
     the same transaction as the request; a refused reference raises ModifyReferenceError and nothing is written.
     """
+    # D-039: surrounding whitespace is not part of the request. Stripped before the hash and the insert (new requests).
+    target_key = target_key.strip()
+    resource_type = resource_type.strip()
+    summary = summary.strip()
+    record_key = scoped_idempotency_key(actor, idempotency_key)
     check_account_ids(target_key, resource_type, summary, configuration)
     check_summary(summary)
     check_resource_type(resource_type)
@@ -294,7 +308,7 @@ def create_request(
     if existing_item_id is not None:  # added only when given, so earlier idempotency hashes stay the same
         payload["existing_item_id"] = str(existing_item_id)
     digest = input_hash(payload)
-    existing = _stored_idempotency(conn, project_id, idempotency_key)
+    existing = _stored_idempotency(conn, project_id, record_key)
     if existing is not None:
         return _replay_or_refuse(conn, existing, digest)
     # Master 13.2 and 17.1: the same resource rules for every origin, before anything is written. After the replay
@@ -315,7 +329,7 @@ def create_request(
         other = open_request_code_on_stack(conn, project_id, stack_id)
         if other is not None:
             # A concurrent create with the same key may have committed while this one waited for the stack lock.
-            winner = _stored_idempotency(conn, project_id, idempotency_key)
+            winner = _stored_idempotency(conn, project_id, record_key)
             if winner is not None:
                 return _replay_or_refuse(conn, winner, digest)
             refuse_stack_conflict(other)
@@ -336,7 +350,7 @@ def create_request(
                     summary=summary,
                     configuration=configuration,
                     state="Pending",
-                    idempotency_key=idempotency_key,
+                    idempotency_key=record_key,
                     input_hash=digest,
                     stack_id=stack_id,
                     created_by_user_id=actor.user_id,
@@ -348,7 +362,7 @@ def create_request(
         if _sqlstate(exc) == "23505":
             # B4: a concurrent create with the same key won the unique index. The insert waited for that transaction,
             # so its idempotency record is committed now. Replay it (200) instead of reporting a conflict (409).
-            winner = _stored_idempotency(conn, project_id, idempotency_key)
+            winner = _stored_idempotency(conn, project_id, record_key)
             if winner is not None:
                 return _replay_or_refuse(conn, winner, digest)
             raise HTTPException(status_code=409, detail="an identical request is already open for this target") from exc
@@ -384,7 +398,7 @@ def create_request(
         )
     conn.execute(
         insert(idempotency_records).values(
-            project_id=project_id, scope=SCOPE, key=idempotency_key, request_hash=digest, result_request_id=request_id
+            project_id=project_id, scope=SCOPE, key=record_key, request_hash=digest, result_request_id=request_id
         )
     )
     record(

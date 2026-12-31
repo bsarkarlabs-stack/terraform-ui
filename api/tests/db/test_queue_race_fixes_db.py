@@ -19,7 +19,7 @@ from sqlalchemy import Engine, select
 
 from app.auth.identity import Identity
 from app.db.schema import audit_events, requests
-from app.services.requests_db import create_request, dashboard_actor
+from app.services.requests_db import create_request, dashboard_actor, scoped_idempotency_key
 from app.store.postgres_requests import PostgresRequestStore
 from tests.db.helpers import uid
 from tests.db.stage_b_support import (
@@ -81,7 +81,8 @@ def test_b4_a_concurrent_create_with_the_same_key_replays_the_winner(app_engine:
     with app_engine.connect() as conn:
         rows = conn.execute(
             select(requests.c.id).where(
-                requests.c.project_id == project["id"], requests.c.idempotency_key == kwargs["idempotency_key"]
+                requests.c.project_id == project["id"],
+                requests.c.idempotency_key == scoped_idempotency_key(kwargs["actor"], kwargs["idempotency_key"]),
             )
         ).all()
     assert len(rows) == 1
