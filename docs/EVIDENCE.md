@@ -1420,3 +1420,41 @@ Commands run (all exit 0): `git rev-parse --verify -q <sha>^{commit}` for 009b7c
 - Coverage gap found: `docker-compose.yml` still mounts `./.mock-source:/srv/source:ro` and its comment says "Built by scripts/make-mock-source.sh"; `.gitignore` and `api/tests/e2e/stack.py` still expect `.mock-source/`. Nothing in HEAD now creates `.mock-source/`. The local stack therefore needs that folder to exist from another source. Logged as a risk for the local deployment owner, not fixed here.
 
 Status: R02 evidence recorded. Independent verification (Naina, D-037) is still open, so the TASK_REGISTER row stays as it is until that verdict exists.
+
+## 2026-12-31 F01 file hashes, F03 and F05 re-run list (Karan Malhotra, Developer 06)
+
+Observed only. No tests or containers run for this entry. F01, F03 and F05 keep their current register status until an independent verdict exists (D-037).
+
+### F01 file hashes
+
+- HEAD: `baaccfe1d7a20a1d023ce32f20b2d0fb9c5e7146` (branch `dev`). Working tree equals HEAD for all three files (`git status --short` on them is empty).
+- F01 scope: the pre-init static check module, its lock-file rule (F1.1) and the two test files that exercise them. Scope taken from TASK_REGISTER row F01 and TRACEABILITY row F01.
+- Commands (Git Bash, from the repository root):
+  - `git rev-parse HEAD`
+  - `git status --short -- api/app/domain/iac_static_checks.py api/tests/unit/test_iac_static_checks.py api/tests/unit/test_stage_f_static_checks.py`
+  - `sha256sum api/app/domain/iac_static_checks.py api/tests/unit/test_iac_static_checks.py api/tests/unit/test_stage_f_static_checks.py`
+  - `git rev-parse HEAD:<path>` for each file (blob ids)
+
+| File | SHA-256 | Git blob |
+|---|---|---|
+| `api/app/domain/iac_static_checks.py` | `1B9DB6232F16C772E47D78FBB624ABD73ED2D166495AF9C604FC4378E20A68EC` | `d55736256d89f7efc3b8d805bbf2ca5dc284ba04` |
+| `api/tests/unit/test_iac_static_checks.py` | `C3FB8AD061EA299455C2F2D850CF5D345593F3CB8A62ECBEF4837DBE7BD231D1` | `58deb6a8936745f004c9fa09df8e48e01d2fa984` |
+| `api/tests/unit/test_stage_f_static_checks.py` | `1187254ED7A3F9638CA758BD0BF507B7076D262752D69DC2148084F0332EEF94` | `1d66a769f90a703a3058bdd315019672dfb36ef6` |
+
+- Hash count: **3 files**.
+- Cross-check: `iac_static_checks.py` starts `1B9DB623`, the value Aarav recorded in docs/LEDGER_CF.md for F01 on 2026-12-31. The other two hashes are first recorded here.
+- Last commits touching these paths: `98e85f1` (baseline) and `ad38d8d` (fresh start). The F01 status in TASK_REGISTER stays "QA PASS 17:10, re-run needed"; these hashes let the re-run name its input.
+
+### F03 re-run list (after the F01 re-run)
+
+- Register dependency: F01 (technical, same `validation.py`) and F02 (VERIFIED). F03 restore waits for the F01 re-run.
+- Files and current hashes: `api/app/services/validation.py` `7472ABD4…` (last commit `fb8eb02`); `api/tests/db/test_validation_app_real.py` `937DB96E…` (baseline only); `validator/check.sh` `7FF35CB1…`; `validator/worker.sh` `A742F6E8…`. All match the register.
+- `api/tests/unit/test_stage_f_conflict_and_validator.py` changed in `c160734` (D-041) only in the T_F4 functions. Its current hash `CDE6F8CA…` differs from the register record, so the F03 run must name the new hash. The F03 cases themselves are unaffected (per register and CHECKPOINT §9).
+- Re-run list: all F03 cases (five-phase validation, F.2 rewrite, real benign and bad) on the F01 re-run revision, plus `test_validation_app_real.py`. No F03 test needs the T_F4 functions.
+
+### F05 re-run list
+
+- Changed files (current hash vs register record): `api/app/services/requests_db.py` `6DCE9AE6…` (was `9AC4E413`, commits `034f447`, `c160734`); `api/app/services/stack_conflict.py` `EE7FF75F…` (was `9320CCBB`, commit `c160734`); `api/app/services/resource_rules.py` `02BAC1A7…` (was `F57832DA`, commit `2e41d07`). All three match the changed values in the register.
+- Re-run list (from the 2026-12-31 Meera prep entry above): the 7 T_F4 functions in `api/tests/unit/test_stage_f_conflict_and_validator.py` (T_F4_01 x6, T_F4_02 x1). Expected 7 passed, 0 skipped, DB required.
+- Not in the F05 re-run: `test_local_promotion.py`, `test_stage_f_local_branch.py`, `api/tests/db/test_validation_pipeline_db.py`, `api/tests/db/test_promotion_lock.py`, and the T_F2 and T_F13 functions.
+- Note: `resource_rules.py` is imported only by `api/tests/unit/test_d03_target_vpc_consumers.py` (D03). No F05 test imports it, so its hash change is not an F05 re-run item unless the F05 owner decides otherwise.
