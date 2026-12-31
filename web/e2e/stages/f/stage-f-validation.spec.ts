@@ -122,7 +122,8 @@ test.describe("F-stage: validation, isolated workspace and local request branch"
       await page.locator("select#field-vpc_id").selectOption("vpc-mock-01");
       await page.locator("#field-cidr_block").fill("10.250.4.0/24");
       await page.locator("#field-availability_zone").fill("mock-az-a");
-      await page.getByRole("button", { name: "Create change request" }).click();
+      await page.getByRole("button", { name: "Review request" }).click();
+      await page.getByRole("button", { name: "Submit request" }).click();
       await expect(page.getByRole("alert")).toContainText(first);
     },
   );

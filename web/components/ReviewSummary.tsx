@@ -3,8 +3,7 @@
 // The review step before a request is created (A02). Focus moves to its heading so keyboard and screen reader users
 // land on it. Editing any value closes it (the forms compare the reviewed values).
 import { useEffect, useRef } from "react";
-
-export type ReviewRow = { label: string; value: string };
+import type { ReviewRow } from "@/lib/change-review";
 
 export function ReviewSummary({
   rows,
@@ -28,7 +27,7 @@ export function ReviewSummary({
       </h2>
       <dl>
         {rows.map((row) => (
-          <div key={row.label}>
+          <div key={row.key ?? row.label}>
             <dt>
               <strong>{row.label}</strong>
             </dt>

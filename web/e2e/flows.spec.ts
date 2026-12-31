@@ -126,7 +126,7 @@ test("C4-5: a modify request needs an inventory item; a typed reference alone is
   );
 
   // Modify without an inventory item is refused. Nothing is created.
-  await page.getByRole("button", { name: "Create modify request" }).click();
+  await page.getByRole("button", { name: "Review modify request" }).click();
   await expect(page.getByText("A modify request must reference an inventory item of this target.")).toBeVisible();
   await expect(page).not.toHaveURL(/\/requests\/req-/);
 });

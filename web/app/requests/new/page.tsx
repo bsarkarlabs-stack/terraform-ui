@@ -18,6 +18,7 @@ import {
 } from "@/lib/selector-fields";
 import type { SelectorValues } from "@/components/NewChangeForm";
 import { listVpcs } from "../../../lib/api/subnets";
+import { selectorSource } from "../../../lib/selector-source";
 import { changeFields } from "../../../lib/change-payload";
 
 // operation=modify with item=<inventory item id> starts a modify request from an inventory row (D.10-3).
@@ -81,13 +82,13 @@ async function NewChangeContent({ searchParams }: { searchParams: SearchParams }
   const kinds = [
     ...new Set(shownFields.map((f) => f.selector ?? selectorKindFor(f.name)).filter((k): k is SelectorKind => k !== null)),
   ];
-  // A subnet or security group is checked against the target's VPC list, so its VPC is chosen from that same list.
-  const usesVpcList = resourceType !== undefined && OWN_FORM_TYPES.includes(resourceType.resource_type);
+  // Every change form chooses its VPC from the target's VPC list (the same list the subnet and security-group forms use).
+  // The inventory selector returns no VPC on a fresh stack, so an instance form had nothing to choose (A02, F1).
   const selectors: SelectorValues = {};
   if (target) {
     await Promise.all(
       kinds.map(async (kind) => {
-        if (kind === "vpc" && usesVpcList) {
+        if (selectorSource(kind) === "vpc_list") {
           const vpcs = await listVpcs(slug, target.key);
           selectors[kind] = vpcs.ok ? vpcs.data.map((v) => ({ id: v.id, value: v.id, label: `${v.name} (${v.cidr})` })) : null;
           return;
@@ -114,9 +115,7 @@ async function NewChangeContent({ searchParams }: { searchParams: SearchParams }
           A change needs a target. A target appears once an AWS account is connected by reference.
         </EmptyState>
       ) : !catalog.ok ? (
-        <ErrorState title="The platform API is not reachable, so the enabled types cannot be listed.">
-          Start the stack with docker compose up -d, then reload.
-        </ErrorState>
+        <ErrorState title="The platform API is not reachable. Try again in a moment." />
       ) : enabledTypes.length === 0 ? (
         <EmptyState title="No resource type is enabled yet">
           Enable a type in the catalog before a change can be requested.

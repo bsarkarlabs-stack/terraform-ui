@@ -2,7 +2,7 @@
 
 // The security-group form (A02): one group with one rule. The API checks the values (broad ingress is denied) before
 // the review step and again when the request is created. The page keys this form by target.
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { checkSecurityGroupAction, submitSecurityGroupAction } from "@/app/catalog/security-group/actions";
 import { fieldA11y } from "../lib/field-a11y";
 import { ReviewSummary } from "@/components/ReviewSummary";
@@ -37,10 +37,17 @@ export function SecurityGroupForm({ slug, target, vpcs }: { slug: string; target
   const key = JSON.stringify([body, summary]);
   const request = useReviewedSubmit(key);
   const reviewButton = useRef<HTMLButtonElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   const vpc = vpcs.find((v) => v.id === draft.vpcId);
   const current = checked?.key === key ? checked : null;
   const errors: Record<string, string> = { ...(current?.errors ?? {}), ...request.fields };
   const ports = draft.protocol === "tcp" || draft.protocol === "udp";
+
+  // A check that refuses a value moves focus to the first field that failed (A02 keyboard navigation).
+  useEffect(() => {
+    if (!checked || Object.keys(checked.errors).length === 0) return;
+    formRef.current?.querySelector<HTMLElement>("[aria-invalid='true']")?.focus();
+  }, [checked]);
 
   function set(change: Partial<SecurityGroupDraft>) {
     setDraft((value) => ({ ...value, ...change }));
@@ -92,7 +99,7 @@ export function SecurityGroupForm({ slug, target, vpcs }: { slug: string; target
   return (
     <>
       <div className="panel">
-        <form className="form-grid" aria-label="Security group request" onSubmit={onReview} noValidate>
+        <form ref={formRef} className="form-grid" aria-label="Security group request" onSubmit={onReview} noValidate>
           <div className="field">
             <label htmlFor="sg-vpc">VPC</label>
             {/* A group belongs to its VPC, so a VPC change clears the chosen source group. */}
