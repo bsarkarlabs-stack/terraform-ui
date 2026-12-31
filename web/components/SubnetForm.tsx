@@ -10,6 +10,7 @@ import { ReviewSummary } from "@/components/ReviewSummary";
 import { useReviewedSubmit } from "@/components/use-reviewed-submit";
 import { summaryError } from "@/lib/network-submit";
 import { buildSubnetTfvars, SUBNET_MAIN_TF_PREVIEW } from "@/lib/subnet-hcl";
+import { pilotReviewRow } from "./subnet-pilot/subnet-pilot-plan";
 import type { VpcOut } from "@/lib/api/subnets";
 import type { TargetOut } from "@/lib/api/types";
 
@@ -202,6 +203,7 @@ export function SubnetForm({ slug, target, vpcs }: Props) {
             { label: "Availability zone", value: az },
             { label: "Route table", value: routeTableId },
             { label: "Summary", value: summary.trim() },
+            pilotReviewRow(),
           ]}
           pending={request.pending}
           onBack={onBack}

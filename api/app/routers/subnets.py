@@ -24,7 +24,7 @@ from app.auth.identity import runtime_engine
 from app.auth.rbac import ProjectContext, require_project, visible_target_ids
 from app.db.inventory import inventory_items
 from app.db.schema import targets
-from app.domain.subnet_validation import SubnetRequest, validate_subnet
+from app.domain.subnet_validation import SubnetRequest
 from app.registry.network_facts import target_vpcs
 from app.registry.security_group_rules import validate_security_group
 from app.registry.target_vpc import TargetVpc
@@ -34,6 +34,7 @@ from app.schemas.inventory import SubnetOut, VpcOut
 from app.schemas.subnet import SubnetValidateResponse
 from app.services.inventory import selector_options
 from app.services.requests_db import check_account_ids
+from app.services.subnet_pilot import plan_private_subnet
 
 router = APIRouter(prefix="/api/v1/projects/{slug}", tags=["subnets"])
 
@@ -132,7 +133,8 @@ def _subnet_errors(body: SubnetValidateRequest, request: Request, ctx: ProjectCo
     with runtime_engine(request).connect() as conn:
         target_id = _require_visible_target(conn, ctx, body.target_key, "create_request")
         vpc = _find_vpc(_vpcs(conn, request, ctx, target_id, body.target_key), body.vpc_id)
-    return validate_subnet(
+    # The pilot plan is the one source of the subnet rules: it accepts only a request that adds exactly one subnet.
+    return plan_private_subnet(
         SubnetRequest(
             vpc_id=body.vpc_id,
             subnet_name=body.subnet_name,
@@ -141,7 +143,7 @@ def _subnet_errors(body: SubnetValidateRequest, request: Request, ctx: ProjectCo
             route_table_id=body.route_table_id,
         ),
         vpc.facts,
-    )
+    ).errors
 
 
 @router.post("/subnets/validate", response_model=SubnetValidateResponse, responses=_FIELD_ERRORS)
