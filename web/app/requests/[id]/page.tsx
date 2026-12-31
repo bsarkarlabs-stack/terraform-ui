@@ -12,6 +12,7 @@ import { ValidationFeedback } from "@/components/validation-feedback";
 import { ValidationProgress } from "@/components/ValidationProgress";
 import { listAgents } from "@/lib/api/audit-and-connections";
 import { getCursorContext } from "@/lib/api/cursor-context";
+import { BranchPanel } from "@/components/branch-panel";
 import { WorkspacePanel } from "@/components/workspace-panel";
 import { workspaceLinks } from "@/lib/workspace-links";
 import { getRequest } from "@/lib/api/requests";
@@ -112,6 +113,17 @@ export default async function RequestDetailPage({ params, searchParams }: { para
         )}
       </p>
 
+      {request.base_branch ? (
+        <BranchPanel
+          info={{
+            baseBranch: request.base_branch,
+            baseSha: request.base_sha,
+            featureBranch: request.feature_branch,
+            workspaceMode: request.workspace_mode,
+            workspaceFolder: request.workspace,
+          }}
+        />
+      ) : null}
       {workspace ? <WorkspacePanel links={workspace} /> : null}
 
       <h2>Request</h2>

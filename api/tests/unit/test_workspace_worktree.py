@@ -153,3 +153,62 @@ def test_modes_are_a_fixed_set() -> None:
     assert is_valid_mode(WORKTREE)
     assert not is_valid_mode("direct")
     assert not is_valid_mode(None)
+
+
+def selected_workspaces(tmp_path: Path, source: Path, branch: str, mode: str) -> Workspaces:
+    """A claim whose dashboard-selected base branch is `branch`, in either workspace mode."""
+
+    def resolver(_code: str) -> SourceBinding:
+        return SourceBinding(source, ".", None, mode, branch)
+
+    return Workspaces(tmp_path / "work", str(source), resolver=resolver, state_root=tmp_path / "state")
+
+
+@pytest.mark.parametrize("mode", [ISOLATED, WORKTREE])
+def test_the_selected_branch_is_the_base_even_when_another_branch_is_checked_out(
+    tmp_path: Path, source: Path, mode: str
+) -> None:
+    main_head = git(source, "rev-parse", "HEAD")
+    git(source, "checkout", "-q", "-b", "other")
+    (source / "other.txt").write_text("checked out here\n", encoding="utf-8")
+    git(source, "add", "-A")
+    git(source, "commit", "-q", "-m", "other")
+    other_head = git(source, "rev-parse", "HEAD")
+    assert other_head != main_head
+
+    name = branch_for(source)
+    folder = selected_workspaces(tmp_path, source, "main", mode).create(REQUEST, feature_branch=name)
+
+    clone = tmp_path / "work" / folder
+    assert git(clone, "rev-parse", "HEAD") == main_head  # the selected base, not the checkout's HEAD
+    assert not (clone / "other.txt").exists()
+    data = selected_workspaces(tmp_path, source, "main", mode).binding(REQUEST)
+    assert data is not None
+    assert (data["base_branch"], data["base_sha"]) == ("main", main_head)
+    assert git(source, "rev-parse", "--abbrev-ref", "HEAD") == "other"  # the checkout stays where it was
+
+
+@pytest.mark.parametrize("mode", [ISOLATED, WORKTREE])
+def test_a_selected_branch_that_does_not_exist_is_refused(tmp_path: Path, source: Path, mode: str) -> None:
+    with pytest.raises(WorkspaceError):
+        selected_workspaces(tmp_path, source, "release-9", mode).create(REQUEST, feature_branch=branch_for(source))
+
+
+@pytest.mark.parametrize("mode", [ISOLATED, WORKTREE])
+def test_a_retry_reuses_the_recorded_base_commit_after_the_branch_moves(
+    tmp_path: Path, source: Path, mode: str
+) -> None:
+    first_head = git(source, "rev-parse", "HEAD")
+    name = branch_for(source)
+    selected_workspaces(tmp_path, source, "main", mode).create(REQUEST, feature_branch=name)
+    selected_workspaces(tmp_path, source, "main", mode).remove(REQUEST)
+
+    (source / "network" / "main.tf").write_text("# moved on\n", encoding="utf-8")
+    git(source, "commit", "-q", "-am", "move main on")
+    assert git(source, "rev-parse", "HEAD") != first_head
+
+    folder = selected_workspaces(tmp_path, source, "main", mode).create(REQUEST, feature_branch=name)
+
+    clone = tmp_path / "work" / folder
+    assert git(clone, "rev-parse", "HEAD") == first_head
+    assert git(clone, "rev-parse", "--abbrev-ref", "HEAD") == name

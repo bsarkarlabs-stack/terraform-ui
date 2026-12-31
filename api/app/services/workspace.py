@@ -41,6 +41,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("sbe.workspace")
 
 REQUEST_ID_PATTERN = re.compile(r"^req-[a-z0-9][a-z0-9-]{0,58}$")
+BRANCH_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,119}")  # a plain branch name; no option-like or ref-special text
 DIFFS_FOLDER = "_diffs"  # starts with "_", so it can never be a request folder
 BINDINGS_FOLDER = "bindings"
 STAGING_FOLDER = "staging"
@@ -178,6 +179,7 @@ class Workspaces:
             raise WorkspaceError("Source repository must be a local absolute path on the platform.") from exc
         if source is None:
             raise WorkspaceError("Source repository is not configured on the platform.")
+        selected = bound.base_branch if bound is not None else None
         if bound is not None and bound.mode == WORKTREE:
             return self._create_worktree(request_id, source, bound, feature_branch)
         self._root.mkdir(parents=True, exist_ok=True)
@@ -186,19 +188,52 @@ class Workspaces:
         staging = self._state / STAGING_FOLDER / request_id
         _remove_tree(staging)
         staging.parent.mkdir(parents=True, exist_ok=True)
+        base: tuple[str, str] | None = None
+        if selected is not None:
+            base = (selected, self._selected_base_sha(request_id, source, selected))
         try:
-            # --no-local: the clone is made by git's transport, not by copying or linking the source's object files.
-            # A local clone's object copy missed the HEAD commit in the acceptance stack (intermittent claim failure).
-            _run_git(["clone", "--depth", "1", "--quiet", "--no-local", "--", str(source), str(staging)])
-            self._write_binding(request_id, source, staging, bound, feature_branch)
+            if base is None:
+                # --no-local: the clone is made by git's transport, not by copying or linking the source's object files.
+                # A local clone's object copy missed the HEAD commit in the acceptance stack
+                # (intermittent claim failure).
+                _run_git(["clone", "--depth", "1", "--quiet", "--no-local", "--", str(source), str(staging)])
+            else:
+                # The dashboard-selected branch, whatever the source has checked out. Full history of that branch, so
+                # a retry can reuse the recorded base commit even if the branch has moved on.
+                clone = ["clone", "--quiet", "--no-local", "--single-branch", "--branch", base[0]]
+                _run_git([*clone, "--", str(source), str(staging)])
+            self._write_binding(request_id, source, staging, bound, feature_branch, base=base)
             if feature_branch is not None:
-                _run_git(["checkout", "-b", feature_branch], cwd=staging)
+                start = [base[1]] if base is not None else []
+                _run_git(["checkout", "-b", feature_branch, *start], cwd=staging)
             shutil.move(staging, path)
         except (WorkspaceError, OSError):
             _remove_tree(staging)
             self.remove(request_id)  # failure: never leave a half-made clone behind (T2-06)
             raise
         return path.name
+
+    def _selected_base_sha(self, request_id: str, source: Path, branch: str) -> str:
+        """The commit of the dashboard-selected branch in the source, read from refs only (the checkout is untouched).
+
+        A retry of the same request reuses the base commit recorded at its first claim, as long as that commit
+        still exists in the source and was recorded for the same branch.
+        """
+        if BRANCH_RE.fullmatch(branch) is None or ".." in branch or branch.startswith("-"):
+            raise WorkspaceError("The selected base branch name is not valid.")
+        previous = self.binding(request_id)
+        if previous is not None and previous.get("base_branch") == branch and previous.get("base_sha"):
+            recorded = str(previous["base_sha"])
+            try:
+                _run_git(["cat-file", "-e", f"{recorded}^{{commit}}"], cwd=source)
+                return recorded
+            except WorkspaceError:
+                pass  # the recorded commit is gone from the source: the branch tip is recorded instead
+        try:
+            ref = f"refs/heads/{branch}^{{commit}}"
+            return _run_git(["rev-parse", "--verify", ref], cwd=source).strip()
+        except WorkspaceError as exc:
+            raise WorkspaceError("The selected base branch does not exist in the source.") from exc
 
     def _create_worktree(
         self,
@@ -217,10 +252,14 @@ class Workspaces:
             raise WorkspaceError("Worktree mode needs a feature branch for this request.")
         if _run_git(["rev-parse", "--is-inside-work-tree"], cwd=source).strip() != "true":
             raise WorkspaceError("The configured source is not a Git repository.")
-        base_branch = _run_git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=source).strip()
-        if base_branch == "HEAD":
-            raise WorkspaceError("The configured source is not on a branch. Its base cannot be verified.")
-        base_sha = _run_git(["rev-parse", "--verify", "HEAD^{commit}"], cwd=source).strip()
+        if bound.base_branch is not None:
+            base_branch = bound.base_branch
+            base_sha = self._selected_base_sha(request_id, source, base_branch)
+        else:
+            base_branch = _run_git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=source).strip()
+            if base_branch == "HEAD":
+                raise WorkspaceError("The configured source is not on a branch. Its base cannot be verified.")
+            base_sha = _run_git(["rev-parse", "--verify", "HEAD^{commit}"], cwd=source).strip()
         path = self.path_for(request_id)
         self._root.mkdir(parents=True, exist_ok=True)
         self.remove(request_id)  # a worktree or folder from an earlier claim is detached and replaced

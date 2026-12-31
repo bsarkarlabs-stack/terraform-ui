@@ -13,7 +13,7 @@ from pathlib import Path
 
 from sqlalchemy import Engine, select
 
-from app.db.schema import leases, projects, requests, stacks
+from app.db.schema import leases, projects, requests, stacks, targets
 from app.discovery.config import resolve_project_source
 from app.discovery.source_registry import linked_path
 from app.domain.workspace_mode import DEFAULT_MODE
@@ -27,6 +27,7 @@ class SourceBinding:
     stack_dir: str  # "." when the target has no stack on record
     session_id: str | None  # the agent session that holds the open lease
     mode: str = DEFAULT_MODE  # isolated (own clone) or worktree (git worktree of the linked source)
+    base_branch: str | None = None  # the branch the dashboard selected on the target: the source of truth for the base
 
 
 BindingResolver = Callable[[str], SourceBinding]
@@ -57,6 +58,9 @@ def database_resolver(engine: Engine, environ: Mapping[str, str]) -> BindingReso
             mode = conn.execute(
                 select(projects.c.workspace_mode).where(projects.c.id == row.project_id)
             ).scalar() or DEFAULT_MODE
+            base_branch = None
+            if row.target_id is not None:
+                base_branch = conn.execute(select(targets.c.branch).where(targets.c.id == row.target_id)).scalar()
         source = resolve_project_source(
             has_connection=connected, connection_source=linked_path(linked_name, settings), environ=settings
         ).path
@@ -67,6 +71,12 @@ def database_resolver(engine: Engine, environ: Mapping[str, str]) -> BindingReso
         if len(directories) > 1:
             raise WorkspaceError("The target has more than one stack and the request names none.")
         stack_dir = directories[0] if directories else "."
-        return SourceBinding(source, stack_dir, None if session_id is None else str(session_id), str(mode))
+        return SourceBinding(
+            source,
+            stack_dir,
+            None if session_id is None else str(session_id),
+            str(mode),
+            None if base_branch is None else str(base_branch),
+        )
 
     return resolve

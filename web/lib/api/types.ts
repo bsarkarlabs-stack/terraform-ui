@@ -68,6 +68,11 @@ export type RequestDetailOut = RequestOut & {
   lease_holder: string | null;
   // The claimed workspace folder (named after the request code), or null when no claim holds it.
   workspace: string | null;
+  // The last claim's branches and mode, from its stored binding. Names and commit SHAs only.
+  base_branch: string | null;
+  base_sha: string | null;
+  feature_branch: string | null;
+  workspace_mode: string | null;
   history: HistoryOut[];
 };
 

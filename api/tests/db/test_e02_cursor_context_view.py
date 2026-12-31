@@ -118,6 +118,13 @@ def test_e02_dashboard_shows_the_cursor_side_of_a_request_and_matches_mcp(app_en
         detail = client.get(f"{api}/requests/{code}").json()
         # The claimed workspace folder is named after the request code, and shown only while a claim holds it.
         assert detail["workspace"] == code
+        # The claim's branches and mode come from its binding: the base is the selected branch (main), the feature
+        # branch is created from it, and the base commit is recorded. No source path appears in the response.
+        assert detail["base_branch"] == "main"
+        assert detail["feature_branch"] and detail["feature_branch"].startswith("feature/")
+        assert detail["base_sha"] and len(detail["base_sha"]) == 40
+        assert detail["workspace_mode"] == "isolated"
+        assert str(tmp_path) not in str(detail)
         assert (detail["state"], detail["target_key"], detail["lease_holder"]) == (
             body["state"],
             body["target_key"],

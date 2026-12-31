@@ -8,6 +8,8 @@ import { resolveProject } from "@/lib/project-session";
 import { getMcpAccess } from "@/lib/api/mcp-access";
 import { featureEnabled } from "@/lib/features";
 import { ConnectCursorPanel } from "@/components/connect-cursor/ConnectCursorPanel";
+import { WorkspaceModeForm } from "@/components/workspace-mode-form";
+import { getWorkspaceMode } from "@/lib/api/workspace-mode";
 
 type SearchParams = Promise<{ project?: string; page?: string }>;
 
@@ -38,12 +40,15 @@ async function AgentsContent({ searchParams }: { searchParams: SearchParams }) {
 
   // Connect Cursor (flag cursor_context_panel). Only a project admin gets the access status; others see the list only.
   const connect = (await featureEnabled("cursor_context_panel")) ? await getMcpAccess(slug) : null;
+  const modeFlag = await featureEnabled("workspace_mode");
+  const modeNow = modeFlag ? await getWorkspaceMode(slug) : null;
   const mcpUrl = process.env.SBE_MCP_PUBLIC_URL ?? "http://127.0.0.1:8000/mcp/";
 
   return (
     <>
       <PageHeader title="Agents" subtitle="Cursor agents that work on this project's requests. Each status is shown as it is." />
       {connect && connect.ok ? <ConnectCursorPanel slug={slug} initial={connect.data} mcpUrl={mcpUrl} /> : null}
+      {modeFlag && modeNow && modeNow.ok ? <WorkspaceModeForm slug={slug} initial={modeNow.data.mode} /> : null}
       <AgentListView projectSlug={slug} agents={live.data.items} total={live.data.total} page={requested} />
     </>
   );

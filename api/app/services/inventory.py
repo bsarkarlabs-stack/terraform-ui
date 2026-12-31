@@ -75,10 +75,10 @@ from app.integrations.aws_discovery import (
     AwsDiscoveryResult,
     CatalogResult,
     DiscoveryConfigError,
-    NotConfiguredRoleResolver,
     collect_instance_type_catalog,
     create_session,
 )
+from app.integrations.aws_profile import resolver_from_environment
 from app.integrations.interfaces import NotConfiguredError
 from app.services.audit import record
 from app.services.connection_sources import connection_name_for_stack
@@ -250,7 +250,7 @@ def collect_aws(
     live_session = session
     if live_session is None and read_role_ref is not None and str(read_role_ref).strip():
         try:
-            live_session = create_session(NotConfiguredRoleResolver(), read_role_ref, region)
+            live_session = create_session(resolver_from_environment(os.environ), read_role_ref, region)
         except NotConfiguredError:
             live_session = None
 
@@ -289,7 +289,7 @@ def collect_catalog(read_role_ref: str | None, region: str) -> CatalogResult:
     """The regional instance type catalog, read with the account's read role. Same resolver rules as collect_aws."""
     if read_role_ref is None:
         raise NotConfiguredError("AWS read role is not set on the account")
-    session = create_session(NotConfiguredRoleResolver(), read_role_ref, region)
+    session = create_session(resolver_from_environment(os.environ), read_role_ref, region)
     return collect_instance_type_catalog(session, region)
 
 

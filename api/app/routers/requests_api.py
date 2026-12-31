@@ -23,7 +23,7 @@ from app.services.requests_db import (
     get_request,
     list_requests,
 )
-from app.services.workspace import DIFFS_FOLDER
+from app.services.workspace import DIFFS_FOLDER, WorkspaceError
 
 router = APIRouter(prefix="/api/v1/projects/{slug}/requests", tags=["requests"])
 
@@ -63,6 +63,10 @@ class RequestDetailOut(RequestOut):
     configuration: dict[str, Any]
     lease_holder: str | None  # agent name holding the active lease; never the lease token
     workspace: str | None  # the claimed workspace folder (the request code) while a claim holds it, else None
+    base_branch: str | None  # the dashboard-selected branch the last claim used as its base
+    base_sha: str | None  # the commit of that base, recorded at the first claim and reused by retries
+    feature_branch: str | None  # the request's feature branch, created from the base
+    workspace_mode: str | None  # isolated or worktree, as the last claim was made
     history: list[HistoryOut]
 
 
@@ -205,4 +209,19 @@ def create(
 @router.get("/{code}", response_model=RequestDetailOut)
 def detail(request: Request, code: str, ctx: ProjectContext = Depends(require_project("read"))) -> dict[str, Any]:
     with runtime_engine(request).connect() as conn:
-        return get_request(conn, ctx.project_id, code, visible_target_ids(conn, ctx, "read"))
+        found = get_request(conn, ctx.project_id, code, visible_target_ids(conn, ctx, "read"))
+    found.update(_claim_base(request, code))
+    return found
+
+
+def _claim_base(request: Request, code: str) -> dict[str, str | None]:
+    """The base and branch of the request's last claim, from its stored binding. Names and SHAs only, never a path."""
+    keys = ("base_branch", "base_sha", "feature_branch", "workspace_mode")
+    empty: dict[str, str | None] = dict.fromkeys(keys)
+    try:
+        data = request.app.state.workspaces.binding(code)
+    except WorkspaceError:
+        return empty
+    if not data:
+        return empty
+    return {key: (None if data.get(key) is None else str(data[key])) for key in keys}

@@ -180,6 +180,7 @@ def create_app(
     app.state.engine = engine
     # The work folder holds disposable clones and diff files. Only the diff endpoint reads it (C5-4).
     app.state.work_root = cfg.work_dir
+    app.state.workspaces = workspaces
     app.include_router(me_api.router)
     app.include_router(owner_config_api.router)
     app.include_router(subnets.router)
