@@ -109,3 +109,12 @@ Laptop 2:  setup -> wave 1: I03-A (G01 needs it), K01, I02-A, I01-A, GRD-1
                  -> wave 2: K02 -> K03;  PERF-01;  I02-B after F04 and F05
                  -> wave 3: K04 -> K05;  I01-B after C03;  I04-PREP;  J02 after H
 ```
+
+## PM decision: NOT VERIFIED integration commits (2026-12-31 16:55 IST)
+
+| Commit | Subject | Status | Open QA |
+|---|---|---|---|
+| `2f907ca` | fix(K02): stack dependencies | NOT VERIFIED (integrated) | K02 static FAIL fixed, QA open |
+| `5a34e95` | feat(K04): project activation | NOT VERIFIED (integrated) | K04 QA open |
+| `63e9e61` | test(K04): tenant isolation tests | NOT VERIFIED (integrated) | K04 QA open |
+| `40d1297` | fix(I02-B): lease refusal and clone guard | NOT VERIFIED (integrated) | I02-B re-QA open |

@@ -1212,6 +1212,7 @@ Response 19:12: status, ledger, register and evidence restamped. D04 QA column i
 - T-C02 desktop **6 collected, 3 passed, 3 failed**, exit 1. Failures: dashboard and cursor submit stayed `Claimed`; subnet modify timed out on the new-request URL.
 - Aarav repro `req-0c26cca1`: submit-diff exit 0, state `Claimed`. Validation `pre_init` failed: `file_mode` on `e2e/marker.tf` and `main.tf`. Container files are `-rwxrwxrwx` on the Windows bind mount. Kabir assigned. C02 not VERIFIED.
 - C–F VERIFIED **6/19** (includes D02). Formal acceptance **0/19**.
+- Correction 2026-12-31: C–F VERIFIED withdrawn to **0/19**. The six tasks listed in the 2026-12-30 entries (C01, D02, F01, F02, F03, F05) are QA PASS, VERIFIED withheld. Reason and restore conditions: docs/CHECKPOINT.md section 2. This line does not rewrite the dated entries above.
 
 ## 2026-12-30 19:52 · T-D04 desktop on rebuilt e2e · FAIL
 
@@ -1320,6 +1321,10 @@ Response 19:12: status, ledger, register and evidence restamped. D04 QA column i
 - **Aman, I02-B two-process DB tests (Laptop 1, uncommitted on `d309016`; ran on `bd12318`, docs-only move)**: first run `aa74597` gave 5 passed, 1 failed (`test_expired_lease_is_recovered_once_by_two_processes`, sum 3 vs 1). Arjun traced it to leftover expired leases from earlier files in the shared session DB (product CAS checked, no defect) and added a drain precondition in `test_two_process_recovery.py` only. Rerun in container (`sbe-aarav-aman`, image rebuilt, uid 10001): four files **6 passed, 0 failed, 0 skipped**, 74.57 s, exit 0; recovery alone **1 passed**, exit 0. Verdict: QA PASS. VERIFIED withheld: F04 OPEN, clone guard not wired into `RequestQueue._discard_workspace`. Teardown without `-v`.
 - **Meera, F04 + I02-B clone guard re-QA (container, HEAD `12b2bf4`, uncommitted `request_queue.py` `befe7718…` and `test_f04_i02b_clone_guard.py` `dbe6e6b9…`)**: 7 files, **39 passed, 0 failed, 0 skipped**, 57.52 s, exit 0; uid 10001. Per file: clone guard 5/5, queue race 6/6, request queue 18/18, orphan sweep 2/2, no-HCL-fix queue 5/5, two_process_clone 2/2, two_process_recovery 1/1. Reversal check in a scratch copy: swapping the `_claim` lines fails the failed-claim test. Open: (1) `test_T_F04_retry_limit_exhaustion_is_still_findings_only` PASSES vacuously because `workspace_after` is `{}` after the F10-2 discard, so the byte check is not exercised (Kabir to fix the test or the design); (2) no PostgreSQL-backed test covers the failed-claim orphan path. Verdict: QA PASS. VERIFIED withheld (E04 dependency, D-037).
 - **Aman, B01 rerun (T-B01) on committed `2aafd15`** (clean `git archive` export, project `sbe-aman-b01`, fresh volume, removed with `down -v`): 14 files, **46 passed, 2 skipped, 0 failed**, exit 0. Skips: `test_m6_3_runtime_role_can_update_status` and `test_m6_4_app_user_update_path_still_works` (no runtime code path; by design, not passes). Fresh-DB Alembic: upgrade, heads (single `0021_merge_bind_stack_deps`), downgrade to `0011_approval_session_bind`, upgrade, check (no new operations). Gaps: TRUNCATE and ALTER TABLE denial for `sbe_app` untested; seed step and full migrate service not run. Verdict: QA PASS. VERIFIED withheld (R03, A01 not VERIFIED).
+
+## PM decision: unreviewed integration commits on dev (2026-12-31 16:55 IST)
+
+Commits `2f907ca`, `5a34e95`, `63e9e61`, `40d1297` are integrated on `dev` and are **NOT VERIFIED**. No PASS is claimed for them. Their QA is still open: K02 (`2f907ca`), K04 (`5a34e95`, `63e9e61`), and I02-B re-QA (`40d1297`). Recorded by the PM before the origin/dev push, so the push is not a verification claim. Naina push-gate review: HOLD until this entry exists.
 
 ## 2026-12-31 16:50 IST · Aditya D01 current-hash static and host check (T-D01, not VERIFIED)
 
