@@ -1,72 +1,80 @@
-# Cursor IDE integration and end-to-end test (localhost)
+# Cursor integration and end-to-end test (localhost)
 
-Read this first. The Cursor connection is only partly built. Each step below says whether it works today, and what is missing.
+Status of this guide: the MCP path was run end to end on localhost on 2027-01-01 (local time 18:2x IST), through a Python MCP client that acts like Cursor. The real Cursor IDE has **not** been connected yet. Each step says what was run and what was not.
 
-## 0. What is ready and what is not
+## 0. Summary of the run
 
-| Part | State | Evidence |
+| Step | Result | Evidence |
 |---|---|---|
-| MCP endpoint `http://localhost:8000/mcp/` | Up. Without the bearer token it returns 401 (fail closed) | Checked on localhost |
-| MCP tools (14): register_agent, list_pending_requests, claim_request, get_request_configuration, heartbeat, report_progress, get_project_context, get_deployment_result, get_terraform_schema, submit_code_diff, get_project_stack_context, get_request_stack_directory, server_status, authenticate | Built and tested through the MCP tool interface on the host | api/app/mcp_server.py |
-| Enrollment code creation | API only: `POST /api/v1/projects/{slug}/agent-enrollments`. **No dashboard screen exists** | api/app/routers/agent_enrollments_api.py; no enrollment UI in web/ |
-| Cursor-side configuration (mcp.json) | Not documented in the repo. The code says "Actual Cursor connection and enrollment are configured in Stage E" and "not through a live Cursor" | api/app/mcp_server.py docstring |
-| Live Cursor run | **Not run.** No one has connected a real Cursor to this platform yet | — |
-| Request context panels (E02, E04) | Endpoints checked on localhost (200). UI not browser-checked | docs/LOCAL_TEST_GUIDE.md |
-
-**Blocker for a personal Cursor run:** there is no dashboard screen to create an agent enrollment code. The enrollment has to be created through the API, and the exact auth for that call is not confirmed yet. Until this is built or confirmed, the steps in section 3 cannot be completed by you alone.
+| MCP endpoint refuses calls without the token | PASS (401) | curl |
+| Create a new project | PASS (201). Slug `cursor-e2e-182247` | API |
+| Create an enrollment code for `proj-demo` | PASS (201, 24 hours, single use) | API |
+| `register_agent` with the code | PASS on `proj-demo`. A second use is refused | MCP client |
+| `register_agent` on the new project | **REFUSED.** The MCP server serves only `proj-demo` (`SBE_MCP_PROJECTS: proj-demo` in docker-compose.yml) | MCP client |
+| `list_pending_requests` | PASS. Returns pending requests | MCP client |
+| `claim_request` | PASS. Returns the workspace and base revision | MCP client |
+| `get_request_configuration` and `heartbeat` | PASS | MCP client |
+| Edit the workspace file, then `submit_code_diff` | PASS. Outcome `accepted`, state `CodeReady` | MCP client |
+| Validation of the submitted change | **FAILED** with `provider_block` at main.tf line 15 (the fixture's own provider block, not the comment) | API validation endpoint |
+| Correction feedback panel on the request page | PASS (server-rendered text). Browser visual check still open | curl on the page |
+| Cursor context and Recovery timeline panels on the request page | PASS (server-rendered). Browser visual check still open | curl on the page |
+| Real Cursor IDE connection | **NOT RUN** | — |
 
 ## 1. Prerequisites
 
-1. The local stack is running. `http://localhost:8000/health` returns `{"status":"ok"}`.
-2. `SBE_MCP_TOKEN` is set in the local `.env`. Keep its value private: do not paste it into chat, logs or docs.
-3. Cursor is installed on the same machine.
-4. The flags `agent_recovery`, `cursor_context_panel`, `validation_feedback` and `plan_and_approval` are on (they are on now).
+1. Local stack up: `http://localhost:8000/health` returns `{"status":"ok"}`.
+2. `SBE_MCP_TOKEN` in the local `.env`. Never paste it into chat, logs or docs.
+3. The API container must read that token. **Known trap:** a stale `SBE_MCP_TOKEN` in the Windows shell environment overrides `.env`. Check the container's token length (`docker compose -p sbe-aarav-live exec -T api sh -c 'echo ${#SBE_MCP_TOKEN}'`). It must be 64. If it is not, recreate the API with `env -u SBE_MCP_TOKEN docker compose -p sbe-aarav-live up -d api`.
 
-## 2. Create a new project (works today, UI)
+## 2. Create a project
 
-1. Open `http://localhost:3000/projects/new`.
-2. Enter a project name and a slug. Note the slug.
-3. Confirm the project appears in the project list.
+1. Open `http://localhost:3000/projects/new`, or call `POST /api/v1/projects` with `{"slug","name","description"}`.
+2. The project is created with you as admin.
 
-Expected: the project opens, and its Environments and Inventory pages load (they will be empty).
+**Limit:** the MCP server only serves the projects listed in `SBE_MCP_PROJECTS`. Today that is `proj-demo`. A new project gets its enrollment code but cannot register an agent. Adding it needs a config change (the owner decides), e.g. a comma list in `SBE_MCP_PROJECTS`.
 
-Not verified: the project creation form itself has not been run end to end on localhost. Record what you see.
+## 3. Enrollment code
 
-## 3. Create an enrollment code and connect Cursor (BLOCKED until confirmed)
+1. Create a code: `POST http://localhost:8000/api/v1/projects/<slug>/agent-enrollments`. The response has `code` and `expires_at`. The code is shown once and is single use.
+2. There is **no dashboard button** for this yet. The API call works with the local owner identity (the API reads it without a cookie in local test mode).
 
-Intended steps (from the code, not yet run):
+## 4. Connect an agent (what the MCP client did)
 
-1. Create an enrollment code for the project: `POST http://localhost:8000/api/v1/projects/<slug>/agent-enrollments`. The response holds a single-use code valid for 24 hours. **Auth for this call is not confirmed.** The easiest reliable way is to ask the PM for the enrollment step to be built as a dashboard button.
-2. Configure Cursor's MCP server (intended, not verified):
-   - Server URL: `http://localhost:8000/mcp/`
-   - Header `Authorization: Bearer <SBE_MCP_TOKEN>`
-   - Header `x-sbe-agent-session: <a random credential you create on the client>`
-3. In Cursor, call `register_agent` with the project slug, an agent name, the enrollment code. Expected: a session is created and the code can no longer be used.
+Cursor must send these headers on every call to `http://localhost:8000/mcp/`:
 
-Expected failures to test: a wrong or reused code is refused; a session for another project is refused.
+- `Authorization: Bearer <SBE_MCP_TOKEN>`
+- `x-sbe-agent-session: sbe_agent_<32 hex>.<43+ url-safe chars>`, a credential the client makes for itself
+- `Accept: application/json, text/event-stream`
 
-## 4. Run one end-to-end request (after section 3 works)
+The session starts with `initialize`, then `notifications/initialized`, then `tools/call`.
 
-1. In the portal, open `http://localhost:3000/requests/new?project=<slug>` and create a change request.
-2. In Cursor, call `list_pending_requests`, then `claim_request` with that request id and a holder name.
-3. Call `get_request_configuration` to read the request.
-4. Edit the code in Cursor. Then call `submit_code_diff`. The platform runs validation.
-5. Open the request page: `http://localhost:3000/requests/<code>?project=<slug>`.
+Tool order used in the run:
 
-Expected:
-- The request shows the validation result.
-- If validation fails, the **Correction feedback** panel shows "Correct the code in Cursor and submit it again. The portal does not write Terraform." (F06, not yet checked: needs a failed validation.)
-- The **Cursor context** panel (E02) shows read-only context of the request.
-- The **Recovery timeline** panel (E04) shows the recovery state.
-- Plan review: `http://localhost:3000/requests/<code>/plan?project=<slug>`. Approval is available only after a plan exists.
+1. `register_agent` with `project_slug`, `agent_name`, `enrollment_code`
+2. `list_pending_requests`
+3. `claim_request` with `request_id` and `holder`
+4. `get_request_configuration`
+5. `heartbeat`
+6. edit the workspace file (on the laptop, under `work/<request-id>/`)
+7. `submit_code_diff` with `request_id`
 
-## 5. What to record
+Expected failures to test: a reused code is refused (confirmed), a code for another project is refused (confirmed by the scope rule), a session on another project is refused.
 
-For each step, write: pass, fail or not run; the exact screen or error text; the time. Send the list to the PM. Do not paste tokens, session credentials or `.env` values.
+**Not verified:** the exact `mcp.json` format for Cursor. The steps above are the protocol, not a tested Cursor config.
 
-## 6. Open gaps (ordered by impact on this test)
+## 5. What the portal shows
 
-1. No dashboard enrollment screen. The API route exists, but its auth for a browser or local owner is not confirmed.
-2. The Cursor mcp.json format is not written down in the repo. Section 3 is an expectation until it is confirmed on a real Cursor.
-3. No failed-validation request exists on localhost yet, so F06 cannot be checked.
-4. The request-page panels are API-checked only.
+Open `http://localhost:3000/requests/<code>?project=<slug>`. For the test request `req-39e7e2a7`:
+
+- **Correction feedback** shows: "Correct the code in Cursor and submit it again. The portal does not write Terraform." with the `provider_block` finding at `main.tf:15`.
+- **Cursor context** and **Recovery timeline** panels are present.
+
+Still to check in a browser: layout, wording, and that the panels update after a fix.
+
+## 6. Open gaps (ordered by impact)
+
+1. **Real Cursor not connected.** Needs the `mcp.json` format confirmed on a real Cursor.
+2. **No enrollment screen.** The API works, but there is no button.
+3. **MCP projects allowlist.** New projects cannot be used by an agent until `SBE_MCP_PROJECTS` includes them.
+4. **Fixture fails validation.** The mock fixture `main.tf` has a `provider` block, which the validator rejects (`provider_block`). The fixture needs a fix, or the rule needs a decision, before a clean pass can be shown. This is a product decision, not a test bug.
+5. **Correct-and-resubmit loop not run.** The next step is to remove the provider block in the workspace, resubmit, and confirm the request moves on.
