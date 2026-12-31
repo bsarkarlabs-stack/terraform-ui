@@ -4,8 +4,11 @@
 // - proxy.ts creates one nonce per request: 16 random bytes from crypto.getRandomValues, base64 encoded. The nonce goes
 //   into the Content-Security-Policy response header and into the request headers (Content-Security-Policy and
 //   x-nonce). Next.js reads the nonce from the request's script-src and puts it on the scripts and styles it emits
-//   itself: the bootstrap script, the RSC payload and the page chunks. Pages need no nonce plumbing. Next 16 resumes a
-//   Cache Components static shell with the request's nonce, so the nonce reaches the shell on every request.
+//   itself: the bootstrap script, the RSC payload and the page chunks. Pages need no nonce plumbing.
+// - A static shell cannot carry a nonce. Next prerenders it at build time without a request, so its <script> tags are
+//   fixed HTML. The root layout (app/layout.tsx) therefore awaits connection() and exports instant = false, which makes
+//   every request render the whole tree. Without that, the chunk tags of the shell arrive with no nonce and Chromium
+//   blocks them (defect on d2483f6: 10 of 23 script tags had no nonce, React never booted).
 // - script-src: 'self' 'nonce-N' 'strict-dynamic'. There is no 'unsafe-inline'. With 'strict-dynamic' a browser ignores
 //   'self' and host sources, and trusts the chunks that a nonced bootstrap script loads.
 // - style-src: 'self' 'nonce-N' allows <style> elements that carry the nonce. No 'unsafe-inline' for style elements.

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import { Suspense } from "react";
 import "./globals.css";
 import { Nav } from "@/components/Nav";
@@ -10,7 +11,14 @@ export const metadata: Metadata = {
   description: "Infrastructure management portal. Projects, requests, diffs and audit come from the platform API.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+// Every page renders per request (CSP nonce fix, lib/csp.ts). A prerendered static shell is built without a request, so
+// its <script async> chunk tags cannot carry the request's nonce, and the browser blocks them. instant = false lets
+// this root segment block, so Next emits no static shell; connection() waits for the request, so Next puts the
+// request's nonce on every script it emits.
+export const instant = false;
+
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  await connection();
   return (
     <html lang="en">
       <body>
