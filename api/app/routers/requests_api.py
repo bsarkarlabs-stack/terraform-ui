@@ -62,6 +62,7 @@ class HistoryOut(BaseModel):
 class RequestDetailOut(RequestOut):
     configuration: dict[str, Any]
     lease_holder: str | None  # agent name holding the active lease; never the lease token
+    workspace: str | None  # the claimed workspace folder (the request code) while a claim holds it, else None
     history: list[HistoryOut]
 
 

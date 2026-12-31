@@ -130,6 +130,8 @@ services:
       API_BASE_URL: http://api:8000
       # Address of this installation's MCP endpoint, shown in Connect Cursor. Set it to the address Cursor can reach.
       SBE_MCP_PUBLIC_URL: ${SBE_MCP_PUBLIC_URL:-http://127.0.0.1:8000/mcp/}
+      # Same-machine only: the host folder that holds ./work, used for "Open in Cursor". Empty hides the button.
+      SBE_HOST_WORK_DIR: ${SBE_HOST_WORK_DIR:-}
     # Waits for the API health check (api/Dockerfile), so the first page load does not hit a cold API.
     depends_on:
       api:

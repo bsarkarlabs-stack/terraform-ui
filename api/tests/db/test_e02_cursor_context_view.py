@@ -116,6 +116,8 @@ def test_e02_dashboard_shows_the_cursor_side_of_a_request_and_matches_mcp(app_en
         assert body["progress"][0]["agent"] == "sim-cursor"
         # Same request as the dashboard detail and as the MCP tool: state, target and holder agree.
         detail = client.get(f"{api}/requests/{code}").json()
+        # The claimed workspace folder is named after the request code, and shown only while a claim holds it.
+        assert detail["workspace"] == code
         assert (detail["state"], detail["target_key"], detail["lease_holder"]) == (
             body["state"],
             body["target_key"],
@@ -149,6 +151,7 @@ def test_e02_dashboard_shows_the_cursor_side_of_a_request_and_matches_mcp(app_en
         cursor_view = client.get(f"{api}/requests/{from_cursor['code']}/cursor-context").json()
         assert cursor_view["origin"] == "cursor" and cursor_view["created_by_agent"] == "sim-cursor"
         assert cursor_view["lease_holder"] is None and cursor_view["progress"] == []
+        assert client.get(f"{api}/requests/{from_cursor['code']}").json()["workspace"] is None
 
         # The view never carries the credential, a lease token or a configuration value.
         assert credential not in json.dumps([body, cursor_view])

@@ -12,6 +12,8 @@ import { ValidationFeedback } from "@/components/validation-feedback";
 import { ValidationProgress } from "@/components/ValidationProgress";
 import { listAgents } from "@/lib/api/audit-and-connections";
 import { getCursorContext } from "@/lib/api/cursor-context";
+import { WorkspacePanel } from "@/components/workspace-panel";
+import { workspaceLinks } from "@/lib/workspace-links";
 import { getRequest } from "@/lib/api/requests";
 import { getValidationReport } from "@/lib/api/validation";
 import { featureEnabled } from "@/lib/features";
@@ -64,6 +66,7 @@ export default async function RequestDetailPage({ params, searchParams }: { para
   }
   const request = found.data;
   const cursorContext = cursorOn ? await getCursorContext(slug, request.code) : null;
+  const workspace = request.workspace ? workspaceLinks(request.workspace, process.env.SBE_HOST_WORK_DIR) : null;
   const listHref = `/requests?project=${encodeURIComponent(slug)}`;
   const onPath = (PROGRESS_PATH as readonly string[]).includes(request.state);
   const note = stateNote(request.state);
@@ -108,6 +111,8 @@ export default async function RequestDetailPage({ params, searchParams }: { para
           <>No agent holds this request right now.</>
         )}
       </p>
+
+      {workspace ? <WorkspacePanel links={workspace} /> : null}
 
       <h2>Request</h2>
       <DefinitionList

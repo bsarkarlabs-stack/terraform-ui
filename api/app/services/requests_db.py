@@ -551,6 +551,8 @@ def get_request(
         .join(agents, agents.c.id == agent_sessions.c.agent_id)
         .where(leases.c.request_id == row.id, leases.c.released_at.is_(None))
     ).scalar_one_or_none()
+    # The claimed workspace folder is named after the request code (workspace.path_for). Only while a claim holds it.
+    detail["workspace"] = row.code if detail.get("state") == "Claimed" and detail["lease_holder"] else None
     detail["history"] = [
         {
             "from_state": event.from_state,

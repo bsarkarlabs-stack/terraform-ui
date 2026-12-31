@@ -66,6 +66,8 @@ export type HistoryOut = {
 export type RequestDetailOut = RequestOut & {
   configuration: Record<string, unknown>;
   lease_holder: string | null;
+  // The claimed workspace folder (named after the request code), or null when no claim holds it.
+  workspace: string | null;
   history: HistoryOut[];
 };
 
