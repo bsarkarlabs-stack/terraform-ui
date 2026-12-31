@@ -15,6 +15,7 @@ Rules:
 from __future__ import annotations
 
 import hashlib
+import hmac
 import secrets
 import uuid
 from dataclasses import dataclass
@@ -39,22 +40,27 @@ from app.services.audit import record as audit_record
 
 ENROLLMENT_TTL = timedelta(hours=24)
 CODE_BYTES = 24  # 32 URL-safe characters
+CREDENTIAL_PREFIX = "sbe_agent_"  # the format agent_session_auth.CREDENTIAL_PATTERN accepts
 GENERIC_REFUSAL = "The enrollment code is not valid for this project."
+BUSY_MESSAGE = "This agent still holds a request. Wait for it to finish, or revoke its old session in the dashboard."
 OPEN_ATTEMPT_STATUSES = ("claimed", "running")
+REPLACED_REASON = "replaced by a new registration"
 
 
 class EnrollmentError(ValueError):
-    """A registration refused for the agent. `reason` is a fixed word for the audit row; `str()` is the generic text
-    shown to the agent, which names no code or project."""
+    """A registration refused for the agent. `reason` is a fixed word for the audit row; `str()` is the text shown to
+    the agent. The generic text names no code or project. `agent_busy` has its own text: the caller already holds the
+    agent's name, and the code itself was valid for this project."""
 
     def __init__(self, reason: str) -> None:
-        super().__init__(GENERIC_REFUSAL)
+        super().__init__(BUSY_MESSAGE if reason == "agent_busy" else GENERIC_REFUSAL)
         self.reason = reason
 
 
 @dataclass(frozen=True)
 class NewEnrollment:
     code: str  # shown once; never stored
+    session_credential: str  # shown once; only its digest is stored, and registration must present it
     expires_at: datetime
 
 
@@ -73,16 +79,27 @@ def code_digest(code: str) -> str:
     return hashlib.sha256(code.encode("utf-8")).hexdigest()
 
 
+def new_session_credential() -> str:
+    """A session credential the platform creates for one enrollment: "sbe_agent_" + 32 hex + "." + 256 bits."""
+    return f"{CREDENTIAL_PREFIX}{secrets.token_hex(16)}.{secrets.token_urlsafe(32)}"
+
+
+def credential_digest(credential: str) -> str:
+    return hashlib.sha256(credential.encode("utf-8")).hexdigest()
+
+
 def create_enrollment(
     conn: Connection, *, project_id: uuid.UUID, user_id: uuid.UUID, login: str, now: datetime
 ) -> NewEnrollment:
     """Create one enrollment code for a project. The caller is an admin of the project (checked by the router)."""
     code = new_code()
+    credential = new_session_credential()
     expires_at = now + ENROLLMENT_TTL
     conn.execute(
         agent_enrollments.insert().values(
             project_id=project_id,
             code_digest=code_digest(code),
+            credential_digest=credential_digest(credential),
             created_by_user_id=user_id,
             created_at=now,
             expires_at=expires_at,
@@ -99,7 +116,7 @@ def create_enrollment(
         target_id=str(project_id),
         detail={"expires_in_hours": int(ENROLLMENT_TTL.total_seconds() // 3600)},
     )
-    return NewEnrollment(code=code, expires_at=expires_at)
+    return NewEnrollment(code=code, session_credential=credential, expires_at=expires_at)
 
 
 def register_session(
@@ -108,18 +125,28 @@ def register_session(
     project_id: uuid.UUID,
     agent_name: str,
     enrollment_code: str,
+    credential: str,
     now: datetime,
     session_ttl: timedelta,
 ) -> RegisteredSession:
     """Consume a valid enrollment code and create the agent and its session, in one transaction.
 
-    Raises EnrollmentError when the code is missing, belongs to another project, is used, or is expired. No session
-    is created in that case. The caller writes the refusal audit row (record_refusal) in its own transaction,
-    because this transaction is rolled back when the error leaves it."""
+    The presented session credential must match the one the platform created with the code (its digest is stored on
+    the enrollment). A reconnecting agent with an older enrollment session ends that session in the same transaction,
+    unless the agent still holds a lease: then registration is refused as agent_busy.
+
+    Raises EnrollmentError when the code is missing, belongs to another project, is used, is expired, or the credential
+    does not match. No session is created in that case. The caller writes the refusal audit row (record_refusal) in
+    its own transaction, because this transaction is rolled back when the error leaves it."""
     if not enrollment_code:
         raise EnrollmentError("missing_code")
     enrollment = conn.execute(
-        select(agent_enrollments.c.id, agent_enrollments.c.used_at, agent_enrollments.c.expires_at)
+        select(
+            agent_enrollments.c.id,
+            agent_enrollments.c.used_at,
+            agent_enrollments.c.expires_at,
+            agent_enrollments.c.credential_digest,
+        )
         .where(
             agent_enrollments.c.code_digest == code_digest(enrollment_code),
             agent_enrollments.c.project_id == project_id,
@@ -132,6 +159,10 @@ def register_session(
         raise EnrollmentError("used_code")
     if now >= enrollment.expires_at:
         raise EnrollmentError("expired_code")
+    if enrollment.credential_digest is not None and (
+        not credential or not hmac.compare_digest(credential_digest(credential), enrollment.credential_digest)
+    ):
+        raise EnrollmentError("credential_mismatch")
 
     agent_id = conn.execute(
         pg_insert(agents)
@@ -143,6 +174,7 @@ def register_session(
         agent_id = conn.execute(
             select(agents.c.id).where(agents.c.project_id == project_id, agents.c.name == agent_name)
         ).scalar_one()
+    _close_previous_enrollment_sessions(conn, project_id=project_id, agent_id=agent_id, agent_name=agent_name, now=now)
 
     expires_at = now + session_ttl
     session_id = conn.execute(
@@ -175,6 +207,53 @@ def register_session(
         detail={"expires_in_hours": int(session_ttl.total_seconds() // 3600)},
     )
     return RegisteredSession(session_id=session_id, agent_id=agent_id, expires_at=expires_at)
+
+
+def _close_previous_enrollment_sessions(
+    conn: Connection, *, project_id: uuid.UUID, agent_id: uuid.UUID, agent_name: str, now: datetime
+) -> None:
+    """One live enrollment session per agent name. An older one is ended here, so a reconnect cannot leave two valid
+    sessions behind. Refused when any of the agent's open sessions still holds an unreleased lease."""
+    open_rows = conn.execute(
+        select(agent_sessions.c.id, agent_sessions.c.execution_mode)
+        .where(
+            agent_sessions.c.project_id == project_id,
+            agent_sessions.c.agent_id == agent_id,
+            agent_sessions.c.status != "closed",
+            agent_sessions.c.revoked_at.is_(None),
+            agent_sessions.c.expires_at > now,
+        )
+        .with_for_update()
+    ).all()
+    if not open_rows:
+        return
+    open_ids = [row.id for row in open_rows]
+    held = conn.execute(
+        select(leases.c.id)
+        .where(leases.c.agent_session_id.in_(open_ids), leases.c.released_at.is_(None))
+        .limit(1)
+    ).first()
+    if held is not None:
+        raise EnrollmentError("agent_busy")
+    enrollment_ids = [row.id for row in open_rows if row.execution_mode == "manual_ide"]
+    if not enrollment_ids:
+        return
+    conn.execute(
+        update(agent_sessions)
+        .where(agent_sessions.c.id.in_(enrollment_ids))
+        .values(status="closed", ended_at=now, revoked_at=now, revoked_reason=REPLACED_REASON)
+    )
+    audit_record(
+        conn,
+        project_id=project_id,
+        actor_type="agent",
+        actor_id=agent_name,
+        action="agent.session_replaced",
+        outcome="allowed",
+        target_type="agent",
+        target_id=str(agent_id),
+        detail={"sessions_closed": len(enrollment_ids)},
+    )
 
 
 def revoke_session(
@@ -229,6 +308,59 @@ def revoke_session(
         detail={"reason": reason, "sessions_closed": len(open_session_ids), "leases_released": released},
     )
     return {"session_id": str(session_id), "status": "closed", "revoked_at": now.isoformat()}
+
+
+def rotate_agent(
+    conn: Connection,
+    *,
+    project_id: uuid.UUID,
+    agent_name: str,
+    reason: str,
+    now: datetime,
+    actor_login: str,
+    user_id: uuid.UUID,
+) -> NewEnrollment | None:
+    """Rotate one agent: end every open session of that agent (leases released exactly as in revoke_session), then
+    create a fresh enrollment code and session credential for it. Returns None when the agent is not in the project.
+
+    Rotation is the admin's answer to a leaked code or credential, so it does not wait for a lease: the held request
+    returns to Pending through the existing sweep, the same as an explicit revoke."""
+    agent_id = conn.execute(
+        select(agents.c.id).where(agents.c.project_id == project_id, agents.c.name == agent_name)
+    ).scalar_one_or_none()
+    if agent_id is None:
+        return None
+    session_ids = [
+        row.id
+        for row in conn.execute(
+            select(agent_sessions.c.id).where(
+                agent_sessions.c.project_id == project_id,
+                agent_sessions.c.agent_id == agent_id,
+                agent_sessions.c.status != "closed",
+            )
+        ).all()
+    ]
+    for session_id in session_ids:
+        revoke_session(
+            conn,
+            project_id=project_id,
+            session_id=session_id,
+            reason=reason,
+            now=now,
+            actor_login=actor_login,
+        )
+    audit_record(
+        conn,
+        project_id=project_id,
+        actor_type="user",
+        actor_id=actor_login,
+        action="agent.rotated",
+        outcome="allowed",
+        target_type="agent",
+        target_id=str(agent_id),
+        detail={"sessions_closed": len(session_ids)},
+    )
+    return create_enrollment(conn, project_id=project_id, user_id=user_id, login=actor_login, now=now)
 
 
 def _release_open_leases(

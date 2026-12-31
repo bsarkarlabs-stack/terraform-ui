@@ -37,6 +37,7 @@ EXPECTED_COLUMNS: dict[str, set[str]] = {
         "id",
         "project_id",
         "code_digest",
+        "credential_digest",  # 0033
         "created_by_user_id",
         "created_at",
         "expires_at",

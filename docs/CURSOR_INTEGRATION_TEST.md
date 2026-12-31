@@ -35,8 +35,12 @@ Status of this guide: the MCP path was run end to end on localhost on 2027-01-01
 
 ## 3. Enrollment code
 
-1. Create a code: `POST http://localhost:8000/api/v1/projects/<slug>/agent-enrollments`. The response has `code` and `expires_at`. The code is shown once and is single use.
-2. There is **no dashboard button** for this yet. The API call works with the local owner identity (the API reads it without a cookie in local test mode).
+1. Create a code: `POST http://localhost:8000/api/v1/projects/<slug>/agent-enrollments`. The response has `code`, `session_credential` and `expires_at`. The code and the session credential are shown once. The code is single use. Only digests are stored (migration 0033).
+2. The Connect Cursor panel on the project's Agents page has the same button, in three steps: create a code, set up Cursor, check the connection.
+3. Registration must present the session credential that came with the code. A different credential is refused (`credential_mismatch`) and the code stays unused.
+4. Reconnecting with a new code ends the agent's older enrollment session in the same transaction. If the agent still holds a lease, registration is refused (`agent_busy`).
+5. Rotation (`POST /api/v1/projects/<slug>/agents/<name>/rotate`, or the Rotate button per agent) ends the agent's open sessions, releases their leases as revoke does, and returns a new code and credential once.
+6. Status of this section: the API and database behaviour above is implemented. The database tests for it are in `api/tests/db/test_enrollment_credentials_rotation.py` and the existing enrollment tests. Those run in the PostgreSQL container, which is recorded separately. Nothing here has been run in real Cursor yet.
 
 ## 4. Connect an agent (what the MCP client did)
 
@@ -73,8 +77,8 @@ Still to check in a browser: layout, wording, and that the panels update after a
 
 ## 6. Open gaps (ordered by impact)
 
-1. **Real Cursor not connected.** Needs the `mcp.json` format confirmed on a real Cursor.
-2. **No enrollment screen.** The API works, but there is no button.
+1. **Real Cursor not connected.** Needs the MCP settings format confirmed on a real Cursor, including whether it expands `${env:NAME}` references in headers (the settings snippet relies on it).
+2. **Enrollment screen.** Built on the Agents page (three steps). Its first real use in Cursor is still open.
 3. **MCP projects allowlist.** New projects cannot be used by an agent until `SBE_MCP_PROJECTS` includes them.
 4. **Fixture fails validation.** The mock fixture `main.tf` has a `provider` block, which the validator rejects (`provider_block`). The fixture needs a fix, or the rule needs a decision, before a clean pass can be shown. This is a product decision, not a test bug.
 5. **Correct-and-resubmit loop not run.** The next step is to remove the provider block in the workspace, resubmit, and confirm the request moves on.

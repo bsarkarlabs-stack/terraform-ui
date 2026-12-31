@@ -17,7 +17,8 @@ export type McpAccessOut = {
   unused_enrollment_codes: number;
 };
 
-export type EnrollmentOut = { code: string; expires_at: string };
+// session_credential is created with the code and shown once. Cursor presents it in the x-sbe-agent-session header.
+export type EnrollmentOut = { code: string; session_credential: string; expires_at: string };
 
 export function getMcpAccess(slug: string): Promise<ApiResult<McpAccessOut>> {
   return apiGet<McpAccessOut>(`/api/v1/projects/${segment(slug)}/mcp-access`);
@@ -29,4 +30,12 @@ export function setMcpAccess(slug: string, enabled: boolean): Promise<ApiResult<
 
 export function createEnrollment(slug: string): Promise<ApiResult<EnrollmentOut>> {
   return apiPost<EnrollmentOut>(`/api/v1/projects/${segment(slug)}/agent-enrollments`, {});
+}
+
+// Rotation ends every open session of one agent and returns a new code and credential, shown once (admin only).
+export function rotateAgent(slug: string, agentName: string, reason: string): Promise<ApiResult<EnrollmentOut>> {
+  return apiPost<EnrollmentOut>(
+    `/api/v1/projects/${segment(slug)}/agents/${segment(agentName)}/rotate`,
+    { reason },
+  );
 }

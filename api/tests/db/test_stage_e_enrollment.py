@@ -45,6 +45,7 @@ from tests.db.stage_b_support import (
     make_user,
     queue_for,
 )
+from tests.mcp_agent_support import ENROLLMENT_CREDENTIALS
 
 SESSION_TTL = timedelta(hours=12)
 
@@ -62,6 +63,7 @@ def _mcp(engine: Engine, tmp_path: Path, source: Path, slugs: list[str], clock: 
 def _enroll(engine: Engine, project: dict[str, Any], user: dict[str, Any], now: datetime) -> str:
     with engine.begin() as conn:
         created = create_enrollment(conn, project_id=project["id"], user_id=user["id"], login=user["login"], now=now)
+    ENROLLMENT_CREDENTIALS[created.code] = created.session_credential
     return created.code
 
 
@@ -226,6 +228,7 @@ def test_t_e12_04_expired_enrollment_code_is_refused(app_engine: Engine, owner_e
             project_id=project["id"],
             agent_name="late-agent",
             enrollment_code=code,
+            credential=ENROLLMENT_CREDENTIALS[code],
             now=datetime.now(UTC),
             session_ttl=SESSION_TTL,
         )

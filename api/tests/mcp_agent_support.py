@@ -90,6 +90,11 @@ def with_agents(mcp: FastMCP, engine: Engine) -> FastMCP:
     return mcp
 
 
+# The session credential each enrollment code returned, keyed by code. Registration must present that credential
+# (0033), so a test that creates a code remembers its credential here, and the harness sends it with register_agent.
+ENROLLMENT_CREDENTIALS: dict[str, str] = {}
+
+
 def credential_for(mcp: Any, name: str, arguments: dict[str, Any], agent: str | None) -> str:
     """The session of the calling agent: `agent`, else the holder, else the agent that claimed this request."""
     request_id = arguments.get("request_id")
@@ -104,7 +109,7 @@ def credential_for(mcp: Any, name: str, arguments: dict[str, Any], agent: str | 
                 .where(requests.c.code == request_id)
             ).scalar_one_or_none()
     if name == "register_agent":
-        credential = new_credential()
+        credential = ENROLLMENT_CREDENTIALS.get(str(arguments.get("enrollment_code")), new_credential())
         mcp.test_pending = ((slug, agent_name), credential)
         return credential
     if slug is None:

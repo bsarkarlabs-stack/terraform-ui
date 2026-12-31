@@ -4,15 +4,16 @@
 // enrollment code. The code is shown once. The MCP address comes from this installation's settings, never from a
 // hardcoded value. The bearer token is never shown here: the admin keeps it in the installation's own .env.
 import { useState } from "react";
-import { createEnrollmentAction, setMcpAccessAction } from "@/app/agents/connect-actions";
+import { createEnrollmentAction, rotateAgentAction, setMcpAccessAction } from "@/app/agents/connect-actions";
 import type { McpAccessOut } from "@/lib/api/mcp-access";
 import { Notice, useSubmit } from "@/components/FormState";
+import { checkMcpUrl } from "@/lib/mcp-url";
 
 export function ConnectCursorPanel({ slug, initial, mcpUrl }: { slug: string; initial: McpAccessOut; mcpUrl: string }) {
   const [enabled, setEnabled] = useState(initial.enabled);
   const [agents] = useState(initial.agents);
   const [unused, setUnused] = useState(initial.unused_enrollment_codes);
-  const [code, setCode] = useState<{ value: string; expires: string } | null>(null);
+  const [code, setCode] = useState<{ value: string; credential: string; expires: string } | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const { pending, message, success, run } = useSubmit();
 
@@ -34,11 +35,23 @@ export function ConnectCursorPanel({ slug, initial, mcpUrl }: { slug: string; in
       async () => {
         const result = await createEnrollmentAction({ slug });
         if (!result.ok) return result;
-        setCode({ value: result.data.code, expires: result.data.expires_at });
+        setCode({ value: result.data.code, credential: result.data.session_credential, expires: result.data.expires_at });
         setUnused((count) => count + 1);
         return { ok: true };
       },
       "Enrollment code created. Copy it now: it is shown once.",
+    );
+  }
+
+  function rotate(agentName: string) {
+    void run(
+      async () => {
+        const result = await rotateAgentAction({ slug, agentName });
+        if (!result.ok) return result;
+        setCode({ value: result.data.code, credential: result.data.session_credential, expires: result.data.expires_at });
+        return { ok: true };
+      },
+      `${agentName} was rotated. Its old credential no longer works. Copy the new code and credential now: they are shown once.`,
     );
   }
 
@@ -51,14 +64,18 @@ export function ConnectCursorPanel({ slug, initial, mcpUrl }: { slug: string; in
     }
   }
 
+  const transport = checkMcpUrl(mcpUrl);
   const snippet = JSON.stringify(
     {
       mcpServers: {
         "sbe-infrastructure": {
           url: mcpUrl,
           headers: {
-            Authorization: "Bearer <token from this installation's .env>",
-            "x-sbe-agent-session": "<a random credential you create for this Cursor>",
+            // Environment references: the values live in your own environment, never in this snippet.
+            // SBE_MCP_TOKEN is this installation's token (from its .env). SBE_AGENT_SESSION is the session credential
+            // shown once above. Cursor's support for ${env:NAME} must be confirmed in your Cursor version.
+            Authorization: "Bearer ${env:SBE_MCP_TOKEN}",
+            "x-sbe-agent-session": "${env:SBE_AGENT_SESSION}",
           },
         },
       },
@@ -94,6 +111,11 @@ export function ConnectCursorPanel({ slug, initial, mcpUrl }: { slug: string; in
               <button type="button" onClick={() => copy("code", code.value)}>
                 Copy code
               </button>
+              <label htmlFor="cc-credential">Session credential (shown once, for the x-sbe-agent-session header)</label>
+              <input id="cc-credential" readOnly value={code.credential} onFocus={(e) => e.currentTarget.select()} />
+              <button type="button" onClick={() => copy("credential", code.credential)}>
+                Copy credential
+              </button>
               <p className="hint">Expires at {new Date(code.expires).toLocaleString()}.</p>
             </div>
           ) : null}
@@ -102,23 +124,39 @@ export function ConnectCursorPanel({ slug, initial, mcpUrl }: { slug: string; in
         <p className="hint">Turn on Cursor access before creating a code.</p>
       )}
 
-      <h3>Cursor MCP settings</h3>
-      <p className="hint">Format to confirm against your Cursor version. Address for this installation:</p>
-      <textarea aria-label="Cursor MCP settings" readOnly rows={10} value={snippet} onFocus={(e) => e.currentTarget.select()} />
-      <button type="button" onClick={() => copy("settings", snippet)}>
-        Copy settings
-      </button>
+      <h3>Step 2: Set up Cursor</h3>
+      {transport.ok ? (
+        <>
+          <p className="hint">
+        Set SBE_MCP_TOKEN and SBE_AGENT_SESSION in your environment, then paste this. Confirm the format against your
+        Cursor version. Address for this installation:
+      </p>
+          <textarea aria-label="Cursor MCP settings" readOnly rows={10} value={snippet} onFocus={(e) => e.currentTarget.select()} />
+          <button type="button" onClick={() => copy("settings", snippet)}>
+            Copy settings
+          </button>
+        </>
+      ) : (
+        <p className="alert warn" role="alert">
+          {transport.reason} The settings are not shown until the address is safe.
+        </p>
+      )}
       {copied ? <p className="hint">{copied}</p> : null}
 
-      <h3>Registered agents</h3>
+      <h3>Step 3: Check the connection</h3>
       {agents.length === 0 ? (
-        <p className="hint">No Cursor agent has registered for this project yet.</p>
+        <p className="hint">No Cursor agent has registered for this project yet. Start Cursor, then reload this page.</p>
       ) : (
         <ul>
           {agents.map((agent) => (
             <li key={`${agent.agent_name}-${agent.expires_at}`}>
               {agent.agent_name}: {agent.revoked_at ? "revoked" : agent.status}, last seen{" "}
-              {new Date(agent.last_heartbeat_at).toLocaleString()}
+              {new Date(agent.last_heartbeat_at).toLocaleString()}{" "}
+              {agent.revoked_at ? null : (
+                <button type="button" onClick={() => rotate(agent.agent_name)} disabled={pending}>
+                  Rotate {agent.agent_name}
+                </button>
+              )}
             </li>
           ))}
         </ul>

@@ -321,6 +321,8 @@ agent_enrollments = Table(
         nullable=False,
     ),
     Column("code_digest", _str(64), nullable=False, unique=True),
+    # 0033: the session credential the platform created with the code (SHA-256 only). Codes made before 0033 have none.
+    Column("credential_digest", _str(64), nullable=True),
     Column(
         "created_by_user_id",
         Uuid,
@@ -337,6 +339,10 @@ agent_enrollments = Table(
         name="fk_agent_enrollments_session_project",
     ),
     CheckConstraint("char_length(code_digest) = 64", name="ck_agent_enrollments_digest_len"),
+    CheckConstraint(
+        "credential_digest IS NULL OR char_length(credential_digest) = 64",
+        name="ck_agent_enrollments_credential_len",
+    ),
     CheckConstraint("(used_at IS NULL) = (used_by_agent_session_id IS NULL)", name="ck_agent_enrollments_used_pair"),
     Index("ix_agent_enrollments_project", "project_id", "created_at"),
 )

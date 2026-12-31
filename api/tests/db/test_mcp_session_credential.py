@@ -15,7 +15,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from sqlalchemy import Engine, insert, select, update
 
 from app.config import AppSettings
-from app.db.schema import agent_sessions, audit_events, platform_events, requests, stacks
+from app.db.schema import agent_sessions, audit_events, platform_events, projects, requests, stacks
 from app.domain.agent_source import SIMULATED_SOURCE, SOURCE_HEADER
 from app.domain.leases import digest
 from app.main import create_app
@@ -153,6 +153,12 @@ def _state(engine: Engine, code: str) -> str:
         return str(conn.execute(select(requests.c.state).where(requests.c.code == code)).scalar_one())
 
 
+
+def _enable_mcp(engine: Engine, project: dict[str, Any]) -> None:
+    """Turn on the project's MCP switch, as a project admin would (migration 0031, default off)."""
+    with engine.begin() as conn:
+        conn.execute(update(projects).where(projects.c.id == project["id"]).values(mcp_enabled=True))
+
 def test_every_mutation_is_refused_without_a_valid_session(app_engine: Engine, tmp_path: Path) -> None:
     project = make_project(app_engine)
     other = make_project(app_engine)
@@ -256,16 +262,17 @@ def test_a_session_is_checked_again_on_the_next_call(app_engine: Engine, tmp_pat
 
 def test_t_e02_dashboard_to_cursor_and_cursor_to_dashboard(app_engine: Engine, tmp_path: Path) -> None:
     project = make_project(app_engine)
+    _enable_mcp(app_engine, project)  # the MCP switch is off by default; these tests need it on
     admin = make_user(app_engine, project, "admin")
     target = make_target(app_engine, project)
     with app_engine.begin() as conn:  # no repository connection: the local SBE_SOURCE_REPO is its source
         conn.execute(insert(stacks).values(project_id=project["id"], target_id=target["id"], source_dir="stack"))
     api = f"/api/v1/projects/{project['slug']}"
-    credential = new_credential()
     with _client(app_engine, tmp_path, [project["slug"]], admin["login"]) as client:
-        # Enrollment from the dashboard API, registration from the client with its own credential.
+        # Enrollment from the dashboard API. Registration presents the session credential that came with the code.
         enrollment = client.post(f"{api}/agent-enrollments")
         assert enrollment.status_code == 201, enrollment.text
+        credential = enrollment.json()["session_credential"]
         is_error, text = _call(
             client,
             credential,

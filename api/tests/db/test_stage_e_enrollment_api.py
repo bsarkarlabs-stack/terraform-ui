@@ -13,10 +13,10 @@ from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, select, text
+from sqlalchemy import Engine, select, text, update
 
 from app.config import AppSettings
-from app.db.schema import agent_enrollments, agent_sessions, audit_events
+from app.db.schema import agent_enrollments, agent_sessions, audit_events, projects
 from app.main import create_app
 from app.settings import McpSettings
 from tests.db.stage_b_support import make_project, make_user
@@ -62,10 +62,17 @@ def _session(engine: Engine, project_id: Any, name: str) -> uuid.UUID:
     return uuid.UUID(str(session_id))
 
 
+
+def _enable_mcp(engine: Engine, project: dict[str, Any]) -> None:
+    """Turn on the project's MCP switch, as a project admin would (migration 0031, default off)."""
+    with engine.begin() as conn:
+        conn.execute(update(projects).where(projects.c.id == project["id"]).values(mcp_enabled=True))
+
 def test_t_e12_01_admin_creates_a_single_code_shown_once_and_stored_as_digest(
     app_engine: Engine, tmp_path: Path
 ) -> None:
     project = make_project(app_engine)
+    _enable_mcp(app_engine, project)  # the MCP switch is off by default; these tests need it on
     admin = make_user(app_engine, project, "admin")
     client = _client(tmp_path, app_engine, admin["login"])
 

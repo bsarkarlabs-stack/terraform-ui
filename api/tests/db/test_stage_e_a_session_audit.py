@@ -38,6 +38,7 @@ from tests.db.stage_b_support import (
     make_user,
     queue_for,
 )
+from tests.mcp_agent_support import ENROLLMENT_CREDENTIALS
 
 
 def _mcp(engine: Engine, tmp_path: Path, slugs: list[str]) -> FastMCP:
@@ -51,6 +52,7 @@ def _enrollment_code(engine: Engine, project: dict[str, Any], user: dict[str, An
         code = create_enrollment(
             conn, project_id=project["id"], user_id=user["id"], login=user["login"], now=datetime.now(UTC)
         )
+    ENROLLMENT_CREDENTIALS[code.code] = code.session_credential
     return code.code
 
 

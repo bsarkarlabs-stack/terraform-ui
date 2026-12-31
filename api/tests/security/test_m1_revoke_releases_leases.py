@@ -45,6 +45,7 @@ from tests.db.stage_b_support import (
     make_user,
     queue_for,
 )
+from tests.mcp_agent_support import ENROLLMENT_CREDENTIALS
 
 NEEDS_POSTGRES = "needs PostgreSQL (owner run)"
 REFUSAL = "No active lease|Lease has expired|revoked"
@@ -96,6 +97,7 @@ def _scenario(engine: Engine, tmp_path: Path, source: Path) -> Scenario:
         enrollment = create_enrollment(
             conn, project_id=project["id"], user_id=admin["id"], login=admin["login"], now=clock.now
         )
+    ENROLLMENT_CREDENTIALS[enrollment.code] = enrollment.session_credential
     registered: dict[str, Any] = call_tool(
         mcp,
         "register_agent",

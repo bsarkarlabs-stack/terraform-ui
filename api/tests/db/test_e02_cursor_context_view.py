@@ -9,16 +9,16 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, insert
+from sqlalchemy import Engine, insert, update
 
 from app.config import AppSettings
-from app.db.schema import stacks
+from app.db.schema import projects, stacks
 from app.main import create_app
 from app.routers.mcp_context_api import router as cursor_context_router
-from app.services.agent_session_auth import new_credential
 from app.settings import McpSettings
 from tests.db.helpers import uid
 from tests.db.stage_b_support import (
@@ -59,18 +59,25 @@ def _client(engine: Engine, tmp_path: Path, slug: str, login: str) -> TestClient
     return TestClient(app, base_url="http://127.0.0.1:8000")
 
 
+
+def _enable_mcp(engine: Engine, project: dict[str, Any]) -> None:
+    """Turn on the project's MCP switch, as a project admin would (migration 0031, default off)."""
+    with engine.begin() as conn:
+        conn.execute(update(projects).where(projects.c.id == project["id"]).values(mcp_enabled=True))
+
 def test_e02_dashboard_shows_the_cursor_side_of_a_request_and_matches_mcp(app_engine: Engine, tmp_path: Path) -> None:
     project = make_project(app_engine)
+    _enable_mcp(app_engine, project)  # the MCP switch is off by default; these tests need it on
     admin = make_user(app_engine, project, "admin")
     outsider = make_user(app_engine, None, None)  # not a member of the project
     target = make_target(app_engine, project)
     with app_engine.begin() as conn:  # no repository connection: the local source is the stack source
         conn.execute(insert(stacks).values(project_id=project["id"], target_id=target["id"], source_dir="stack"))
     api = f"/api/v1/projects/{project['slug']}"
-    credential = new_credential()
     with _client(app_engine, tmp_path, project["slug"], admin["login"]) as client:
         enrollment = client.post(f"{api}/agent-enrollments")
         assert enrollment.status_code == 201, enrollment.text
+        credential = enrollment.json()["session_credential"]
         is_error, text = _call(
             client,
             credential,

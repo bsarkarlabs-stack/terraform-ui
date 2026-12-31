@@ -355,6 +355,7 @@ def build_mcp(
                     project_id=project_id,
                     agent_name=agent_name,
                     enrollment_code=enrollment_code,
+                    credential=credential,
                     now=datetime.now(UTC),
                     session_ttl=session_ttl,
                 )
