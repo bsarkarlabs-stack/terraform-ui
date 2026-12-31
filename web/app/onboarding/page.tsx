@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Streamed } from "@/components/Streamed";
 import { ForbiddenState, UnknownOrForbidden } from "@/components/ApiStates";
 import { MemberAddForm } from "@/components/ManageForms";
-import { OnboardingDraftForm } from "@/components/OnboardingDraftForm";
+import { OnboardingDraftEditor } from "@/components/onboarding-draft-editor";
 import { OnboardingProgress, PendingIntegrations } from "@/components/OnboardingSteps";
 import { ProjectCreateForm } from "@/components/ProjectForms";
 import { Alert, EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
@@ -92,7 +92,7 @@ async function DraftSection({ slug, role }: { slug: string; role: string }) {
     return <ErrorState title="The onboarding draft could not be loaded. Try again in a moment." />;
   }
   return (
-    <OnboardingDraftForm
+    <OnboardingDraftEditor
       slug={slug}
       canEdit={canEditOnboardingDraft(role)}
       initial={{ name: draft.data.name, description: draft.data.description, version: draft.data.version }}

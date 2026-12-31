@@ -1,19 +1,31 @@
 "use server";
 
-// Onboarding draft save and cancel (K01). The API decides the role and the version conflict.
+// Onboarding draft save, cancel and reload (K01, K05). The API decides the role and the version conflict.
 import {
   DRAFT_CONFLICT,
   DRAFT_FORBIDDEN,
   validateOnboardingDraft,
 } from "../../lib/onboarding";
-import { fail } from "../../lib/actions/result";
-import { cancelOnboardingDraft, saveOnboardingDraft, type OnboardingDraftOut } from "./draft-api";
+import { DRAFT_UNAVAILABLE } from "../../lib/onboarding-draft-state";
+import { fail, SIGN_IN_TEXT } from "../../lib/actions/result";
+import {
+  cancelOnboardingDraft,
+  getOnboardingDraft,
+  saveOnboardingDraft,
+  type OnboardingDraftOut,
+} from "./draft-api";
 
 export type DraftSaveResult =
   | { ok: true; draft: OnboardingDraftOut }
   | { ok: false; message: string; fields: Record<string, string> };
 
 export type DraftCancelResult = { ok: true } | { ok: false; message: string; fields: Record<string, string> };
+
+// access "forbidden" means the caller can no longer read the draft (role or membership removed). "unavailable" means
+// the connection is down, so the editor keeps the unsaved input and offers a retry.
+export type DraftReloadResult =
+  | { ok: true; draft: OnboardingDraftOut }
+  | { ok: false; access: "forbidden" | "unavailable" | "other"; message: string };
 
 export async function saveOnboardingDraftAction(input: {
   slug: string;
@@ -33,7 +45,7 @@ export async function saveOnboardingDraftAction(input: {
     if (saved.kind === "not_found") return fail("This project is not available to you.");
     if (saved.kind === "conflict") return fail(DRAFT_CONFLICT);
     if (saved.kind === "invalid") return fail("The platform did not accept these values.", saved.fields ?? {});
-    return fail("The draft could not be saved. Try again in a moment.");
+    return fail(DRAFT_UNAVAILABLE);
   }
   return { ok: true, draft: saved.data };
 }
@@ -47,4 +59,14 @@ export async function cancelOnboardingDraftAction(input: { slug: string }): Prom
     return fail("The draft could not be cancelled. Try again in a moment.");
   }
   return { ok: true };
+}
+
+export async function reloadOnboardingDraftAction(input: { slug: string }): Promise<DraftReloadResult> {
+  const loaded = await getOnboardingDraft(input.slug);
+  if (loaded.ok) return { ok: true, draft: loaded.data };
+  if (loaded.kind === "forbidden") return { ok: false, access: "forbidden", message: DRAFT_FORBIDDEN };
+  if (loaded.kind === "not_found") return { ok: false, access: "forbidden", message: "This project is not available to you." };
+  if (loaded.kind === "unauthorized") return { ok: false, access: "other", message: SIGN_IN_TEXT };
+  if (loaded.kind === "unavailable") return { ok: false, access: "unavailable", message: DRAFT_UNAVAILABLE };
+  return { ok: false, access: "other", message: "The draft could not be loaded. Try again in a moment." };
 }
