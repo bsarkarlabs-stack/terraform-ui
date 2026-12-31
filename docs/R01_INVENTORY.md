@@ -1,19 +1,21 @@
 # R01 inventory (Laptop 1 platform checkout)
 
-Recorded 2026-12-31T10:41:35Z by the PM from git facts only, after `git fetch origin dev`. Re-review revisions: first FAIL (Naina, stale HEAD and tree counts), second FAIL on e8f8332 (Naina: stale HEAD and ahead count, ownership claim, missing sections). This revision fixes all ten listed gaps. Independent re-review by Naina is pending on the commit that adds this file.
+Recorded 2026-12-31T10:42:49Z by the PM from git facts only, after `git fetch origin dev`. Review history: first FAIL (stale HEAD and tree counts); second FAIL on e8f8332 (stale HEAD and ahead count, ownership claim, missing sections); third FAIL on cd52ea1 (a path-prefix parse error that dropped `api/app/domain/secret_check.py` from the Modified list, and a missing register reference). This revision fixes those. Independent re-review by Naina is pending on the commit that adds this file.
 
 ## Revision note
 
-This file is committed in the commit after `e8f8332`. Every fact below is the state at the recording time above, not after the commit. The commit that adds this file is recorded in the register, not here.
+This file is committed in the commit after `0c4c99e`. Every fact below is the state at the recording time above, not after the commit. Earlier recording times (10:38:20Z and 10:38:45Z in earlier revisions) are superseded by 2026-12-31T10:42:49Z; they came from earlier generation runs and a hand-typed line. The commit that adds this file is recorded in the R01 register row.
 
 ## Repository facts
 
 - Branch: `dev`
-- HEAD at recording: `e8f8332ab21544072fee9374e0d93a1b4857acee` (`e8f8332 2026-12-31 16:09:03 +0530 docs: rewrite R01 inventory from fresh git facts; withdraw unsupported VERIFIED claims`)
+- HEAD at recording: `0c4c99e80a13a0f5021938ebb3419e191135d8b2` (`0c4c99e 2026-12-31 16:11:51 +0530 docs: mark the two historical origin/dev lines in LEDGER_CF as historical`)
 - Base commit before this inventory series: `dfbd0f1` (`dfbd0f1 2026-12-31 15:54:39 +0530 docs: record B01 QA PASS on 2aafd15 (VERIFIED withheld)`)
 - origin/dev (after fetch): `3b500855e7bec7251a9aaf671dcbaea7ed2639d9`
-- Local dev vs origin/dev: 12 commit(s) ahead, 0 behind. Ahead list (oldest last):
+- Local dev vs origin/dev: 14 commit(s) ahead, 0 behind. Ahead list (oldest last):
 ```
+0c4c99e docs: mark the two historical origin/dev lines in LEDGER_CF as historical
+cd52ea1 docs: R01 inventory revision 3 with revision note, ancestry exits, sections and historical origin lines
 e8f8332 docs: rewrite R01 inventory from fresh git facts; withdraw unsupported VERIFIED claims
 dfbd0f1 docs: record B01 QA PASS on 2aafd15 (VERIFIED withheld)
 b0d2dc9 docs: R01 inventory of the Laptop 1 checkout (pending Naina QA)
@@ -31,14 +33,14 @@ d309016 fix(K04): remove duplicated project_activation_api import and include in
 - Remote: `origin	https://github.com/bsarkarlabs-stack/terraform-ui.git (fetch)` (fetch and push). Remote identity: `bsarkarlabs-stack/terraform-ui`, as named in OWNER_AUTHORITY.md.
 - Ancestry checks, run at recording:
   - `git merge-base --is-ancestor 3a7e01f HEAD` exit 0. Yes: 3a7e01f is an ancestor of HEAD.
-  - `git merge-base --is-ancestor eef5a5b origin/dev` exit 0. Yes: eef5a5b is an ancestor of origin/dev. The register and ledger's older "current origin/dev is eef5a5b" lines are historical; see Register note below.
+  - `git merge-base --is-ancestor eef5a5b origin/dev` exit 0. Yes: eef5a5b is an ancestor of origin/dev. The older "current origin/dev is eef5a5b" lines in the register and ledger are historical.
 - core.autocrlf: `true`. Working copy CRLF, repo blobs LF.
 - Tags: 0. Stash entries: 0. Staged files: 0.
 
 ## Local branches (name, short SHA, upstream, subject)
 
 ```
-dev e8f8332 origin/dev docs: rewrite R01 inventory from fresh git facts; withdraw unsupported VERIFIED claims
+dev 0c4c99e origin/dev docs: mark the two historical origin/dev lines in LEDGER_CF as historical
 main 89c2552 origin/main docs: record 14:40 QA result and held push
 parallel-development ea595a7  docs(K02): record the pushed stack-dependency commit SHA
 staging 9d6be53  feat: GitHub and Bitbucket source adapters, tested on local repositories (N04)
@@ -49,7 +51,7 @@ wip/cf-handover-20261230 828cebd  WIP: C-F handover snapshot, NOT accepted, NOT 
 ## Worktrees
 
 ```
-D:/github-bhupendralabs-slack/terraform-ui    e8f8332 [dev]
+D:/github-bhupendralabs-slack/terraform-ui    0c4c99e [dev]
 D:/github-bhupendralabs-slack/terraform-ui-l2 ea595a7 [parallel-development]
 ```
 
@@ -59,11 +61,12 @@ Laptop 2 worktree (`terraform-ui-l2`, `parallel-development`), read at recording
 
 - Modified tracked files: 55
 - Untracked files: 21
+- Counts cross-checked against `git status --porcelain` line count (76 lines = modified + untracked).
 - Ownership: TASK_REGISTER.md has no per-path owner table. Its writer column is per task, and it does not list most of these paths. No path below is assigned to an owner by this inventory. Owner assignment is R02, not done here.
 
 ### Modified (tracked)
 ```
-pi/app/domain/secret_check.py
+api/app/domain/secret_check.py
 api/app/guardrails.py
 api/app/main.py
 api/app/ops/managed_db.py
@@ -149,7 +152,7 @@ web/tc3-timing.mjs
 - Remote-side state on GitHub: the remote tip is the fetched value only. No GitHub-side check was made.
 - Git history older than what the reflog keeps: only reflog-based history was read.
 - Laptop 2 contents: only the worktree status count above, no file-level review.
-- Whether `docs/R01_INVENTORY.md` itself appears as modified in the list above: it is written by this run, so it may be counted as modified.
+- `docs/R01_INVENTORY.md` itself: it is written by this run and is not in the lists above, because it is untracked or modified only after this count. It is added by the next commit.
 
 ## Not checked
 
