@@ -16,3 +16,10 @@ Only the integrator edits `api/app/main.py`.
 | P7 | Validation UI; simulated plan/approval/apply | F06, G01-G04 | dev-patel | services/runs.py, routers/runs_api.py, web requests and deployments | after P2, P5 |
 | P8 | Connection test, activation, disconnect | K03-K05 | sana-khan | routers/project_admin_api.py, web onboarding, ManageForms | queued |
 | P10 | GitHub and Bitbucket source adapters on local Git (N04) | N04 | kabir-joshi (verifier aman-singh) | new adapter module under api/app/integrations | queued after N03 |
+
+## Deferred product decisions (last)
+
+| # | Item | Owner of the decision | State |
+|---|---|---|---|
+| B-A01-1 | The `/settings` route (owner placeholder page, marked Mock data) has no sidebar link. It stays a route only, behind no visible nav item, until the flag decision in D-035 is made. Re-link only with a flag. | Product (PM) | open, not closed |
+| B-A01-2 | `shortTime()` in web/lib/inventory-view.ts drops the timezone of stored times on request pages. D04 inventory uses a UTC label (`utcTime`); request pages still need the same decision. | PM with Neha Verma | open, not closed |

@@ -53,11 +53,19 @@ describe("Nav agent link (E.20 agent views)", () => {
   });
 });
 
-describe("Nav owner settings (A01)", () => {
-  it("lists Owner settings in the Admin section, linked to /settings", () => {
+describe("Nav admin section (A01)", () => {
+  it("does not list the placeholder Owner settings page, which stays behind the feature flag (D-035)", () => {
     const html = render("/", "alpha");
-    expect(html.indexOf("Admin")).toBeGreaterThan(-1);
-    expect(html.indexOf("Admin")).toBeLessThan(html.indexOf("Owner settings"));
-    expect(html).toMatch(/href="\/settings"[^>]*>Owner settings</);
+    expect(html).not.toContain("Owner settings");
+    expect(html).not.toContain('href="/settings"');
+  });
+
+  it("keeps the Admin section with its own items, in order", () => {
+    const html = render("/", "alpha");
+    const labels = ["Project settings", "Integrations", "Secrets", "Users and roles", "Audit log"];
+    const positions = labels.map((label) => html.indexOf(`>${label}</a>`));
+    expect(html).toMatch(/>Admin</);
+    expect(positions.every((position) => position > -1)).toBe(true);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
   });
 });
