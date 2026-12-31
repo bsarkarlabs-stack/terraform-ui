@@ -3,7 +3,13 @@
 // Submits a create request to the platform API (C4-1, C4-2). Server-only: the browser sends the form values here,
 // and this action checks them against the catalog form before the API is called.
 import { createRequest } from "@/lib/api/requests";
-import { ITEM_NOT_AVAILABLE, changeFields, createRequestBody, itemRefusalMessage } from "@/lib/change-payload";
+import {
+  ITEM_NOT_AVAILABLE,
+  changeFields,
+  createRequestBody,
+  itemRefusalMessage,
+  stackConflictMessage,
+} from "@/lib/change-payload";
 import { MODIFY_NEEDS_ITEM_MESSAGE, referenceMatches } from "@/lib/change-reference";
 import { fetchResourceForm } from "@/lib/catalog-api";
 import { summaryError } from "@/lib/network-submit";
@@ -108,6 +114,9 @@ export async function submitChange(input: ChangeInput): Promise<ChangeResult> {
     // The API's own reason comes first (C01). The item and fallback texts apply when it gave none.
     const refused = refusalFor(created);
     if (refused) return fail(refused.message, refused.fields);
+    // One open request per stack: the API names it. This is not a refused item, so no field is marked.
+    const stackOpen = stackConflictMessage(created);
+    if (stackOpen) return fail(stackOpen);
     // A refusal of the chosen item is shown as fixed text. Only the API's known refusal texts are shown verbatim.
     const itemMessage = existingItemId !== null ? itemRefusalMessage(created) : null;
     if (itemMessage) return fail(itemMessage, { existing_item_id: itemMessage });

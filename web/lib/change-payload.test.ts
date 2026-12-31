@@ -10,6 +10,7 @@ import {
   changeFields,
   createRequestBody,
   itemRefusalMessage,
+  stackConflictMessage,
   type ChangeDraft,
 } from "./change-payload";
 
@@ -189,5 +190,19 @@ describe("refused modify item shows the API's 404 and 409 text (DEF-R1)", () => 
     const raw = "role arn:aws:iam::123456789012:role/internal failed";
     expect(shownFor(404, raw)).not.toContain("arn:aws");
     expect(shownFor(409, raw)).not.toContain("arn:aws");
+  });
+});
+
+describe("stackConflictMessage (one open request per stack)", () => {
+  it("names the open request for the stack conflict 409", () => {
+    const failure = failureFor(409, { detail: "stack already has open request req-fbc181ae" });
+    expect(stackConflictMessage(failure)).toContain("req-fbc181ae");
+  });
+
+  it("is null for any other failure, so the item and copy paths keep their own text", () => {
+    expect(stackConflictMessage(failureFor(409, { detail: "an identical request is already open for this target" }))).toBeNull();
+    expect(stackConflictMessage(failureFor(409, { detail: "stack already has open request req-fbc181ae extra" }))).toBeNull();
+    expect(stackConflictMessage(failureFor(400, { detail: "stack already has open request req-fbc181ae" }))).toBeNull();
+    expect(stackConflictMessage(failureFor(409, null))).toBeNull();
   });
 });

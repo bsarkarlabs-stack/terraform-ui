@@ -193,6 +193,19 @@ describe("submitChange refusals (C01)", () => {
     expect(result).toMatchObject({ ok: false, message: detail, fields: { resource_reference: detail } });
   });
 
+  it("says which open request holds the stack, and marks no inventory field", async () => {
+    answer(409, { detail: "stack already has open request req-fbc181ae" });
+    const result = await submitChange({
+      ...input,
+      operation: "modify",
+      existingItemId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+      resourceReference: "aws_instance.web",
+    });
+    expect(result.ok).toBe(false);
+    expect(result.ok === false && result.message).toContain("req-fbc181ae");
+    expect(result.ok === false && result.fields).toEqual({});
+  });
+
   it("shows a stale inventory source on a modify", async () => {
     const detail = "the latest source read no longer saw this resource; refresh discovery";
     answer(409, { detail });

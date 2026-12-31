@@ -116,3 +116,14 @@ export function itemRefusalMessage(failure: {
   if (failure.kind === "invalid" && !failure.fields) return ITEM_REFUSED;
   return null;
 }
+
+// The API keeps one open request per stack (api/app/services/stack_conflict.py). Its 409 names the open request, so the
+// form says which request holds the stack. It is not a refused item, so no inventory field is marked.
+const STACK_OPEN_DETAIL = /^stack already has open request (req-[A-Za-z0-9-]{1,64})$/;
+
+export function stackConflictMessage(failure: { kind: string; detail?: string }): string | null {
+  if (failure.kind !== "conflict" || failure.detail === undefined) return null;
+  const match = STACK_OPEN_DETAIL.exec(failure.detail);
+  if (!match) return null;
+  return `This stack already has an open change request (${match[1]}). Finish or reject it before you send another change to this stack.`;
+}
