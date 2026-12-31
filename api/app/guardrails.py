@@ -9,28 +9,59 @@ import re
 import tokenize
 from pathlib import Path
 
+# Generated or working folders that are skipped wherever they appear: dependencies, VCS and caches.
 _SKIP_DIRS = {
     "node_modules",
     ".venv",
     ".git",
-    ".claude",
     "__pycache__",
     ".next",
+}
+# Folders skipped only at the repository root. A nested folder with one of these names is scanned, so a planted
+# file in api/docs/ or api/work/ is still found.
+_ROOT_ONLY_SKIP_DIRS = {
+    ".claude",
+    "docs",
     "work",
     "work-e2e",
-    "docs",
-    "provider_schema",
 }
+# Generated third-party data, excluded by its exact repository-relative file path. It is one provider schema JSON whose
+# AWS service descriptions (MSK, OpenSearch) would match the rules. Only this file is excluded. Its folder is still
+# walked, so any new file added beside it is scanned.
+_SKIP_RELATIVE_FILES = {"api/app/registry/provider_schema/aws-5.100.0.json"}
 _SKIP_FILES = {"guardrails.py", "test_stage_i_guardrail.py"}
-_SCAN_SUFFIXES = {".py", ".ts", ".tsx", ".js", ".json", ".yml", ".yaml", ".toml", ".txt"}
+_SCAN_SUFFIXES = {".py", ".ts", ".tsx", ".js", ".json", ".yml", ".yaml", ".toml", ".txt", ".lock"}
 _JS_SUFFIXES = {".ts", ".tsx", ".js"}
 _HASH_COMMENT_SUFFIXES = {".yml", ".yaml", ".toml"}
 
+# Dockerfile, Dockerfile.test, Dockerfile.prod and *.dockerfile are scanned by name, whatever the suffix.
+_DOCKERFILE_NAME = re.compile(r"^dockerfile(\..*)?$|\.dockerfile$", re.I)
+
 _RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("message-queue", re.compile(r"\b(rabbitmq|kafka|amazon.?sqs|celery)\b", re.I)),
-    ("cache", re.compile(r"\b(redis|memcached|elasticache)\b", re.I)),
-    ("search", re.compile(r"\b(elasticsearch|opensearch|algolia|meilisearch)\b", re.I)),
-    ("second-ai-provider", re.compile(r"\b(openai|anthropic|gemini|cohere)\b", re.I)),
+    (
+        "message-queue",
+        re.compile(
+            r"\b(rabbitmq|kafka|amazon.?sqs|celery|activemq|kombu|(?:google|gcp|cloud)[ ._-]?pubsub|pika"
+            r"|apache[ ._-]?pulsar|pulsar[ ._-]client)\b",
+            re.I,
+        ),
+    ),
+    (
+        "cache",
+        re.compile(r"\b(redis|memcached|memcache|elasticache|ioredis|valkey|keydb|hazelcast)\b", re.I),
+    ),
+    (
+        "search",
+        re.compile(r"\b(elasticsearch|opensearch|algolia|meilisearch|typesense|solr)\b", re.I),
+    ),
+    (
+        "second-ai-provider",
+        re.compile(
+            r"\b(openai|anthropic|gemini|cohere|mistral|groq|ollama|cerebras|deepseek"
+            r"|(?:amazon|aws)[ ._-]?bedrock|bedrock[-_.](?:runtime|agent))\b",
+            re.I,
+        ),
+    ),
 )
 
 
@@ -157,8 +188,23 @@ def _strip_hash_comments(text: str) -> str:
     return "\n".join(_strip_hash_comment_line(line) for line in text.splitlines())
 
 
+def _strip_full_line_hash_comments(text: str) -> str:
+    # A Dockerfile comment is a line that starts with "#". A "#" later on a line is not a comment, so it is kept.
+    return "\n".join("" if line.lstrip().startswith("#") else line for line in text.splitlines())
+
+
+def _is_dockerfile(name: str) -> bool:
+    return _DOCKERFILE_NAME.search(name) is not None
+
+
+def _is_scanned(path: Path) -> bool:
+    return path.suffix.lower() in _SCAN_SUFFIXES or _is_dockerfile(path.name)
+
+
 def _code_text(path: Path, text: str) -> str:
     suffix = path.suffix.lower()
+    if _is_dockerfile(path.name):
+        return _strip_full_line_hash_comments(text)
     if suffix == ".py":
         return _strip_python_comments_and_docstrings(text)
     if suffix in _JS_SUFFIXES:
@@ -173,12 +219,16 @@ def forbidden_components(*, repo_root: Path | str) -> list[str]:
     root = Path(repo_root)
     found: set[str] = set()
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [name for name in dirnames if name not in _SKIP_DIRS]
+        at_root = Path(dirpath) == root
+        skip = (_SKIP_DIRS | _ROOT_ONLY_SKIP_DIRS) if at_root else _SKIP_DIRS
+        dirnames[:] = [name for name in dirnames if name not in skip]
         for filename in filenames:
             if filename in _SKIP_FILES:
                 continue
             path = Path(dirpath, filename)
-            if path.suffix.lower() not in _SCAN_SUFFIXES:
+            if path.relative_to(root).as_posix() in _SKIP_RELATIVE_FILES:
+                continue
+            if not _is_scanned(path):
                 continue
             try:
                 text = _code_text(path, path.read_text(encoding="utf-8"))
