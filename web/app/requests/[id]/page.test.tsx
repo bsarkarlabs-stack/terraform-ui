@@ -35,6 +35,12 @@ vi.mock("@/lib/validation-report", async () => await import("../../../lib/valida
 vi.mock("@/components/ValidationProgress", () => ({
   ValidationProgress: ({ source }: { source: { kind: string } }) => <p>validation:{source.kind}</p>,
 }));
+// The feedback panel is replaced here; its own rules are tested in components/validation-feedback.test.tsx.
+vi.mock("@/components/validation-feedback", () => ({
+  ValidationFeedback: ({ feedback }: { feedback: { status: string } | null }) => (
+    <p>feedback:{feedback === null ? "none" : feedback.status}</p>
+  ),
+}));
 const reportState: { result: Record<string, unknown> } = { result: { ok: false, kind: "unavailable" } };
 vi.mock("@/lib/api/validation", () => ({ getValidationReport: async () => reportState.result }));
 
@@ -178,5 +184,25 @@ describe("request detail validation panel (F06)", () => {
     const html = await render(null);
     reportState.result = { ok: false, kind: "unavailable" };
     expect(html).toContain("validation:empty");
+  });
+
+  it("passes the correction feedback of the report to the feedback panel, and none when the report fails", async () => {
+    reportState.result = {
+      ok: true,
+      data: {
+        code: "req-0303",
+        latest_revision: 2,
+        max_attempts: 3,
+        failed_attempts: 1,
+        runs: [],
+        commit: null,
+        feedback: { status: "failed" },
+      },
+    };
+    const withFeedback = await render(null);
+    reportState.result = { ok: false, kind: "unavailable" };
+    const withoutReport = await render(null);
+    expect(withFeedback).toContain("feedback:failed");
+    expect(withoutReport).toContain("feedback:none");
   });
 });

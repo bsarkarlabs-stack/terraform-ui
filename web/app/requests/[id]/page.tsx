@@ -5,6 +5,7 @@ import { AgentLeaseHolder } from "@/components/agent-lease-holder";
 import { RequestSubnav } from "@/components/RequestSubnav";
 import { StateBadge } from "@/components/StateBadge";
 import { DefinitionList, EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
+import { ValidationFeedback } from "@/components/validation-feedback";
 import { ValidationProgress } from "@/components/ValidationProgress";
 import { listAgents } from "@/lib/api/audit-and-connections";
 import { getRequest } from "@/lib/api/requests";
@@ -122,6 +123,7 @@ export default async function RequestDetailPage({ params, searchParams }: { para
       </p>
 
       <ValidationProgress source={report.ok ? validationSource(report.data) : { kind: "error" }} />
+      <ValidationFeedback feedback={report.ok ? (report.data.feedback ?? null) : null} />
 
       <h2>Plan</h2>
       <EmptyState title="No plan yet">A plan arrives in Stage G, after the GitHub plan step.</EmptyState>
