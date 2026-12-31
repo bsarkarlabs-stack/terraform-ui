@@ -339,6 +339,37 @@ class Workspaces:
             self._save_binding(request_id, {**bound, "diff_ref": f"{DIFFS_FOLDER}/{name}", "diff_sha256": digest})
         return f"{DIFFS_FOLDER}/{name}"
 
+    def verified_diff(self, request_id: str, expected_sha256: str) -> str:
+        """The stored patch of this claim, read only when it is the one bound at submit (E03).
+
+        Refused: no binding or no bound diff, a diff reference that is not `_diffs/<request>[-digest].patch`, a link,
+        a missing file, or a digest that differs from the binding or from expected_sha256. Reads and never writes.
+        The bytes are returned exactly as stored, so a caller validates the text that was hashed.
+        """
+        data = self.binding(request_id)
+        if data is None:
+            raise WorkspaceError("Workspace has no binding. Claim the request again.")
+        reference, digest = data.get("diff_ref"), data.get("diff_sha256")
+        if not reference or not digest:
+            raise WorkspaceError("No diff is bound to this request.")
+        if digest != expected_sha256:
+            raise WorkspaceError("The bound diff does not match the submitted revision. Nothing was read.")
+        prefix = f"{DIFFS_FOLDER}/"
+        name = reference[len(prefix) :] if reference.startswith(prefix) else ""
+        own_name = rf"{re.escape(_check_id(request_id))}(?:-[0-9a-f]{{16}})?\.patch"
+        if not re.fullmatch(own_name, name):
+            raise WorkspaceError("The bound diff reference is not a stored diff of this request. Nothing was read.")
+        folder = self._root / DIFFS_FOLDER
+        file = folder / name
+        if folder.is_symlink() or file.is_symlink() or not file.is_file():
+            raise WorkspaceError("The bound diff is missing or is a link. Nothing was read.")
+        if file.resolve().parent != folder.resolve():
+            raise WorkspaceError("The bound diff is outside the diff folder. Nothing was read.")
+        content = file.read_bytes()
+        if hashlib.sha256(content).hexdigest() != digest:
+            raise WorkspaceError("The stored diff changed after it was bound. Nothing was read.")
+        return content.decode("utf-8")
+
 
 def _store_once(folder: Path, names: tuple[str, ...], content: bytes) -> str:
     """Write a patch without ever replacing one: a later, different submission gets its own file.
