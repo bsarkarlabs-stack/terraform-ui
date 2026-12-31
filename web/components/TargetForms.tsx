@@ -15,6 +15,7 @@ import {
   type AccountPair,
 } from "../lib/target-stack-form";
 import type { TargetOut } from "../lib/api/types";
+import type { DetectedStack, SourceGuidance } from "../lib/api/source-stacks";
 import { Notice, useSubmit } from "./FormState";
 import { EmptyState } from "./ui";
 
@@ -155,19 +156,53 @@ export function EnvironmentTargetForm({ slug, accounts }: { slug: string; accoun
 
 // Empty state: a stack belongs to one environment target, so a target must exist first. The repository choices are
 // reference names from the project's connections; none is required. The state key is the backend mapping name.
+// Shown in place of the stack form when no stack folder is detected: why, the supported layouts with an example, and
+// the corrective steps. Nothing here reveals the server's source path.
+export function StackGuidance({ guidance }: { guidance: SourceGuidance | null }) {
+  return (
+    <div className="notice" role="note" aria-labelledby="sk-guidance-title">
+      <h3 id="sk-guidance-title">No stack folder detected</h3>
+      <p>{guidance?.reason ?? "The verified source has no stack folder yet."}</p>
+      {guidance?.layouts.map((layout) => (
+        <div key={layout.name}>
+          <p>
+            <strong>{layout.name}</strong>
+          </p>
+          <pre>
+            <code>{layout.example}</code>
+          </pre>
+        </div>
+      ))}
+      {guidance && guidance.steps.length > 0 && (
+        <ol>
+          {guidance.steps.map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+// The folder is chosen from the stacks the API detected in the verified source. When none is found, the form is
+// replaced by guidance on the supported layouts, so nobody has to type a path or restructure the repository blind.
 export function StackForm({
   slug,
   targets,
   repositories = [],
   stacks = [],
+  detected = [],
+  guidance = null,
 }: {
   slug: string;
   targets: TargetOut[];
   repositories?: RepositoryOption[];
   stacks?: { target_key: string; source_dir: string }[];
+  detected?: DetectedStack[];
+  guidance?: SourceGuidance | null;
 }) {
   const [targetKey, setTargetKey] = useState(targets[0]?.key ?? "");
-  const [sourceDir, setSourceDir] = useState("");
+  const [sourceDir, setSourceDir] = useState(detected[0]?.source_dir ?? "");
   const [repositoryLabel, setRepositoryLabel] = useState("");
   const [stateKeyRef, setStateKeyRef] = useState("");
   const [dependsOn, setDependsOn] = useState("");
@@ -185,12 +220,16 @@ export function StackForm({
       () => createStackAction({ slug, targetKey, sourceDir, repositoryLabel, stateKeyRef, dependsOn }),
       "Stack added.",
       () => {
-        setSourceDir("");
+        setSourceDir(detected[0]?.source_dir ?? "");
         setRepositoryLabel("");
         setStateKeyRef("");
         setDependsOn("");
       },
     );
+  }
+
+  if (detected.length === 0) {
+    return <StackGuidance guidance={guidance} />;
   }
 
   return (
@@ -213,15 +252,22 @@ export function StackForm({
           {fields.target_key && <div className="error" id="sk-target-error">{fields.target_key}</div>}
         </div>
         <div className="field">
-          <label htmlFor="sk-dir">Source folder</label>
-          <input
+          <label htmlFor="sk-dir">Detected stack folder</label>
+          <select
             id="sk-dir"
             value={sourceDir}
             onChange={(e) => setSourceDir(e.target.value)}
             {...fieldA11y("sk-dir", fields.source_dir, "sk-dir-hint")}
-          />
+          >
+            {detected.map((stack) => (
+              <option key={stack.source_dir} value={stack.source_dir}>
+                {stack.label}
+                {stack.mapped_to.length > 0 ? ` (already mapped to ${stack.mapped_to.join(", ")})` : ""}
+              </option>
+            ))}
+          </select>
           <div className="hint" id="sk-dir-hint">
-            A root stack folder inside the verified source, such as stacks/network. Checked against the source when saved.
+            Found in the verified source. Pick the folder to map to the target above.
           </div>
           {fields.source_dir && <div className="error" id="sk-dir-error">{fields.source_dir}</div>}
         </div>

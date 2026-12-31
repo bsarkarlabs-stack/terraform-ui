@@ -6,6 +6,7 @@ import { EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
 import { getConnections } from "@/lib/api/audit-and-connections";
 import { listTargets } from "@/lib/api/projects";
 import { listStacks } from "@/lib/api/stacks";
+import { getSourceStacks } from "@/lib/api/source-stacks";
 import { resolveProject } from "@/lib/project-session";
 
 type SearchParams = Promise<{ project?: string }>;
@@ -29,7 +30,16 @@ async function EnvironmentsContent({ searchParams }: { searchParams: SearchParam
   if (resolved.kind === "none") return <EmptyState title="You are not in any project yet">Ask a project admin to add you.</EmptyState>;
 
   const slug = resolved.project.slug;
-  const [targets, stacks] = await Promise.all([listTargets(slug), listStacks(slug)]);
+  const [targets, stacks, detected] = await Promise.all([
+    listTargets(slug),
+    listStacks(slug),
+    getSourceStacks(slug),
+  ]);
+  // A failed read is shown as guidance to reload, never as a silent empty list.
+  const detectedStacks = detected.ok ? detected.data.stacks : [];
+  const detectedGuidance = detected.ok
+    ? detected.data.guidance
+    : { reason: "The detected stacks could not be loaded. Reload this page.", layouts: [], steps: [] };
   if (!targets.ok) {
     if (targets.kind === "not_found" || targets.kind === "forbidden") return <UnknownOrForbidden id={slug} />;
     return <ErrorState title="Environments could not be loaded. Try again in a moment." />;
@@ -139,6 +149,8 @@ async function EnvironmentsContent({ searchParams }: { searchParams: SearchParam
               targets={targets.data}
               repositories={connections?.ok ? connections.data.repositories : []}
               stacks={stacks.ok ? stacks.data : []}
+              detected={detectedStacks}
+              guidance={detectedGuidance}
             />
           </div>
         </section>

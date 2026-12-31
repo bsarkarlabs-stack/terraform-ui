@@ -12,6 +12,7 @@ vi.mock("../lib/actions/targets", () => ({
 }));
 
 const target = { key: "uat-network", label: "UAT network", environment: "uat", region_label: "eu-west-2", status: "active" };
+const network = { source_dir: "network", label: "network", mapped_to: [] };
 
 // React marks the first option of a select with selected="", so the check allows any attributes on the option.
 function option(value: string, text: string): RegExp {
@@ -91,16 +92,58 @@ describe("stack form states (GAP-2)", () => {
   });
 
   it("ready: the form lists the targets of the project with their environment", () => {
-    const html = renderToStaticMarkup(<StackForm slug="payments" targets={[target]} />);
+    const html = renderToStaticMarkup(<StackForm slug="payments" targets={[target]} detected={[network]} />);
     expect(html).toContain('aria-label="Add stack"');
     expect(html).toMatch(option("uat-network", "UAT network \\(uat\\)"));
     expect(html).toContain('aria-describedby="sk-dir-hint"');
     expect(html).toContain("Add stack</button>");
   });
 
+  it("offers the detected stack folders as a choice, not a typed path", () => {
+    const html = renderToStaticMarkup(
+      <StackForm
+        slug="payments"
+        targets={[target]}
+        detected={[
+          { source_dir: ".", label: "Repository root", mapped_to: [] },
+          { source_dir: "app", label: "app", mapped_to: ["uat-network"] },
+        ]}
+      />,
+    );
+    expect(html).toContain('<select id="sk-dir"');
+    expect(html).toMatch(option(".", "Repository root"));
+    expect(html).toMatch(option("app", "app \\(already mapped to uat-network\\)"));
+    expect(html).not.toContain('<input id="sk-dir"');
+  });
+
+  it("no detected stack: shows the guidance with the layouts and steps, and no form", () => {
+    const html = renderToStaticMarkup(
+      <StackForm
+        slug="payments"
+        targets={[target]}
+        detected={[]}
+        guidance={{
+          reason: "No Terraform stack was found in the configured source.",
+          layouts: [{ name: "Repository root", example: "main.tf" }],
+          steps: ["Save the Terraform files in the source."],
+        }}
+      />,
+    );
+    expect(html).toContain('role="note"');
+    expect(html).toContain("No Terraform stack was found in the configured source.");
+    expect(html).toContain("<code>main.tf</code>");
+    expect(html).toContain("Save the Terraform files in the source.");
+    expect(html).not.toContain('aria-label="Add stack"');
+  });
+
   it("has no name field, and offers an optional repository with 'No repository' first", () => {
     const html = renderToStaticMarkup(
-      <StackForm slug="payments" targets={[target]} repositories={[{ label: "platform-terraform" }]} />,
+      <StackForm
+        slug="payments"
+        targets={[target]}
+        detected={[network]}
+        repositories={[{ label: "platform-terraform" }]}
+      />,
     );
     expect(html).not.toContain('for="sk-name"');
     expect(html).toContain('for="sk-repo"');
@@ -110,7 +153,7 @@ describe("stack form states (GAP-2)", () => {
   });
 
   it("with no repositories listed, only the 'No repository' choice is offered", () => {
-    const html = renderToStaticMarkup(<StackForm slug="payments" targets={[target]} />);
+    const html = renderToStaticMarkup(<StackForm slug="payments" targets={[target]} detected={[network]} />);
     expect(html).toMatch(option("", "No repository"));
     expect(html).not.toContain('<option value="platform-terraform"');
   });
