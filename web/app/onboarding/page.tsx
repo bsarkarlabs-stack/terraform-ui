@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Streamed } from "@/components/Streamed";
 import { ForbiddenState, UnknownOrForbidden } from "@/components/ApiStates";
 import { MemberAddForm } from "@/components/ManageForms";
+import { OnboardingDisconnect } from "@/components/onboarding-disconnect";
 import { OnboardingDraftEditor } from "@/components/onboarding-draft-editor";
 import { OnboardingProgress, PendingIntegrations } from "@/components/OnboardingSteps";
 import { ProjectCreateForm } from "@/components/ProjectForms";
@@ -110,6 +111,24 @@ async function ConnectionsSection({ slug, role }: { slug: string; role: string }
     );
   }
   return <ConnectionRefsPanel slug={slug} initial={refs.data} />;
+}
+
+// K05 disconnect: one reference at a time, removed through the onboarding-connections route. Shown only with the
+// onboarding_edit flag on, and only to a project admin (the API checks the same role on every call).
+async function DisconnectSection({ slug, role }: { slug: string; role: string }) {
+  if (role !== "admin") return null;
+  if (!(await featureEnabled("onboarding_edit"))) return null;
+  const refs = await listConnections(slug);
+  if (!refs.ok) {
+    if (refs.kind === "not_found" || refs.kind === "forbidden") return null;
+    return <ErrorState title="Connection references could not be loaded. Try again in a moment." />;
+  }
+  return (
+    <section aria-labelledby="onboarding-disconnect">
+      <h2 id="onboarding-disconnect">Disconnect a reference</h2>
+      <OnboardingDisconnect slug={slug} refs={refs.data} />
+    </section>
+  );
 }
 
 async function DraftSection({ slug, role }: { slug: string; role: string }) {
@@ -254,6 +273,7 @@ async function ConnectStep({ slug }: { slug: string }) {
       </ul>
       <PendingIntegrations />
       <ConnectionsSection slug={slug} role={resolved.project.role} />
+      <DisconnectSection slug={slug} role={resolved.project.role} />
       <DraftSection slug={slug} role={resolved.project.role} />
       <p>
         <Link className="btn primary" href={withProject(`/projects/${encodeURIComponent(slug)}`, slug)}>

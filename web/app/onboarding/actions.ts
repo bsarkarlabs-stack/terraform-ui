@@ -7,6 +7,7 @@ import {
   validateOnboardingDraft,
 } from "../../lib/onboarding";
 import { DRAFT_UNAVAILABLE } from "../../lib/onboarding-draft-state";
+import { disconnectOnboardingConnection } from "../../lib/api/onboarding-connections";
 import { fail, SIGN_IN_TEXT } from "../../lib/actions/result";
 import {
   cancelOnboardingDraft,
@@ -69,4 +70,23 @@ export async function reloadOnboardingDraftAction(input: { slug: string }): Prom
   if (loaded.kind === "unauthorized") return { ok: false, access: "other", message: SIGN_IN_TEXT };
   if (loaded.kind === "unavailable") return { ok: false, access: "unavailable", message: DRAFT_UNAVAILABLE };
   return { ok: false, access: "other", message: "The draft could not be loaded. Try again in a moment." };
+}
+
+export type ConnectionDisconnectResult = { ok: true; message: string } | { ok: false; message: string };
+
+// K05: removes one connection reference of this project. Only the reference name goes; the API writes the audit row.
+export async function disconnectConnectionAction(input: {
+  slug: string;
+  kind: string;
+  label: string;
+}): Promise<ConnectionDisconnectResult> {
+  if (input.label.trim() === "" || input.kind.trim() === "") {
+    return { ok: false, message: "This reference could not be removed. Reload the page and try again." };
+  }
+  const result = await disconnectOnboardingConnection(input.slug, input.kind, input.label);
+  if (result.ok) return { ok: true, message: `Removed ${input.label}. It is no longer saved for this project.` };
+  if (result.kind === "unauthorized") return { ok: false, message: SIGN_IN_TEXT };
+  if (result.kind === "forbidden") return { ok: false, message: "Only a project admin can remove a connection reference." };
+  if (result.kind === "not_found") return { ok: false, message: "This reference is no longer saved. Reload the page." };
+  return { ok: false, message: "The reference could not be removed. Try again in a moment." };
 }
