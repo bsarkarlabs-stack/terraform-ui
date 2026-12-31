@@ -7,6 +7,7 @@ import { listAgents, getConnections } from "@/lib/api/audit-and-connections";
 import { listRequests } from "@/lib/api/requests";
 import { listProjects, listTargets } from "@/lib/api/projects";
 import { resolveProject } from "@/lib/project-session";
+import { shortTime } from "@/lib/inventory-view";
 
 type SearchParams = Promise<{ project?: string }>;
 
@@ -147,7 +148,7 @@ async function DashboardContent({ searchParams }: { searchParams: SearchParams }
                   <td>
                     <StateBadge state={r.state} />
                   </td>
-                  <td>{r.created_at}</td>
+                  <td>{shortTime(r.created_at)}</td>
                 </tr>
               ))}
             </tbody>

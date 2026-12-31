@@ -8,7 +8,7 @@ export async function ApiBanner() {
   return (
     <div className="mock-banner" role="note">
       {listed.ok
-        ? "Connected to the platform API. Pages marked Pending show integrations that are not built yet."
+        ? "Connected to the platform API. Pages with placeholder or mock data are labelled Mock data."
         : "The platform API is not reachable. Data pages show an error until it is back."}
     </div>
   );

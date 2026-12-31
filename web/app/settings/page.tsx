@@ -10,6 +10,7 @@ export default function SettingsPage() {
     <>
       <PageHeader
         title="Settings"
+        mock
         subtitle="Owner-level facts for this platform. Each value is a placeholder until the owner confirms it."
       />
       <OwnerSettings load={load} />

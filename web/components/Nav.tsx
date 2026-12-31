@@ -56,6 +56,7 @@ const sections: { title: string; items: Item[] }[] = [
         scoped: false,
         active: (p) => p.endsWith("/settings") && p.startsWith("/projects/"),
       },
+      { label: "Owner settings", href: () => "/settings", scoped: false, active: exact("/settings") },
       { label: "Integrations", href: () => "/integrations", scoped: true, active: exact("/integrations") },
       { label: "Secrets", href: () => "/secrets", scoped: true, active: exact("/secrets") },
       { label: "Users and roles", href: () => "/users", scoped: true, active: exact("/users") },

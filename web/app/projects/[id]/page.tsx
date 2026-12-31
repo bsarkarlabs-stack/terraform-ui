@@ -40,7 +40,7 @@ export default async function ProjectOverviewPage({ params }: { params: Params }
 
       <DefinitionList
         items={[
-          ["Project name (short)", project.data.slug],
+          ["Project id", project.data.slug],
           ["Your role", project.data.role],
           ["Policy label", project.data.policy_label],
         ]}

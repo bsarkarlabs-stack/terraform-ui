@@ -11,6 +11,7 @@ import { getRequest } from "@/lib/api/requests";
 import { getValidationReport } from "@/lib/api/validation";
 import { resolveProject } from "@/lib/project-session";
 import { PROGRESS_PATH, stateLabel, stateNote } from "@/lib/request-view";
+import { shortTime } from "@/lib/inventory-view";
 import { validationSource } from "@/lib/validation-report";
 
 type Params = Promise<{ id: string }>;
@@ -65,7 +66,7 @@ export default async function RequestDetailPage({ params, searchParams }: { para
       </p>
       <PageHeader
         title={request.code}
-        subtitle={`${request.summary} · ${request.target_key} · ${request.origin === "cursor" ? "Cursor" : "Dashboard"} · ${request.created_at}`}
+        subtitle={`${request.summary} · ${request.target_key} · ${request.origin === "cursor" ? "Cursor" : "Dashboard"} · ${shortTime(request.created_at)}`}
         actions={<StateBadge state={request.state} />}
       />
       <RequestSubnav requestId={request.code} projectSlug={slug} current="overview" />

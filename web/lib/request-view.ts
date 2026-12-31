@@ -54,6 +54,13 @@ function known(state: string) {
   return Object.hasOwn(STATES, state) ? STATES[state as KnownRequestState] : null;
 }
 
+// The operation the API sends, shown in the words the portal uses. An unknown operation is shown as it is.
+const OPERATION_LABELS: Readonly<Record<string, string>> = { create: "Create", modify: "Modify" };
+
+export function operationLabel(operation: string): string {
+  return Object.hasOwn(OPERATION_LABELS, operation) ? OPERATION_LABELS[operation] : operation;
+}
+
 export function stateLabel(state: string): string {
   return known(state)?.label ?? state;
 }

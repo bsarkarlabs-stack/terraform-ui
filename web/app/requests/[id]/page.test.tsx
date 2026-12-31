@@ -29,6 +29,7 @@ vi.mock("@/components/ui", () => ({
 }));
 
 vi.mock("@/lib/request-view", async () => await import("../../../lib/request-view"));
+vi.mock("@/lib/inventory-view", async () => await import("../../../lib/inventory-view"));
 vi.mock("@/lib/validation-report", async () => await import("../../../lib/validation-report"));
 // The real panel needs the real ui parts, which this file replaces; only the source it receives is checked here.
 vi.mock("@/components/ValidationProgress", () => ({

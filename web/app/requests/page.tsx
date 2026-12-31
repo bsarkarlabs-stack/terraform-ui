@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { StateBadge } from "@/components/StateBadge";
-import { stateLabel } from "@/lib/request-view";
+import { operationLabel, stateLabel } from "@/lib/request-view";
+import { shortTime } from "@/lib/inventory-view";
 import { EmptyState, ErrorState, LoadingState, PageHeader, TableWrap } from "@/components/ui";
 import { listRequests } from "@/lib/api/requests";
 import type { RequestOut } from "@/lib/api/types";
@@ -104,12 +105,12 @@ async function RequestsContent({ searchParams }: { searchParams: SearchParams })
                     </td>
                     <td>{r.summary}</td>
                     <td>{r.target_key}</td>
-                    <td>{r.operation}</td>
+                    <td>{operationLabel(r.operation)}</td>
                     <td>{r.origin === "cursor" ? "Cursor" : "Dashboard"}</td>
                     <td>
                       <StateBadge state={r.state} />
                     </td>
-                    <td>{r.created_at}</td>
+                    <td>{shortTime(r.created_at)}</td>
                   </tr>
                 ))}
               </tbody>

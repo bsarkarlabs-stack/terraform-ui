@@ -40,6 +40,7 @@ vi.mock("@/lib/diff", async () => await import("../../lib/diff"));
 vi.mock("@/lib/page-helpers", async () => await import("../../lib/page-helpers"));
 vi.mock("@/lib/project-session", async () => await import("../../lib/project-session"));
 vi.mock("@/lib/request-view", async () => await import("../../lib/request-view"));
+vi.mock("@/lib/inventory-view", async () => await import("../../lib/inventory-view"));
 vi.mock("@/lib/validation-report", async () => await import("../../lib/validation-report"));
 
 import DashboardPage from "../page";
@@ -123,6 +124,15 @@ describe("both origins on the live lists", () => {
     expect(rowOf(html, "req-dash")).toHaveLength(1);
     expect(rowOf(html, "req-dash")[0]).toContain("<td>Dashboard</td>");
     expect(rowOf(html, "req-dash")[0]).toContain("Code ready");
+    // A01: dates are shown as "YYYY-MM-DD HH:MM", not as the raw ISO string.
+    expect(rowOf(html, "req-dash")[0]).toContain("<td>2026-12-30 10:00</td>");
+    expect(rowOf(html, "req-dash")[0]).not.toContain("2026-12-30T10:00:00Z");
+  });
+
+  it("list shows the operation in the portal words", async () => {
+    fakeApi();
+    const html = await content(RequestsPage({ searchParams: search("alpha") }));
+    expect(rowOf(html, "req-dash")[0]).toContain("<td>Create</td>");
   });
 
   it.each([

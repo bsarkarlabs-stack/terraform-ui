@@ -52,3 +52,12 @@ describe("Nav agent link (E.20 agent views)", () => {
     expect(html).toContain('href="/agents"');
   });
 });
+
+describe("Nav owner settings (A01)", () => {
+  it("lists Owner settings in the Admin section, linked to /settings", () => {
+    const html = render("/", "alpha");
+    expect(html.indexOf("Admin")).toBeGreaterThan(-1);
+    expect(html.indexOf("Admin")).toBeLessThan(html.indexOf("Owner settings"));
+    expect(html).toMatch(/href="\/settings"[^>]*>Owner settings</);
+  });
+});

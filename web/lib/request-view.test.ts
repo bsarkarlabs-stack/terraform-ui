@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { PROGRESS_PATH, REQUEST_STATES, stateLabel, stateNote, stateTone } from "./request-view";
+import { PROGRESS_PATH, REQUEST_STATES, operationLabel, stateLabel, stateNote, stateTone } from "./request-view";
 import { stateFilter } from "./page-helpers";
 
 // The domain is the source: the portal's state list is compared with api/app/domain/request_state.py.
@@ -68,5 +68,17 @@ describe("request states", () => {
   it("accepts every domain state as a list filter and refuses others", () => {
     for (const state of REQUEST_STATES) expect(stateFilter(state)).toBe(state);
     expect(stateFilter("Released")).toBeUndefined();
+  });
+});
+
+
+describe("operationLabel (A01)", () => {
+  it("shows create and modify with a capital first letter", () => {
+    expect(operationLabel("create")).toBe("Create");
+    expect(operationLabel("modify")).toBe("Modify");
+  });
+
+  it("shows an unknown operation as the API sent it", () => {
+    expect(operationLabel("destroy")).toBe("destroy");
   });
 });

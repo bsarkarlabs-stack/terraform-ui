@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { TableWrap } from "@/components/ui";
+import { LoadingState, TableWrap } from "@/components/ui";
 import { fetchCatalog, type CatalogItem, type CatalogState } from "@/lib/catalog-api";
 import { DISCOVERED_PAGE_SIZE, STATE_LABEL, catalogHref, matchesQuery } from "@/lib/catalog-view";
 
@@ -13,7 +13,7 @@ function isState(value: string | undefined): value is CatalogState {
 // Data is read inside Suspense so Cache Components can prerender the shell (Next 16 rule).
 export default function CatalogPage({ searchParams }: { searchParams: SearchParams }) {
   return (
-    <Suspense fallback={<p>Loading the catalog…</p>}>
+    <Suspense fallback={<LoadingState label="Loading the catalog" />}>
       <CatalogContent searchParams={searchParams} />
     </Suspense>
   );
@@ -33,10 +33,7 @@ async function CatalogContent({ searchParams }: { searchParams: SearchParams }) 
       </p>
 
       {!result.ok ? (
-        <p role="alert">
-          The platform API is not reachable{result.status ? ` (HTTP ${result.status})` : ""}. Start the stack with
-          docker compose up -d, then reload.
-        </p>
+        <p role="alert">The platform API is not reachable. Try again in a moment.</p>
       ) : (
         <CatalogBody
           providerVersion={result.data.provider_version}
@@ -107,7 +104,15 @@ function CatalogBody({
       )}
 
       {shown.length === 0 ? (
-        <p>Nothing to show in this view.</p>
+        <p>
+          Nothing to show in this view.
+          {query !== "" && (
+            <>
+              {" "}
+              <Link href={`/catalog?state=${view}`}>Clear search</Link>
+            </>
+          )}
+        </p>
       ) : (
         <TableWrap caption="Resource types">
         <table>
