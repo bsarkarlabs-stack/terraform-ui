@@ -20,7 +20,15 @@ from app.auth.identity import Identity, current_identity, runtime_engine
 from app.db.schema import project_drafts
 from app.feature_flags import require_feature
 from app.routers.project_admin_api import _refuse_account_ids, create_project
-from app.services.project_wizard import STEP_TITLES, blocking_issues, validate_draft
+from app.services.project_wizard import (
+    FIXED_VALUES,
+    PROVIDER_HOSTS,
+    STEP_TITLES,
+    VALIDATED_STEPS,
+    blocking_issues,
+    mandatory_tags,
+    validate_draft,
+)
 
 router = APIRouter(
     prefix="/api/v1/project-drafts",
@@ -122,6 +130,20 @@ def _owned(conn: Any, draft_id: uuid.UUID, identity: Identity) -> Any:
     if row is None:
         raise HTTPException(status_code=404, detail="Not found")
     return row
+
+
+@router.get("/meta", response_model=dict[str, Any])
+def wizard_meta(identity: Identity = Depends(current_identity)) -> dict[str, Any]:
+    """The rules the form must follow: mandatory tag names (configurable per install), fixed values, providers."""
+    return {
+        "steps": [
+            {"step": number, "title": title, "validated": number in VALIDATED_STEPS}
+            for number, title in STEP_TITLES.items()
+        ],
+        "mandatory_tags": list(mandatory_tags()),
+        "fixed_values": {name: list(values) for name, values in FIXED_VALUES.items()},
+        "providers": list(PROVIDER_HOSTS),
+    }
 
 
 @router.get("", response_model=list[DraftSummaryOut])

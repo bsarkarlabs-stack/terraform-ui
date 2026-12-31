@@ -168,3 +168,15 @@ def test_no_terraform_text_is_produced() -> None:
     # The wizard stores tag policy as data. It never renders HCL: Cursor writes Terraform (platform rule).
     report = wiz.validate_draft(_valid())
     assert "locals" not in str(report) and "default_tags" not in str(report)
+
+
+def test_wizard_meta_follows_the_configured_mandatory_tags(monkeypatch):
+    # The form reads its tag list from this route, so it must match the server rule (SBE_MANDATORY_TAGS).
+    from app.routers.project_drafts_api import wizard_meta
+
+    monkeypatch.setenv("SBE_MANDATORY_TAGS", "Project,Owner,CostCenter")
+    meta = wizard_meta(identity=None)
+    assert meta["mandatory_tags"] == ["Project", "Owner", "CostCenter"]
+    assert meta["fixed_values"]["Environment"] == ["dev", "uat", "staging", "production"]
+    assert [s["step"] for s in meta["steps"]] == list(range(1, 10))
+    assert {s["step"] for s in meta["steps"] if s["validated"]} == {1, 2, 5}

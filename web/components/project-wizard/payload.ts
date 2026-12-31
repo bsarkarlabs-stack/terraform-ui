@@ -1,0 +1,55 @@
+// Pure helpers for the wizard form. No I/O, so they are unit-tested directly. The API validates; these only shape input.
+import type { CustomTag, DraftPayload } from "@/lib/api/project-drafts";
+
+// Parses a comma or newline separated answer into trimmed, non-empty items (environments, admins, branches).
+export function parseList(text: string): string[] {
+  return text
+    .split(/[,\n]/)
+    .map((part) => part.trim())
+    .filter((part) => part !== "");
+}
+
+// Returns a copy of the payload with one tag set. An empty value stays empty so the API reports it as missing.
+export function withTag(payload: DraftPayload, tag: string, value: string): DraftPayload {
+  const project = payload.project ?? {};
+  return { ...payload, project: { ...project, tags: { ...(project.tags ?? {}), [tag]: value } } };
+}
+
+export function withCustomTags(payload: DraftPayload, customTags: CustomTag[]): DraftPayload {
+  return { ...payload, project: { ...(payload.project ?? {}), custom_tags: customTags } };
+}
+
+// Sets one value under a section, keeping the rest of that section. Used for the simple step fields.
+export function withSection<K extends keyof DraftPayload>(
+  payload: DraftPayload,
+  section: K,
+  values: NonNullable<DraftPayload[K]>,
+): DraftPayload {
+  return { ...payload, [section]: { ...(payload[section] ?? {}), ...values } };
+}
+
+// Keeps only the fields the form owns, so a stale key from an older form never reaches the API.
+export function normalisePayload(payload: DraftPayload): DraftPayload {
+  const project = payload.project ?? {};
+  return {
+    project: {
+      slug: project.slug ?? "",
+      name: project.name ?? "",
+      description: project.description ?? "",
+      tags: project.tags ?? {},
+      custom_tags: project.custom_tags ?? [],
+    },
+    git: {
+      provider: payload.git?.provider ?? "",
+      repository_url: payload.git?.repository_url ?? "",
+      default_branch: payload.git?.default_branch ?? "",
+      branches: payload.git?.branches ?? [],
+    },
+    cloud: { account_label: payload.cloud?.account_label ?? "", region: payload.cloud?.region ?? "" },
+    environments: payload.environments ?? [],
+    terraform: { directory: payload.terraform?.directory ?? ".", modules_directory: payload.terraform?.modules_directory ?? "" },
+    cursor: { enable_mcp: payload.cursor?.enable_mcp ?? false },
+    team: { admins: payload.team?.admins ?? [] },
+    automation: { approval_required: payload.automation?.approval_required ?? true },
+  };
+}
