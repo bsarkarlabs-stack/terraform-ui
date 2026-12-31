@@ -44,7 +44,11 @@ vi.mock("@/components/validation-feedback", () => ({
 // Flags (D-035): off unless a test turns them on.
 const flags: { feedback: boolean; plan: boolean } = { feedback: false, plan: false };
 vi.mock("@/lib/validation-feedback-flag", () => ({ validationFeedbackEnabled: async () => flags.feedback }));
-vi.mock("@/lib/features", () => ({ featureEnabled: async () => flags.plan }));
+// Only plan_and_approval follows the test flag. The Cursor context and recovery panels stay off here (their own tests cover them).
+vi.mock("@/lib/features", () => ({ featureEnabled: async (name: string) => (name === "plan_and_approval" ? flags.plan : false) }));
+vi.mock("@/lib/api/cursor-context", () => ({ getCursorContext: async () => ({ ok: false, kind: "unavailable" }) }));
+vi.mock("@/components/cursor-context-panel", () => ({ CursorContextPanel: () => null }));
+vi.mock("@/components/recovery-timeline-panel", () => ({ RecoveryTimelinePanel: () => null }));
 const reportState: { result: Record<string, unknown> } = { result: { ok: false, kind: "unavailable" } };
 vi.mock("@/lib/api/validation", () => ({ getValidationReport: async () => reportState.result }));
 

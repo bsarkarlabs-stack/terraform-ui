@@ -2,6 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { UnknownOrForbidden } from "@/components/ApiStates";
 import { AgentLeaseHolder } from "@/components/agent-lease-holder";
+import { CursorContextPanel } from "@/components/cursor-context-panel";
+import { RecoveryTimelinePanel } from "@/components/recovery-timeline-panel";
 import { RequestSubnav } from "@/components/RequestSubnav";
 import { StateBadge } from "@/components/StateBadge";
 import { DefinitionList, EmptyState, ErrorState, PageHeader, TableWrap } from "@/components/ui";
@@ -9,6 +11,7 @@ import { RequestPlanLink } from "@/components/request-plan-link";
 import { ValidationFeedback } from "@/components/validation-feedback";
 import { ValidationProgress } from "@/components/ValidationProgress";
 import { listAgents } from "@/lib/api/audit-and-connections";
+import { getCursorContext } from "@/lib/api/cursor-context";
 import { getRequest } from "@/lib/api/requests";
 import { getValidationReport } from "@/lib/api/validation";
 import { featureEnabled } from "@/lib/features";
@@ -45,12 +48,14 @@ export default async function RequestDetailPage({ params, searchParams }: { para
 
   const slug = resolved.project.slug;
   // Flags (D-035): each is off unless the API lists it as on. The API checks the flag again on every route.
-  const [found, agentList, report, feedbackOn, planOn] = await Promise.all([
+  const [found, agentList, report, feedbackOn, planOn, cursorOn, recoveryOn] = await Promise.all([
     getRequest(slug, id),
     listAgents(slug),
     getValidationReport(slug, id),
     validationFeedbackEnabled(),
     featureEnabled("plan_and_approval"),
+    featureEnabled("cursor_context_panel"),
+    featureEnabled("agent_recovery"),
   ]);
   if (!found.ok) {
     if (found.kind === "not_found") notFound();
@@ -58,6 +63,7 @@ export default async function RequestDetailPage({ params, searchParams }: { para
     return <ErrorState title="This request could not be loaded. Try again in a moment." />;
   }
   const request = found.data;
+  const cursorContext = cursorOn ? await getCursorContext(slug, request.code) : null;
   const listHref = `/requests?project=${encodeURIComponent(slug)}`;
   const onPath = (PROGRESS_PATH as readonly string[]).includes(request.state);
   const note = stateNote(request.state);
@@ -76,7 +82,7 @@ export default async function RequestDetailPage({ params, searchParams }: { para
         subtitle={`${request.summary} · ${request.target_key} · ${request.origin === "cursor" ? "Cursor" : "Dashboard"} · ${shortTime(request.created_at)}`}
         actions={<StateBadge state={request.state} />}
       />
-      <RequestSubnav requestId={request.code} projectSlug={slug} current="overview" />
+      <RequestSubnav requestId={request.code} projectSlug={slug} current="overview" planEnabled={planOn} />
 
       <h2>Progress</h2>
       <ol className="timeline" aria-label="Request progress">
@@ -131,12 +137,24 @@ export default async function RequestDetailPage({ params, searchParams }: { para
       <ValidationProgress source={report.ok ? validationSource(report.data) : { kind: "error" }} />
       {feedbackOn && <ValidationFeedback feedback={report.ok ? (report.data.feedback ?? null) : null} />}
 
+      {cursorContext && (
+        <>
+          {cursorContext.ok ? (
+            <CursorContextPanel view={cursorContext.data} />
+          ) : (
+            <EmptyState title="Cursor context could not be loaded">Try again in a moment.</EmptyState>
+          )}
+        </>
+      )}
+
       <h2>Plan</h2>
       {planOn ? (
         <RequestPlanLink requestCode={request.code} projectSlug={slug} />
       ) : (
         <EmptyState title="No plan yet">A plan arrives in Stage G, after the GitHub plan step.</EmptyState>
       )}
+
+      {recoveryOn && <RecoveryTimelinePanel slug={slug} code={request.code} />}
 
       <h2>History</h2>
       {request.history.length === 0 ? (

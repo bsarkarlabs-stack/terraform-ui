@@ -12,7 +12,11 @@ export type FeatureName =
   | "simulated_apply"
   | "background_runs"
   | "oidc_sign_in"
-  | "client_lifecycle";
+  | "client_lifecycle"
+  | "subnet_pilot"
+  | "validation_feedback"
+  | "cursor_context_panel"
+  | "agent_recovery";
 
 export async function featureEnabled(name: FeatureName): Promise<boolean> {
   const result = await apiGet<Partial<Record<FeatureName, boolean>>>("/api/v1/features");
