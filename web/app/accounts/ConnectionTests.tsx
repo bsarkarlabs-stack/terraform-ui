@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { retryConnectionAction, saveConnectionAction, testConnectionAction } from "./actions";
 import type { ConnectionRefOut } from "@/lib/api/connections";
 import { Notice, useSubmit } from "@/components/FormState";
+import { describeConnectionOutcome } from "@/components/connection-result/describe-outcome";
 
 const KINDS = ["git", "aws", "workflow", "mcp"] as const;
 
@@ -12,7 +13,7 @@ export function ConnectionTests({ slug, initial }: { slug: string; initial: Conn
   const [label, setLabel] = useState("");
   const [reference, setReference] = useState("");
   const [rows, setRows] = useState(initial);
-  const [status, setStatus] = useState<string | null>(null);
+  const [status, setStatus] = useState<{ label: string; text: string } | null>(null);
   const { pending, message, success, run } = useSubmit();
 
   function onSave(event: FormEvent<HTMLFormElement>) {
@@ -71,7 +72,7 @@ export function ConnectionTests({ slug, initial }: { slug: string; initial: Conn
               type="button"
               onClick={() => {
                 void testConnectionAction({ slug, kind: row.kind, label: row.label }).then((result) => {
-                  setStatus(result.ok ? result.data.status : "unavailable");
+                  setStatus({ label: row.label, text: describeConnectionOutcome(result) });
                 });
               }}
             >
@@ -82,7 +83,7 @@ export function ConnectionTests({ slug, initial }: { slug: string; initial: Conn
               type="button"
               onClick={() => {
                 void retryConnectionAction({ slug, kind: row.kind, label: row.label }).then((result) => {
-                  setStatus(result.ok ? result.data.status : "unavailable");
+                  setStatus({ label: row.label, text: describeConnectionOutcome(result) });
                 });
               }}
             >
@@ -91,7 +92,11 @@ export function ConnectionTests({ slug, initial }: { slug: string; initial: Conn
           </li>
         ))}
       </ul>
-      {status && <p role="status">Last simulated status: {status}</p>}
+      {status && (
+        <p role="status">
+          Last simulated result for {status.label}: {status.text}
+        </p>
+      )}
     </section>
   );
 }
