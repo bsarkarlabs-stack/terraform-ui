@@ -66,3 +66,37 @@ describe("accounts page connection tests", () => {
     expect(api.listConnections).toHaveBeenCalledWith("demo");
   });
 });
+
+describe("accounts page empty states by role", () => {
+  beforeEach(() => {
+    api.featureEnabled.mockResolvedValue(false);
+    api.getConnections.mockResolvedValue({
+      ok: true,
+      data: { aws_accounts: [], repositories: [] },
+    });
+  });
+
+  it("does not tell a viewer to add a reference below", async () => {
+    api.resolveProject.mockResolvedValue({
+      kind: "ok",
+      project: { slug: "demo", name: "Demo", role: "viewer" },
+      projects: [{ slug: "demo", name: "Demo" }],
+    });
+    const html = await renderAccounts();
+    expect(html).not.toContain("Add one below");
+    expect(html).toContain("A project admin adds account references.");
+    expect(html).toContain("A project admin adds repository references.");
+    expect(html).not.toContain("AWS ACCOUNT FORM");
+  });
+
+  it("still points an admin to the form below", async () => {
+    api.resolveProject.mockResolvedValue({
+      kind: "ok",
+      project: { slug: "demo", name: "Demo", role: "admin" },
+      projects: [{ slug: "demo", name: "Demo" }],
+    });
+    const html = await renderAccounts();
+    expect(html).toContain("Add one below.");
+    expect(html).toContain("AWS ACCOUNT FORM");
+  });
+});

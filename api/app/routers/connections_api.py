@@ -76,7 +76,8 @@ def test_project_connection(
     ctx: ProjectContext = Depends(require_project("manage_project")),
 ) -> dict[str, str | None]:
     try:
-        result = simulate_test(project=ctx.slug, kind=body.kind, label=body.label, retry=False)
+        # save_reference stores the stripped label, so the lookup must use the same form.
+        result = simulate_test(project=ctx.slug, kind=body.kind, label=body.label.strip(), retry=False)
     except ConnectionRefused as exc:
         raise HTTPException(status_code=404, detail="not found") from exc
     return {"status": result.status, "reason": result.reason, "checked_at": result.checked_at}
@@ -92,7 +93,7 @@ def retry_project_connection(
     ctx: ProjectContext = Depends(require_project("manage_project")),
 ) -> dict[str, str | None]:
     try:
-        result = simulate_test(project=ctx.slug, kind=body.kind, label=body.label, retry=True)
+        result = simulate_test(project=ctx.slug, kind=body.kind, label=body.label.strip(), retry=True)
     except ConnectionRefused as exc:
         raise HTTPException(status_code=404, detail="not found") from exc
     return {"status": result.status, "reason": result.reason, "checked_at": result.checked_at}

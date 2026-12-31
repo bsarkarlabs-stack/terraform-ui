@@ -45,7 +45,9 @@ async function AccountsContent({ searchParams }: { searchParams: SearchParams })
 
       <h2>AWS accounts</h2>
       {connections.data.aws_accounts.length === 0 ? (
-        <EmptyState title="No AWS account reference yet">Add one below, once you are a project admin.</EmptyState>
+        <EmptyState title="No AWS account reference yet">
+          {canManage ? "Add one below." : "A project admin adds account references."}
+        </EmptyState>
       ) : (
         <TableWrap caption="AWS account references">
           <table>
@@ -81,7 +83,9 @@ async function AccountsContent({ searchParams }: { searchParams: SearchParams })
 
       <h2>Repositories</h2>
       {connections.data.repositories.length === 0 ? (
-        <EmptyState title="No repository reference yet">Add one below, once you are a project admin.</EmptyState>
+        <EmptyState title="No repository reference yet">
+          {canManage ? "Add one below." : "A project admin adds repository references."}
+        </EmptyState>
       ) : (
         <TableWrap caption="Repository references">
           <table>

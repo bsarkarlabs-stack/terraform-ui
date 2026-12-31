@@ -23,7 +23,8 @@ import { explainFailure, fail, type ManageResult } from "./result";
 export type { ManageResult } from "./result";
 
 const REPO_REF = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const BRANCH = /^[A-Za-z0-9._/-]{1,100}$/;
+// The same rule as BRANCH_PATTERN in api/app/routers/project_admin_api.py (1 to 120 characters).
+const BRANCH = /^[A-Za-z0-9._/-]{1,120}$/;
 // The same rule as LOGIN_PATTERN in api/app/routers/project_admin_api.py.
 const LOGIN = /^[A-Za-z0-9._-]{1,64}$/;
 // For a role change or a removal, a 404 means the member is missing from the project.
