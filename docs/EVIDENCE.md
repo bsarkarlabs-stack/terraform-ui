@@ -1294,3 +1294,17 @@ Response 19:12: status, ledger, register and evidence restamped. D04 QA column i
 ## 2026-12-30 20:55 · Naina alignment · NOT ALIGNED
 
 - [Naina](5886f8c6-d7fc-4f0b-a50c-edf0b6cf7846) **NOT ALIGNED**. Last ALIGNED 18:43. Findings relayed unchanged in `status.md`. Restamp 20:55. This is not C–F acceptance. F04 is not counted VERIFIED on the moved hash. C–F VERIFIED **6/19**. Formal **0/19**.
+
+## 2026-12-31 · Laptop 1 evidence (PM record, not independent QA unless marked)
+
+- **Acceptance stack `sbe-e2e` rebuild** on `878205d`: first attempt failed at `migrate` (exit 1): `0021_merge_approval_bind_and_stack_dependencies` is 47 characters, `alembic_version.version_num` is `varchar(32)`. Fixed by `47912fd`. Rebuild exit 0, migrate exit 0, API healthy.
+- **T-D04 desktop, PM targeted run** (`npx playwright test e2e/acceptance/t-d04-inventory-refresh.spec.ts --project=desktop`, against `127.0.0.1:13000` and `18000`): first run 5 passed, 1 failed (`toBeFocused` on `Target` after `goto`). Probe showed focus lands on the server-rendered select before hydration replaces it. Fix `878205d` retries focus with `toPass`. Re-run: **6 passed (18.5s)**. Exit code not captured separately. PM run, not independent. Independent re-QA still open.
+- **Host vitest** `app/inventory` and `proxy.test.ts` on `78926c7`: **45 passed**, exit 0.
+- **Aman, independent (`878205d`)**: T-D01 `test_aws_discovery.py`, `test_discovery_config.py`, `test_terraform_discovery.py` **167 passed, 0 skipped**, exit 0. `-k T_D01` 12 passed. `tests/db/test_lifecycle_records.py` 20 passed. Schema-match gate `test_models_match_the_migrated_schema` **FAILED** (`stack_dependencies` FK name drift). Alembic single head `0021_merge_bind_stack_deps`, longest revision id 28 characters.
+- **Schema drift fix** `de676bd`: model FK named `fk_stack_dependencies_project` to match migration 0020. Host schema-sync tests 6 passed. DB-backed gate rerun is pending (Aman, container).
+- **Zoya, INT-1 static** (`878205d`): PASS on merge completeness, single Alembic head, flags OFF, no new secrets, Laptop 2 worktree untouched. Runtime checks open.
+- **Meera, F04 desk check** (read-only): verdict OPEN. `workspace.py` moved AC8F6A99 → 5879C963. Six F04 files have no PASS baseline. Gaps: no HCL-fix assertion, browser F10-1 and F10-2 `fixme`.
+- **Neha, C02 failure analysis** (read-only): failures 1 and 2 are a backend/workspace refusal (`file_mode` on bind-mount `.tf`, then path outside stack for `e2e/marker.tf`). Failure 3 undetermined: API refusal text not recorded anywhere in the repo.
+- **G01** (Dev Patel): committed `d4753f4`. Host pytest `test_stage_g_source_dispatch.py` **45 passed**, exit 0. 41 xfail placeholders in the wider `test_stage_g_*` glob are not passes. Independent QA (Zoya) pending.
+- **F04 no-HCL-fix tests** (Kabir): committed `c55535f`. Host `test_f04_no_platform_hcl_fix.py` **4 passed**. Queue file not run on host (host policy blocks `regex` `.pyd`, environment blocker). Container run pending.
+- **Naina, roadmap and register audit** (2026-12-31): **NOT ALIGNED** (V1–V9). Actioned in `docs/TASK_REGISTER.md` and `status.md`: VERIFIED withheld where dependency rows are missing (D01, D02, C01, F01, F02, F03, F05). QA PASS results stand. Open: V5 (this entry), V6 (0021 fresh upgrade), V7 (C01 retry-only close), V9 (origin is `c2e4fc3`).
