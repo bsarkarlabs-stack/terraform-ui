@@ -159,8 +159,12 @@ class Workspaces:
     def path_for(self, request_id: str) -> Path:
         return self._root / _check_id(request_id)
 
-    def create(self, request_id: str) -> str:
-        """Clone the source into a fresh folder. Returns the folder name (relative to the root)."""
+    def create(self, request_id: str, feature_branch: str | None = None) -> str:
+        """Clone the source into a fresh folder and, when given, check out the request's feature branch there.
+
+        The base branch and commit are read before the checkout and recorded in the binding; the feature branch is
+        local to this clone until the validated change is pushed.
+        """
         path = self.path_for(request_id)
         bound = self._resolver(request_id) if self._resolver is not None else None
         configured = str(bound.source) if bound is not None else self._source
@@ -183,7 +187,9 @@ class Workspaces:
             # --no-local: the clone is made by git's transport, not by copying or linking the source's object files.
             # A local clone's object copy missed the HEAD commit in the acceptance stack (intermittent claim failure).
             _run_git(["clone", "--depth", "1", "--quiet", "--no-local", "--", str(source), str(staging)])
-            self._write_binding(request_id, source, staging, bound)
+            self._write_binding(request_id, source, staging, bound, feature_branch)
+            if feature_branch is not None:
+                _run_git(["checkout", "-b", feature_branch], cwd=staging)
             shutil.move(staging, path)
         except (WorkspaceError, OSError):
             _remove_tree(staging)
@@ -207,7 +213,14 @@ class Workspaces:
     def _binding_file(self, request_id: str) -> Path:
         return self._state / BINDINGS_FOLDER / f"{_check_id(request_id)}.json"
 
-    def _write_binding(self, request_id: str, source: Path, path: Path, bound: SourceBinding | None) -> None:
+    def _write_binding(
+        self,
+        request_id: str,
+        source: Path,
+        path: Path,
+        bound: SourceBinding | None,
+        feature_branch: str | None = None,
+    ) -> None:
         commit = _run_git(["rev-parse", "--verify", "HEAD^{commit}"], cwd=path).strip()
         # A detached HEAD reports "HEAD" here, which the validator records as the base branch.
         branch = _run_git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=path).strip()
@@ -228,6 +241,7 @@ class Workspaces:
                 "session_id": bound.session_id if bound is not None else None,
                 "diff_ref": None,
                 "diff_sha256": None,
+                "feature_branch": feature_branch,
             },
         )
 
@@ -244,6 +258,11 @@ class Workspaces:
         if self._resolver is not None and self._resolver(request_id).session_id != data["session_id"]:
             raise WorkspaceError("Submission refused: the workspace belongs to another agent session.")
         return data
+
+    def feature_branch(self, request_id: str) -> str | None:
+        """The feature branch decided at the first claim. Retries reuse it, so the name never changes."""
+        data = self.binding(request_id)
+        return None if data is None else data.get("feature_branch")
 
     def base_snapshot(self, request_id: str) -> tuple[str, str]:
         """(base branch, base commit) recorded by create(). Reads the binding, never the agent's clone.

@@ -32,6 +32,7 @@ from typing import Any, Final
 
 from app.config import ConfigError
 from app.domain.agent_source import DEFAULT_SOURCE
+from app.domain.branch_naming import REQUEST_CODE_PATTERN, feature_branch_name
 from app.domain.leases import Lease, LeaseError, acquire, is_active, is_expired_claim, require_active
 from app.domain.request_state import CLAIMABLE, RequestState, transition
 from app.domain.secret_check import contains_secret
@@ -211,7 +212,11 @@ class RequestQueue:
         except StoreConflict as exc:
             raise LeaseError("Request was changed by another claim. Claim it again.") from exc
         try:
-            folder = self._workspaces.create(record.id)
+            # The feature branch is decided at the first claim and reused by every later claim of the request.
+            branch = self._workspaces.feature_branch(record.id)
+            if branch is None and REQUEST_CODE_PATTERN.fullmatch(record.id) is not None:
+                branch = feature_branch_name(record.id, datetime.now(UTC).date(), record.summary)
+            folder = self._workspaces.create(record.id, feature_branch=branch)
         except Exception:
             # Compensate: the lease is released and the request returns to its state before the claim (Pending or
             # NeedsCorrection); the clone is absent.
@@ -325,6 +330,7 @@ class RequestQueue:
                 patch=patch,
                 diff_sha256=diff_sha,
                 stack_dir=str(bound["stack_dir"]),
+                feature_branch=bound.get("feature_branch"),
             )
             findings = early_findings(request, files)
         except (GitError, OSError, WorkspaceError) as exc:

@@ -101,6 +101,7 @@ class ValidationInput:
     patch: str  # exactly the stored diff
     diff_sha256: str  # recorded at submit
     stack_dir: str  # "." or a relative folder
+    feature_branch: str | None = None  # the request's branch from its first claim; None for legacy requests
 
 
 @dataclass(frozen=True)

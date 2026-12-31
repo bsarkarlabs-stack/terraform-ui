@@ -27,7 +27,7 @@ from app.domain.branch_naming import (
     ExistingBranch,
     content_fingerprint,
     decide_branch,
-    request_branch_name,
+    resolve_request_branch,
     verify_base,
 )
 from app.domain.secret_check import secret_rules_in
@@ -87,7 +87,7 @@ class SourceAdapter(Protocol):
     provider: ClassVar[SourceProvider]
 
     def publish_request_branch(
-        self, request_code: str, patch: str, base_branch: str, base_sha: str
+        self, request_code: str, patch: str, base_branch: str, base_sha: str, branch: str | None = None
     ) -> PublishResult: ...
 
     def change_request_url(self, base_branch: str, branch: str) -> str: ...
@@ -112,12 +112,15 @@ class _LocalGitAdapter:
     def change_request_url(self, base_branch: str, branch: str) -> str:
         raise NotImplementedError
 
-    def publish_request_branch(self, request_code: str, patch: str, base_branch: str, base_sha: str) -> PublishResult:
-        """Commit `patch` on `base_sha` as `req/<code>`. A rerun with the same content returns the same commit.
+    def publish_request_branch(
+        self, request_code: str, patch: str, base_branch: str, base_sha: str, branch: str | None = None
+    ) -> PublishResult:
+        """Commit `patch` on `base_sha` as the request branch (`branch`, else the legacy `req/<code>`).
+        A rerun with the same content returns the same commit.
 
         Raises SourceHostError or BranchNamingError (base_moved, empty_diff, invalid codes).
         """
-        branch = request_branch_name(request_code)
+        branch = resolve_request_branch(request_code, branch)
         if _BASE_BRANCH_PATTERN.fullmatch(base_branch) is None or ".." in base_branch:
             raise SourceHostError("invalid_base_branch")
         if secret_rules_in(patch):
@@ -153,7 +156,7 @@ class _LocalGitAdapter:
                     if existing is None:
                         raise
 
-            decision = decide_branch(request_code, fingerprint, existing)
+            decision = decide_branch(request_code, fingerprint, existing, branch=branch)
             if decision.action is not BranchAction.REUSE:
                 raise SourceHostError(decision.reason or "content_differs")
             return self._result(branch, existing.commit_sha, base_branch, base_sha, fingerprint, reused=True)

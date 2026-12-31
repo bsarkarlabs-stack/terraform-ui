@@ -17,14 +17,22 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
+from datetime import date
 from enum import StrEnum
 
-BRANCH_PREFIX = "req/"
+BRANCH_PREFIX = "req/"  # legacy name, kept for requests claimed before feature branches
+FEATURE_PREFIX = "feature/"
+# Task text in a feature branch name: lowercase letters and digits, words joined by dashes, at most 40 characters.
+TASK_SLUG_MAX = 40
 # Same shape as the request codes the platform issues: `req-` followed by 8 lowercase hex digits.
 REQUEST_CODE_PATTERN = re.compile(r"req-[0-9a-f]{8}")
 # Full lowercase hex commit id (SHA-1 repositories). SHA-256 repositories are not supported in this stage.
 COMMIT_SHA_PATTERN = re.compile(r"[0-9a-f]{40}")
 FINGERPRINT_PATTERN = re.compile(r"[0-9a-f]{64}")
+# The only branch names the platform writes: the legacy name or a feature name built by feature_branch_name.
+BRANCH_PATTERN = re.compile(
+    r"req/(?P<legacy>req-[0-9a-f]{8})|feature/\d{4}-\d{2}-\d{2}-(?P<feature>req-[0-9a-f]{8})-[a-z0-9]+(?:-[a-z0-9]+)*"
+)
 
 REASON_INVALID_CODE = "invalid_request_code"
 REASON_INVALID_SHA = "invalid_commit_sha"
@@ -32,6 +40,7 @@ REASON_INVALID_FINGERPRINT = "invalid_fingerprint"
 REASON_EMPTY_DIFF = "empty_diff"
 REASON_BASE_MOVED = "base_moved"
 REASON_CONTENT_DIFFERS = "content_differs"
+REASON_INVALID_BRANCH = "invalid_branch"
 
 
 class BranchNamingError(ValueError):
@@ -69,10 +78,24 @@ class BranchDecision:
 
 
 def request_branch_name(request_code: str) -> str:
-    """Return `req/<request_code>`. Refuses any code that does not match the strict pattern."""
+    """Return the legacy `req/<request_code>`. Refuses any code that does not match the strict pattern."""
     if REQUEST_CODE_PATTERN.fullmatch(request_code) is None:
         raise BranchNamingError(REASON_INVALID_CODE)
     return f"{BRANCH_PREFIX}{request_code}"
+
+
+def task_slug(summary: str) -> str:
+    """The task text as a branch-safe slug: `Add subnet (dev)` -> `add-subnet-dev`. Never empty."""
+    words = re.sub(r"[^a-z0-9]+", "-", summary.lower()).strip("-")
+    slug = words[:TASK_SLUG_MAX].rstrip("-")
+    return slug or "change"
+
+
+def feature_branch_name(request_code: str, created_on: date, summary: str) -> str:
+    """Return `feature/YYYY-MM-DD-<request_code>-<task-slug>`, the name decided once at claim and reused by retries."""
+    if REQUEST_CODE_PATTERN.fullmatch(request_code) is None:
+        raise BranchNamingError(REASON_INVALID_CODE)
+    return f"{FEATURE_PREFIX}{created_on.isoformat()}-{request_code}-{task_slug(summary)}"
 
 
 def normalize_diff(diff_text: str) -> str:
@@ -92,14 +115,27 @@ def content_fingerprint(diff_text: str) -> str:
     return hashlib.sha256(normalize_diff(diff_text).encode("utf-8")).hexdigest()
 
 
-def decide_branch(request_code: str, fingerprint: str, existing: ExistingBranch | None) -> BranchDecision:
+def resolve_request_branch(request_code: str, branch: str | None = None) -> str:
+    """The request's branch: the stored feature branch when given (it must belong to this request), else legacy."""
+    if branch is None:
+        return request_branch_name(request_code)
+    found = BRANCH_PATTERN.fullmatch(branch)
+    owner = None if found is None else (found.group("legacy") or found.group("feature"))
+    if owner != request_code:
+        raise BranchNamingError(REASON_INVALID_BRANCH)
+    return branch
+
+
+def decide_branch(
+    request_code: str, fingerprint: str, existing: ExistingBranch | None, branch: str | None = None
+) -> BranchDecision:
     """Decide what to do with `req/<request_code>` for a commit with the given content fingerprint.
 
     - No existing branch: CREATE.
     - Existing branch with the same fingerprint: REUSE, keeping the existing commit (no new commit).
     - Existing branch with a different fingerprint: CONFLICT. The branch is not touched.
     """
-    branch = request_branch_name(request_code)
+    branch = resolve_request_branch(request_code, branch)
     _require_fingerprint(fingerprint)
     if existing is None:
         return BranchDecision(action=BranchAction.CREATE, branch_name=branch)

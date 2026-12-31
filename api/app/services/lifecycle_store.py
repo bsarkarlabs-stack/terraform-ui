@@ -264,7 +264,14 @@ class ValidationPipeline:
             promoter = LocalPromoter(
                 SourceHostConfig("github", "local/fixture", str(repo)), self._store, lock=self._lock
             )
-            return promoter.promote(request.request_id, request.patch, request.base_branch, request.base_sha, outcome)
+            return promoter.promote(
+                request.request_id,
+                request.patch,
+                request.base_branch,
+                request.base_sha,
+                outcome,
+                feature_branch=request.feature_branch,
+            )
         except PromotionError as exc:
             self._store.refuse(request.request_id, outcome, exc.reason)
             raise

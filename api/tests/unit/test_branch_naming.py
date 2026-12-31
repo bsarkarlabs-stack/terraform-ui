@@ -176,3 +176,41 @@ def test_module_has_no_process_or_repository_access() -> None:
     assert "subprocess" not in names
     assert "os" not in names
     assert "git" not in names
+
+
+def test_feature_branch_name_has_date_request_and_task_slug() -> None:
+    from datetime import date
+
+    from app.domain.branch_naming import BRANCH_PATTERN, feature_branch_name, task_slug
+
+    name = feature_branch_name(CODE, date(2027, 1, 1), "Add subnet (dev)!")
+    assert name == f"feature/2027-01-01-{CODE}-add-subnet-dev"
+    assert BRANCH_PATTERN.fullmatch(name) is not None
+    assert task_slug("   ") == "change"
+    assert len(task_slug("x" * 200)) <= 40
+    assert task_slug("Add req-foo subnet") == "add-req-foo-subnet"
+
+
+def test_feature_branch_must_belong_to_the_request() -> None:
+    from datetime import date
+
+    from app.domain.branch_naming import feature_branch_name, resolve_request_branch
+
+    name = feature_branch_name(CODE, date(2027, 1, 1), "Add subnet")
+    assert resolve_request_branch(CODE, name) == name
+    assert resolve_request_branch(CODE, None) == f"req/{CODE}"
+    with pytest.raises(BranchNamingError):
+        resolve_request_branch("req-ffffffff", name)
+    with pytest.raises(BranchNamingError):
+        resolve_request_branch(CODE, "main")
+
+
+def test_decide_branch_reuses_the_stored_feature_branch() -> None:
+    from datetime import date
+
+    from app.domain.branch_naming import feature_branch_name
+
+    name = feature_branch_name(CODE, date(2027, 1, 1), "Add subnet")
+    fp = content_fingerprint(DIFF_ONE)
+    decision = decide_branch(CODE, fp, None, branch=name)
+    assert decision.action is BranchAction.CREATE and decision.branch_name == name

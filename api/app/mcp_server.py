@@ -753,6 +753,7 @@ def _start_validation(
             request_id=record.id,
             source_repo=Path(source),
             base_branch=str(binding["base_branch"]),
+            feature_branch=binding.get("feature_branch"),
             base_sha=str(binding["base_sha"]),
             patch=workspaces.verified_diff(record.id, record.diff_sha256),  # E03: the bound, hashed bytes only
             diff_sha256=record.diff_sha256,

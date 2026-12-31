@@ -34,12 +34,17 @@ class FakeWorkspaces:
     created: list[str] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
     fail_create: bool = False
+    branches: dict[str, str | None] = field(default_factory=dict)
 
-    def create(self, request_id: str) -> str:
+    def create(self, request_id: str, feature_branch: str | None = None) -> str:
         if self.fail_create:
             raise WorkspaceError("Source repository is not configured on the platform.")
         self.created.append(request_id)
+        self.branches[request_id] = feature_branch
         return request_id
+
+    def feature_branch(self, request_id: str) -> str | None:
+        return self.branches.get(request_id)
 
     def remove(self, request_id: str) -> None:
         self.removed.append(request_id)

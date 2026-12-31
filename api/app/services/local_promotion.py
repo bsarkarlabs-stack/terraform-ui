@@ -26,7 +26,7 @@ from typing import Final, Protocol
 
 from sqlalchemy import Engine, text
 
-from app.domain.branch_naming import BranchNamingError, request_branch_name
+from app.domain.branch_naming import BranchNamingError, resolve_request_branch
 from app.integrations.source_hosts import SourceHostConfig, SourceHostError, build_source_adapter
 from app.services.validation import PASSED, GitError, ValidationOutcome, candidate_tree, git
 
@@ -132,9 +132,10 @@ class LocalPromoter:
         base_branch: str,
         base_sha: str,
         validation: ValidationOutcome,
+        feature_branch: str | None = None,
     ) -> Promotion:
         try:
-            branch = request_branch_name(request_id)
+            branch = resolve_request_branch(request_id, feature_branch)
         except BranchNamingError as exc:
             raise PromotionError(exc.reason) from exc
         digest = hashlib.sha256(patch.encode("utf-8")).hexdigest()
@@ -159,7 +160,9 @@ class LocalPromoter:
                 promotion = self._recovered(branch, patch)
                 if promotion is None:
                     publish_base = self._publish_base(base_sha, current, patch)
-                    result = self._adapter.publish_request_branch(request_id, patch, base_branch, publish_base)
+                    result = self._adapter.publish_request_branch(
+                        request_id, patch, base_branch, publish_base, branch=branch
+                    )
                     promotion = Promotion(result.branch, result.commit_sha, result.reused)
             except (SourceHostError, BranchNamingError) as exc:
                 raise PromotionError(exc.reason) from exc

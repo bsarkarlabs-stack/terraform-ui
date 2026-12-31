@@ -18,7 +18,7 @@ def test_single_alembic_head_is_the_latest_migration() -> None:
     # that there is exactly one head and that it is the enrollment credential migration (0033).
     cfg = Config(str(API / "alembic.ini"))
     cfg.set_main_option("script_location", str(API / "migrations"))
-    assert ScriptDirectory.from_config(cfg).get_heads() == ["0033_enrollment_credential"]
+    assert ScriptDirectory.from_config(cfg).get_heads() == ["0034_feature_branch_names"]
 
 
 def test_migration_adds_a_closed_by_default_column() -> None:

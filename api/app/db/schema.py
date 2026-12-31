@@ -661,7 +661,7 @@ local_commits = Table(
         ],
         name="fk_local_commits_validation",
     ),
-    CheckConstraint("branch LIKE 'req/%'", name="ck_local_commits_branch"),
+    CheckConstraint("branch LIKE 'req/%' OR branch LIKE 'feature/%'", name="ck_local_commits_branch"),
     CheckConstraint("commit_sha ~ '^[0-9a-f]{40}$' AND base_sha ~ '^[0-9a-f]{40}$'", name="ck_local_commits_sha"),
 )
 

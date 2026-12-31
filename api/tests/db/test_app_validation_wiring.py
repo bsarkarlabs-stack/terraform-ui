@@ -104,6 +104,7 @@ def test_simulated_submit_reaches_code_committed(
         ).scalars()
         assert list(results) == ["passed"]
         branch = conn.execute(select(local_commits.c.branch).where(local_commits.c.request_id == row_id)).scalar_one()
-    assert branch == f"req/{code}"
+    # The claim decides the feature branch (feature/YYYY-MM-DD-<code>-<task>); the commit lands on it, not on req/.
+    assert branch.startswith("feature/") and f"-{code}-" in branch
     assert git(["rev-parse", "HEAD"], cwd=source) == source_head
     assert git(["for-each-ref", "--format=%(refname)"], cwd=source).decode().split() == ["refs/heads/main"]
