@@ -7,18 +7,23 @@ rollback of a state change when its audit or revision write fails.
 
 from __future__ import annotations
 
+import time
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select
 
 from app.auth.identity import Identity
+from app.config import AppSettings
 from app.db.schema import agent_sessions, code_revisions, leases, platform_events, requests
 from app.domain.leases import LeaseError
 from app.domain.request_state import RequestState
+from app.main import create_app
 from app.services.request_queue import RequestQueue
 from app.services.requests_db import create_request, dashboard_actor
+from app.settings import McpSettings
 from app.store.postgres_requests import PostgresRequestStore
 from tests.db.stage_b_support import (
     GOOD_CONFIG,
@@ -283,3 +288,78 @@ def test_t_b8_03_a_failed_audit_or_revision_write_rolls_the_state_change_back(
     with app_engine.connect() as conn:
         revisions = conn.execute(select(code_revisions.c.id).where(code_revisions.c.request_id == request_id)).all()
     assert revisions == []
+
+
+def test_t_b05_01_startup_lifespan_returns_an_expired_claim_to_pending(
+    app_engine: Engine, tmp_path: Path, source: Path
+) -> None:
+    """A claim whose lease ran out before the restart is recovered by the first pass of the app lifespan."""
+    project = make_project(app_engine)
+    target = make_target(app_engine, project)
+    code = _new_request(app_engine, project, target)
+    work = tmp_path / "work"
+    stale = Clock()
+    stale.advance(-(TTL + timedelta(minutes=1)))  # the claim was made a while ago: its lease is already over
+    queue = queue_for(app_engine, work, source, frozenset({project["slug"]}), stale)
+    queue.claim(code, "agent-startup")
+    store = PostgresRequestStore(app_engine)
+    claimed = store.get(code)
+    assert claimed is not None and claimed.state == RequestState.CLAIMED
+
+    mcp = McpSettings(
+        token=None,
+        projects=frozenset({project["slug"]}),
+        work_dir=work,
+        source_repo=None,
+        lease_ttl=TTL,
+        seed_demo=False,
+    )
+    settings = AppSettings(
+        app_env="local",
+        database_url=None,
+        auth_mode="local_test",
+        dev_user_login="startup-recovery",
+        heartbeat_timeout=timedelta(seconds=120),
+        sweep_interval=timedelta(seconds=15),
+        discovery_minutes=0,
+    )
+    app = create_app(mcp, app_settings=settings, engine=app_engine)
+    with TestClient(app):
+        # The first recovery pass runs as a task right after startup. Wait for its state change, bounded.
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            current = store.get(code)
+            if current is not None and current.state == RequestState.PENDING and not (work / code).exists():
+                break
+            time.sleep(0.05)
+
+    final = store.get(code)
+    assert final is not None and final.state == RequestState.PENDING and final.lease is None
+    assert not (work / code).exists()  # the expired claim's clone is removed with it
+    assert audit_actions(app_engine, code)[-1] == "lease.expire"
+    assert _events(app_engine, code, "request.retry_queued") == 1
+
+
+def test_t_b05_02_an_agent_reported_failure_is_not_retried_by_the_sweep(
+    app_engine: Engine, tmp_path: Path, source: Path
+) -> None:
+    """Decision (PM, B05 retry): retries happen only on lease expiry, bounded by max attempts. A Failed state the
+    agent reports is terminal: no sweep moves it back to Pending and no retry is queued."""
+    project = make_project(app_engine)
+    target = make_target(app_engine, project)
+    code = _new_request(app_engine, project, target)
+    clock = Clock()
+    queue = queue_for(app_engine, tmp_path / "work", source, frozenset({project["slug"]}), clock, max_attempts=3)
+    _, token = queue.claim(code, "agent-reported-failure")
+    queue.update_status(code, token, RequestState.FAILED)
+
+    clock.advance(PAST_EXPIRY)  # well past the lease window the claim had
+    recovered = [queue.sweep_all()["recovered"] for _ in range(2)]
+
+    final = PostgresRequestStore(app_engine).get(code)
+    assert recovered == [0, 0]
+    assert final is not None and final.state == RequestState.FAILED and final.lease is None
+    assert final.attempts == 1
+    assert _events(app_engine, code, "request.failed") == 1
+    assert _events(app_engine, code, "request.retry_queued") == 0
+    assert "lease.expire" not in audit_actions(app_engine, code)
