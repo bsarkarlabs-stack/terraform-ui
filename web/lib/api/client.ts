@@ -7,8 +7,6 @@
 // - No cache: every server render asks the API again.
 // - A timeout keeps a slow API from holding a page open.
 
-import { sessionCookieHeaders } from "../session-cookie";
-
 export const API_BASE = process.env.API_BASE_URL ?? "http://127.0.0.1:8000";
 export const API_TIMEOUT_MS = 8000;
 
@@ -108,11 +106,7 @@ export function failureFor(status: number, body: unknown): ApiFailure {
 }
 
 export async function apiCall<T>(method: Method, path: string, options: RequestOptions = {}): Promise<ApiResult<T>> {
-  const headers: Record<string, string> = {
-    accept: "application/json",
-    ...(await sessionCookieHeaders()),
-    ...options.headers,
-  };
+  const headers: Record<string, string> = { accept: "application/json", ...options.headers };
   const init: RequestInit = {
     method,
     cache: "no-store",
