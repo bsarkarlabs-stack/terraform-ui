@@ -16,7 +16,7 @@ from app.auth.identity import Identity
 from app.auth.rbac import ProjectContext
 from app.db.inventory import discovery_runs, inventory_items, terraform_roots
 from app.db.schema import repository_connections, requests, stacks
-from app.services.inventory import ModifyReferenceError, resolve_import_item, resolve_modify_item
+from app.services.inventory import ModifyReferenceError, import_eligibility, resolve_import_item, resolve_modify_item
 from tests.db.helpers import uid
 from tests.db.stage_b_support import make_project, make_target, make_user
 from tests.db.test_inventory_modify import REPOSITORY, REVISION, STACK, _item, _stack
@@ -155,6 +155,31 @@ def test_T_D02_aws_only_is_import_only_and_a_name_match_changes_nothing(app_engi
     with app_engine.begin() as conn:  # same name as the declared resource: a hint, never ownership
         conn.execute(update(inventory_items).where(inventory_items.c.id == item).values(name="app_a"))
     assert _code(lambda: _modify(app_engine, project, target, item)) == "not_managed"
+
+
+def test_T_D02_a_tag_only_match_changes_nothing(app_engine: Engine) -> None:
+    """Tags are hints, never ownership or identity. An AWS-only item whose tags name a declared resource stays
+    import-only, its import eligibility is the same as without the tags, and the mapping still comes only from the
+    caller's explicit stack and address."""
+    project, target = _setup(app_engine)
+    _root(app_engine, project, target, datetime.now(UTC))
+    _config_item(app_engine, project, target)  # the declared aws_subnet.app_a
+    item = _aws_only(app_engine, project, target)
+    user = make_user(app_engine, project, "requester")
+    ctx = ProjectContext(project["id"], project["slug"], Identity(user["id"], user["login"]), "requester")
+    with app_engine.connect() as conn:
+        before = import_eligibility(conn, ctx, item)
+    with app_engine.begin() as conn:  # tags name the declared resource; no other field changes
+        conn.execute(
+            update(inventory_items).where(inventory_items.c.id == item).values(attributes={"tags": {"Name": "app_a"}})
+        )
+    assert _code(lambda: _modify(app_engine, project, target, item)) == "not_managed"
+    with app_engine.connect() as conn:
+        after = import_eligibility(conn, ctx, item)
+    assert before is not None and before.status == "eligible"
+    assert after == before
+    resolved = _import(app_engine, project, target, item)
+    assert (resolved.stack, resolved.terraform_address) == (STACK, ADDRESS)
 
 
 def test_T_D02_controlled_import_needs_an_explicit_mapping_and_returns_it(app_engine: Engine) -> None:
