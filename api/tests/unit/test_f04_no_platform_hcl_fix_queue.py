@@ -215,30 +215,39 @@ def test_T_F04_negative_a_finding_that_needs_a_fix_stays_a_retryable_finding(sou
 
 
 def test_T_F04_retry_limit_exhaustion_is_still_findings_only(source: Path, work: Path) -> None:
-    """At the last allowed run the request closes (F10-2) and the clone is discarded. That is a removal only.
+    """At the last allowed run the request closes (F10-2) and the clone is discarded, by design. The test asserts that
+    outcome; it does not pass on an empty folder.
 
-    The discard is a deliberate terminal action, not HCL generation. So the check is: the workspace after the close is a
-    subset of the workspace before it, with identical bytes for every file that survives. No file is added, no content
-    is changed or written, no HCL is generated, the source repository is untouched, and the response is findings only.
+    - Precondition: the failing provider block really is in the clone before the submit.
+    - After the terminal close the clone is gone (F10-2 discard). The only file left under the workspace root is the
+      stored patch in _diffs/, which is the agent's own submitted change, not platform output.
+    - No HCL is generated or written: no file other than that stored patch exists under the root.
+    - The source repository bytes are unchanged, the request is Failed with no open lease, and the response is terminal,
+      operator_review, findings only, and does not echo the fixture HCL.
     """
     clock = FakeClock()
     queue = _queue(source, work, clock, max_attempts=1)
     _, token = queue.claim(REQUEST, "agent-a")
     (work / REQUEST / "added.tf").write_text(_provider_block(), encoding="utf-8")
     source_before = _snapshot(source)
-    workspace_before = _snapshot(work / REQUEST)
+    clone_before = _snapshot(work / REQUEST)
+    assert b'provider "aws"' in clone_before["added.tf"], "precondition: the failing HCL is in the clone"
 
     result = queue.submit_code_diff(REQUEST, token)
     response = outcome_response(result.id, result.validation, 1)
 
-    workspace_after = _snapshot(work / REQUEST) if (work / REQUEST).exists() else {}
-    removed_only = set(workspace_after) <= set(workspace_before)
-    unchanged_bytes = all(workspace_after[name] == workspace_before[name] for name in workspace_after)
-    assert removed_only, sorted(set(workspace_after) - set(workspace_before))  # nothing added or written
-    assert unchanged_bytes, "a surviving workspace file changed"  # no content changed or generated
-    assert not any(_provider_block().encode() in data for data in workspace_after.values())
+    assert result.state == RequestState.FAILED
+    assert result.lease is None
+    assert not (work / REQUEST).exists(), "F10-2: the clone must be discarded with the terminal close"
+    root_after = _snapshot(work)
+    outside_diffs = sorted(name for name in root_after if not name.startswith("_diffs/"))
+    assert outside_diffs == [], outside_diffs  # no file was added, written or generated in the workspace
+    stored_patches = [name for name in root_after if name.startswith("_diffs/")]
+    assert len(stored_patches) == 1, stored_patches
+    assert b"added.tf" in root_after[stored_patches[0]], "the stored patch must be the agent's own submitted change"
     assert _snapshot(source) == source_before
     assert response["terminal"] is True
     assert response["next_action"] == "operator_review"
+    assert {item["rule_id"] for item in response["findings"]} == {"provider-block"}
     assert decide_retry(attempts=1, max_attempts=1).outcome is RetryOutcome.FAILED
     _assert_findings_only(response, forbidden_text=[_provider_block().strip()])
