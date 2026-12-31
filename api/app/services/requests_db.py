@@ -8,7 +8,8 @@ Rules enforced here:
   returns the same request (200); same actor, same key and different input is 409. Another actor never retrieves
   this request through the key. Whitespace around target_key, resource_type and summary is stripped before hashing.
 - An identical open request for the same target is 409 (partial unique index).
-- A second open request on the same stack is 409 and names the other request code (F.4).
+- A second open request on the same stack is 409 (F.4). It names the other request code only when that request was
+  created by the same actor (D-041); for any other actor the 409 body is the same generic text for every holder.
 - Subnet and security-group rules apply to every origin (services/resource_rules.py).
 - Configuration may not contain secret-looking names or values, and is capped in size. Secrets are referenced
   by name only, never stored.
@@ -33,6 +34,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.auth.identity import Identity
 from app.db.schema import (
+    OPEN_REQUEST_STATES,
     agent_sessions,
     agents,
     idempotency_records,
@@ -50,10 +52,13 @@ from app.registry.catalog_policy import BLOCKED_PREFIXES, ENABLED
 from app.services.audit import record
 from app.services.inventory import record_modify_reference, resolve_modify_item
 from app.services.resource_rules import check_resource_rules
-from app.services.stack_conflict import lock_stack, open_request_code_on_stack, refuse_stack_conflict
+from app.services.stack_conflict import STACK_CONFLICT, lock_stack
 
 SCOPE = "request.create"
 MAX_CONFIG_BYTES = 16384
+# D-041: the 409 for an actor who did not create the holding request. The same text for every holder, so the body never
+# carries the holder's code, state, summary or origin. It keeps the F.4 prefix (the same status and error text).
+STACK_CONFLICT_HELD_BY_OTHER = f"{STACK_CONFLICT} held by another actor"
 __all__ = ["Actor", "contains_secret", "create_request", "cursor_actor", "dashboard_actor", "input_hash"]
 
 
@@ -200,9 +205,7 @@ def _sqlstate(exc: BaseException) -> str | None:
     return getattr(getattr(exc, "orig", None), "sqlstate", None)
 
 
-def _matching_active_stack_id(
-    conn: Connection, project_id: uuid.UUID, target_id: uuid.UUID
-) -> uuid.UUID | None:
+def _matching_active_stack_id(conn: Connection, project_id: uuid.UUID, target_id: uuid.UUID) -> uuid.UUID | None:
     """The target's only active stack, or None when there is none or more than one."""
     found = list(
         conn.execute(
@@ -254,6 +257,51 @@ def _replay_or_refuse(conn: Connection, existing: Any, digest: str) -> tuple[uui
     return existing.result_request_id, code, False
 
 
+@dataclass(frozen=True)
+class _StackHolder:
+    """The open request that holds a stack, with the identity that created it (D-041)."""
+
+    code: str
+    created_by_user_id: uuid.UUID | None
+    created_by_agent_id: uuid.UUID | None
+
+
+def _stack_holder(conn: Connection, project_id: uuid.UUID, stack_id: uuid.UUID) -> _StackHolder | None:
+    row = conn.execute(
+        select(requests.c.code, requests.c.created_by_user_id, requests.c.created_by_agent_id)
+        .where(
+            requests.c.project_id == project_id,
+            requests.c.stack_id == stack_id,
+            requests.c.state.in_(OPEN_REQUEST_STATES),
+        )
+        .order_by(requests.c.created_at, requests.c.code)
+        .limit(1)
+    ).first()
+    if row is None:
+        return None
+    return _StackHolder(
+        code=row.code, created_by_user_id=row.created_by_user_id, created_by_agent_id=row.created_by_agent_id
+    )
+
+
+def _created_by_same_actor(holder: _StackHolder, actor: Actor) -> bool:
+    """D-041: the holder is the same actor when this actor_type created it. A user is identified by user_id (its login),
+    an agent by agent_id (its name). Another actor type never matches."""
+    if actor.actor_type == "user":
+        return actor.user_id is not None and holder.created_by_user_id == actor.user_id
+    if actor.actor_type == "agent":
+        return actor.agent_id is not None and holder.created_by_agent_id == actor.agent_id
+    return False
+
+
+def _refuse_stack_conflict(holder: _StackHolder, actor: Actor) -> None:
+    """D-041: the same actor is told which request holds the stack (C02 shows it). Any other actor gets the generic 409,
+    byte-identical for every holder, so no code, state, summary or origin of another actor's request is disclosed."""
+    if _created_by_same_actor(holder, actor):
+        raise HTTPException(status_code=409, detail=f"{STACK_CONFLICT} {holder.code}")
+    raise HTTPException(status_code=409, detail=STACK_CONFLICT_HELD_BY_OTHER)
+
+
 def create_request(
     conn: Connection,
     *,
@@ -271,6 +319,7 @@ def create_request(
 
     existing_item_id (D.7) names an inventory item of this project and target for a modify request. It is stored in
     the same transaction as the request; a refused reference raises ModifyReferenceError and nothing is written.
+    idempotency_key is the client key. Only its actor-scoped form (D-039) is looked up and stored.
     """
     # D-039: surrounding whitespace is not part of the request. Stripped before the hash and the insert (new requests).
     target_key = target_key.strip()
@@ -326,13 +375,13 @@ def create_request(
     stack_id = _matching_active_stack_id(conn, project_id, target_uuid)
     if stack_id is not None:
         lock_stack(conn, stack_id)
-        other = open_request_code_on_stack(conn, project_id, stack_id)
-        if other is not None:
+        holder = _stack_holder(conn, project_id, stack_id)
+        if holder is not None:
             # A concurrent create with the same key may have committed while this one waited for the stack lock.
             winner = _stored_idempotency(conn, project_id, record_key)
             if winner is not None:
                 return _replay_or_refuse(conn, winner, digest)
-            refuse_stack_conflict(other)
+            _refuse_stack_conflict(holder, actor)
 
     code = f"req-{uuid.uuid4().hex[:8]}"
     try:

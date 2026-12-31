@@ -254,3 +254,36 @@ def test_t_b7_05_live_reconnect_replays_missed_events_once_then_pushes_new_ones(
             time.sleep(0.5)
             fifth = _emit(app_engine, project["id"], "request.failed")
             assert waiting.result(timeout=20) == [fifth]
+
+
+def test_t_b7_06_reconnect_after_more_than_200_events_sends_each_id_once(app_engine: Engine, tmp_path: Path) -> None:
+    """More than the client's 200-id window: a reconnect from the middle replays exactly the rest, each id once."""
+    project = _viewer(app_engine)
+    rows = [
+        {
+            "project_id": project["id"],
+            "event_type": "request.progress",
+            "actor_type": "system",
+            "actor_id": "live-test",
+            "payload": {"state": "Pending", "n": n},
+        }
+        for n in range(250)
+    ]
+    with app_engine.begin() as conn:
+        conn.execute(insert(platform_events), rows)
+        ids = list(
+            conn.execute(
+                select(platform_events.c.id)
+                .where(platform_events.c.project_id == project["id"])
+                .order_by(platform_events.c.id)
+            ).scalars()
+        )
+    assert len(ids) == 250 and len(set(ids)) == 250
+
+    with _live_server(_app(tmp_path, app_engine, project["login"])) as base:
+        everything = _read_ids(base, project["slug"], None, 250)
+        assert everything == ids and len(set(everything)) == len(everything)
+
+        # Reconnect after the 200th event: exactly the remaining 50, each once, in order.
+        resumed = _read_ids(base, project["slug"], ids[199], 50)
+        assert resumed == ids[200:]

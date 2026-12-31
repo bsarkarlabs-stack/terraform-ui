@@ -53,6 +53,8 @@ VALIDATOR = REPO_ROOT / "validator"
 FMT_FAIL = (1, log(fmt=1, tflint=0, trivy=0, init=0, validate=0), {})
 VALIDATE_FAIL = (1, log(fmt=0, tflint=0, trivy=0, init=0, validate=1), {})
 STEP_TIMEOUT = (1, log(fmt=0, tflint=124), {})
+# D-041: the 409 text for a stack held by a different actor. It is the same for every holder.
+GENERIC_DETAIL = "stack already has open request held by another actor"
 
 
 def _read(path: Path) -> str:
@@ -408,7 +410,8 @@ def test_T_F4_01_cursor_create_is_refused_when_dashboard_holds_the_stack(
     app_engine: Engine,  # noqa: F811 - the fixture
     tmp_path: Path,
 ) -> None:
-    """A dashboard create leaves an open request; Cursor create on that stack is refused and names that code."""
+    """A dashboard create leaves an open request; a Cursor create by a different actor on that stack is refused with
+    the generic 409 (D-041): the same text as any other holder, and no holder code, state or origin in the message."""
     project = _project(app_engine, "requester")
     target_id = _target_id(app_engine, project["project_id"], "unified-uat")
     _add_stack(app_engine, project["project_id"], target_id, "stacks/net")
@@ -425,13 +428,18 @@ def test_T_F4_01_cursor_create_is_refused_when_dashboard_holds_the_stack(
     assert stored.state == "Pending"
     assert stored.origin == "dashboard"
 
-    with pytest.raises(ToolError, match=rf"stack already has open request {first_code}"):
+    with pytest.raises(ToolError) as refused:
         _cursor_create(
             _cursor_mcp(app_engine, tmp_path, project["slug"]),
             project["slug"],
             _second_body(cidr_block="10.10.7.0/24", subnet_name="app-private-e"),
             f"f4-cursor-{uid()}-key",
         )
+    # The MCP wrapper prefixes the tool name; the refusal itself is the generic text for a different actor.
+    assert str(refused.value).endswith(GENERIC_DETAIL)
+    assert first_code not in str(refused.value)
+    assert "Pending" not in str(refused.value)
+    assert "dashboard" not in str(refused.value)
 
     assert _request_count(app_engine, project["project_id"]) == 1
     still_open = _open_row(app_engine, first_code)
@@ -444,7 +452,8 @@ def test_T_F4_01_dashboard_create_is_refused_when_cursor_holds_the_stack(
     app_engine: Engine,  # noqa: F811 - the fixture
     tmp_path: Path,
 ) -> None:
-    """A Cursor create leaves an open request; dashboard POST on that stack returns 409 and names the Cursor code."""
+    """A Cursor create leaves an open request; a dashboard POST by a different actor on that stack returns the generic
+    409 (D-041): the exact generic body, with no holder code, state or origin."""
     project = _project(app_engine, "requester")
     target_id = _target_id(app_engine, project["project_id"], "unified-uat")
     _add_stack(app_engine, project["project_id"], target_id, "stacks/net")
@@ -470,8 +479,10 @@ def test_T_F4_01_dashboard_create_is_refused_when_cursor_holds_the_stack(
         )
 
     assert blocked.status_code == 409, blocked.text
-    assert first_code in str(blocked.json()["detail"])
-    assert "stack already has open request" in str(blocked.json()["detail"])
+    assert blocked.json() == {"detail": GENERIC_DETAIL}
+    assert first_code not in blocked.text
+    assert "Pending" not in blocked.text
+    assert "cursor" not in blocked.text
     assert _request_count(app_engine, project["project_id"]) == 1
     still_open = _open_row(app_engine, first_code)
     assert still_open.stack_id is not None
