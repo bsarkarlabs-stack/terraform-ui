@@ -66,6 +66,7 @@ def test_binding_records_base_stack_session_and_diff_reference(tmp_path: Path, s
         "diff_ref": ref,
         "diff_sha256": hashlib.sha256(patch.encode("utf-8")).hexdigest(),
         "feature_branch": None,  # this claim passed no feature branch name
+        "workspace_mode": "isolated",
     }
     assert git(source, "rev-parse", "HEAD") == head
     assert git(source, "status", "--porcelain") == ""

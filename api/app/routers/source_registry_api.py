@@ -10,12 +10,14 @@ import os
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from app.auth.identity import runtime_engine
 from app.auth.rbac import ProjectContext, require_project
-from app.db.schema import repository_connections
+from app.db.schema import projects, repository_connections
 from app.discovery.source_registry import RegistryError, load_registry
+from app.domain.workspace_mode import DEFAULT_MODE, REASON_UNKNOWN_MODE, is_valid_mode
+from app.feature_flags import require_feature
 from app.services.audit import record
 
 router = APIRouter(prefix="/api/v1/projects", tags=["projects"])
@@ -82,3 +84,56 @@ def link_repository_source(
             detail={"source_name": name},
         )
     return {"label": label, "source_name": name}
+
+
+class WorkspaceModeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: str = Field(max_length=16)
+
+
+class WorkspaceModeOut(BaseModel):
+    mode: str
+
+
+@router.get(
+    "/{slug}/workspace-mode",
+    response_model=WorkspaceModeOut,
+    dependencies=[Depends(require_feature("workspace_mode"))],
+)
+def read_workspace_mode(
+    request: Request,
+    ctx: ProjectContext = Depends(require_project("read")),
+) -> dict[str, str]:
+    with runtime_engine(request).connect() as conn:
+        mode = conn.execute(select(projects.c.workspace_mode).where(projects.c.id == ctx.project_id)).scalar()
+    return {"mode": mode or DEFAULT_MODE}
+
+
+@router.put(
+    "/{slug}/workspace-mode",
+    response_model=WorkspaceModeOut,
+    dependencies=[Depends(require_feature("workspace_mode"))],
+)
+def set_workspace_mode(
+    body: WorkspaceModeIn,
+    request: Request,
+    ctx: ProjectContext = Depends(require_project("manage_project")),
+) -> dict[str, str]:
+    """isolated (the default) or worktree. Changing it affects the next claim only; existing claims keep their mode."""
+    if not is_valid_mode(body.mode):
+        raise HTTPException(status_code=400, detail=REASON_UNKNOWN_MODE)
+    engine = runtime_engine(request)
+    with engine.begin() as conn:
+        conn.execute(update(projects).where(projects.c.id == ctx.project_id).values(workspace_mode=body.mode))
+        record(
+            conn,
+            project_id=ctx.project_id,
+            actor_type="user",
+            actor_id=ctx.identity.login,
+            action="project.workspace_mode",
+            outcome="allowed",
+            target_type="project",
+            target_id=str(ctx.project_id),
+            detail={"mode": body.mode},
+        )
+    return {"mode": body.mode}

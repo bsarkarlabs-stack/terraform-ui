@@ -45,6 +45,7 @@ FEATURES: dict[str, Feature] = {
     "onboarding_edit": Feature("K05", "Onboarding edit and disconnect"),
     "onboarding_connections": Feature("K01", "Onboarding connection references panel"),
     "project_wizard": Feature("K00", "Create Project wizard (saved drafts, validation, create)"),
+    "workspace_mode": Feature("D6", "Per-project workspace mode: git worktree of the linked source"),
 }
 
 

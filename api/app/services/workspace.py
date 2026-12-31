@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING
 from app.discovery.config import ConnectionDetailError, local_source_path
 from app.domain.secret_check import secret_rules_in
 from app.domain.submission_rules import files_outside_stack, stack_parts
+from app.domain.workspace_mode import ISOLATED, WORKTREE
 
 if TYPE_CHECKING:
     from app.services.workspace_binding import BindingResolver, SourceBinding
@@ -177,6 +178,8 @@ class Workspaces:
             raise WorkspaceError("Source repository must be a local absolute path on the platform.") from exc
         if source is None:
             raise WorkspaceError("Source repository is not configured on the platform.")
+        if bound is not None and bound.mode == WORKTREE:
+            return self._create_worktree(request_id, source, bound, feature_branch)
         self._root.mkdir(parents=True, exist_ok=True)
         self.remove(request_id)  # a stale folder from an earlier crash is replaced, never reused
         # Cloned and checked where the agent cannot write, then handed over.
@@ -194,6 +197,57 @@ class Workspaces:
         except (WorkspaceError, OSError):
             _remove_tree(staging)
             self.remove(request_id)  # failure: never leave a half-made clone behind (T2-06)
+            raise
+        return path.name
+
+    def _create_worktree(
+        self,
+        request_id: str,
+        source: Path,
+        bound: SourceBinding,
+        feature_branch: str | None,
+    ) -> str:
+        """Worktree mode: a `git worktree` of the source at its committed HEAD, on the request's feature branch.
+
+        Only read calls run in the source checkout. The worktree is created from the committed HEAD, so uncommitted
+        files in the source are never part of it, and the source's files, index and current branch do not change.
+        A feature branch that already holds other commits is refused, never reset or reused.
+        """
+        if feature_branch is None:
+            raise WorkspaceError("Worktree mode needs a feature branch for this request.")
+        if _run_git(["rev-parse", "--is-inside-work-tree"], cwd=source).strip() != "true":
+            raise WorkspaceError("The configured source is not a Git repository.")
+        base_branch = _run_git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=source).strip()
+        if base_branch == "HEAD":
+            raise WorkspaceError("The configured source is not on a branch. Its base cannot be verified.")
+        base_sha = _run_git(["rev-parse", "--verify", "HEAD^{commit}"], cwd=source).strip()
+        path = self.path_for(request_id)
+        self._root.mkdir(parents=True, exist_ok=True)
+        self.remove(request_id)  # a worktree or folder from an earlier claim is detached and replaced
+        existing = _run_git(
+            ["for-each-ref", "--format=%(objectname)", f"refs/heads/{feature_branch}"], cwd=source
+        ).strip()
+        if existing and existing != base_sha:
+            raise WorkspaceError(
+                "The feature branch already holds other commits in the source. Resolve it before claiming again."
+            )
+        try:
+            if existing:
+                # A retry after a release: the branch still sits at the base, so it is reused as it is.
+                _run_git(["worktree", "add", "--", str(path), feature_branch], cwd=source)
+            else:
+                _run_git(["worktree", "add", "-b", feature_branch, "--", str(path), base_sha], cwd=source)
+            self._write_binding(
+                request_id,
+                source,
+                path,
+                bound,
+                feature_branch,
+                base=(base_branch, base_sha),
+                mode=WORKTREE,
+            )
+        except (WorkspaceError, OSError):
+            self.remove(request_id)  # never leave a half-made worktree registered in the source
             raise
         return path.name
 
@@ -220,10 +274,17 @@ class Workspaces:
         path: Path,
         bound: SourceBinding | None,
         feature_branch: str | None = None,
+        *,
+        base: tuple[str, str] | None = None,
+        mode: str = ISOLATED,
     ) -> None:
-        commit = _run_git(["rev-parse", "--verify", "HEAD^{commit}"], cwd=path).strip()
-        # A detached HEAD reports "HEAD" here, which the validator records as the base branch.
-        branch = _run_git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=path).strip()
+        if base is None:
+            commit = _run_git(["rev-parse", "--verify", "HEAD^{commit}"], cwd=path).strip()
+            # A detached HEAD reports "HEAD" here, which the validator records as the base branch.
+            branch = _run_git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=path).strip()
+        else:
+            # Worktree mode: the base is read from the source before the worktree gets its feature branch.
+            branch, commit = base
         stack = bound.stack_dir if bound is not None else "."
         if bound is not None:
             if branch == "HEAD":
@@ -242,6 +303,7 @@ class Workspaces:
                 "diff_ref": None,
                 "diff_sha256": None,
                 "feature_branch": feature_branch,
+                "workspace_mode": mode,
             },
         )
 
@@ -283,7 +345,30 @@ class Workspaces:
         )
 
     def remove(self, request_id: str) -> None:
-        _remove_tree(self.path_for(request_id))
+        """Delete the request's folder. A worktree is unregistered from its source first, so no metadata is left."""
+        path = self.path_for(request_id)
+        source = self._worktree_source(request_id) if path.exists() else None
+        if source is not None:
+            try:
+                _run_git(["worktree", "remove", "--force", "--", str(path)], cwd=source)
+            except WorkspaceError:
+                pass  # the folder is removed below; the prune after it clears the registration
+        _remove_tree(path)
+        if source is not None:
+            try:
+                _run_git(["worktree", "prune"], cwd=source)
+            except WorkspaceError:
+                logger.warning("worktree prune did not run for a released request")
+
+    def _worktree_source(self, request_id: str) -> Path | None:
+        """The source checkout of a worktree-mode binding, or None. Never raises: removal must still run."""
+        try:
+            data = self.binding(request_id)
+        except WorkspaceError:
+            return None
+        if data is None or data.get("workspace_mode") != WORKTREE or not data.get("source"):
+            return None
+        return Path(str(data["source"]))
 
     def collect_diff(self, request_id: str) -> tuple[tuple[str, ...], str]:
         """Read the file list and patch of the clone's files against the bound base. Nothing is committed.

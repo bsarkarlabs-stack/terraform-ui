@@ -19,7 +19,8 @@ export type FeatureName =
   | "agent_recovery"
   | "onboarding_edit"
   | "onboarding_connections"
-  | "project_wizard";
+  | "project_wizard"
+  | "workspace_mode";
 
 export async function featureEnabled(name: FeatureName): Promise<boolean> {
   const result = await apiGet<Partial<Record<FeatureName, boolean>>>("/api/v1/features");

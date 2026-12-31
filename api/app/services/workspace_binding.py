@@ -13,9 +13,10 @@ from pathlib import Path
 
 from sqlalchemy import Engine, select
 
-from app.db.schema import leases, requests, stacks
+from app.db.schema import leases, projects, requests, stacks
 from app.discovery.config import resolve_project_source
 from app.discovery.source_registry import linked_path
+from app.domain.workspace_mode import DEFAULT_MODE
 from app.services.connection_sources import connection_name_for_stack
 from app.services.workspace import WorkspaceError
 
@@ -25,6 +26,7 @@ class SourceBinding:
     source: Path
     stack_dir: str  # "." when the target has no stack on record
     session_id: str | None  # the agent session that holds the open lease
+    mode: str = DEFAULT_MODE  # isolated (own clone) or worktree (git worktree of the linked source)
 
 
 BindingResolver = Callable[[str], SourceBinding]
@@ -52,6 +54,9 @@ def database_resolver(engine: Engine, environ: Mapping[str, str]) -> BindingReso
             session_id = conn.execute(
                 select(leases.c.agent_session_id).where(leases.c.request_id == row.id, leases.c.released_at.is_(None))
             ).scalar()
+            mode = conn.execute(
+                select(projects.c.workspace_mode).where(projects.c.id == row.project_id)
+            ).scalar() or DEFAULT_MODE
         source = resolve_project_source(
             has_connection=connected, connection_source=linked_path(linked_name, settings), environ=settings
         ).path
@@ -62,6 +67,6 @@ def database_resolver(engine: Engine, environ: Mapping[str, str]) -> BindingReso
         if len(directories) > 1:
             raise WorkspaceError("The target has more than one stack and the request names none.")
         stack_dir = directories[0] if directories else "."
-        return SourceBinding(source, stack_dir, None if session_id is None else str(session_id))
+        return SourceBinding(source, stack_dir, None if session_id is None else str(session_id), str(mode))
 
     return resolve

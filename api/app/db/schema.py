@@ -132,9 +132,11 @@ projects = Table(
     Column("policy_label", _str(64), nullable=False, server_default="standard"),
     Column("status", _str(16), nullable=False, server_default="active"),
     Column("mcp_enabled", Boolean, nullable=False, server_default=text("false")),
+    Column("workspace_mode", _str(16), nullable=False, server_default="isolated"),
     _created(),
     Column("updated_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
     _in("projects", "status", ("active", "archived")),
+    _in("projects", "workspace_mode", ("isolated", "worktree")),
     CheckConstraint("char_length(policy_label) BETWEEN 1 AND 64", name="ck_projects_policy_label_len"),
 )
 
