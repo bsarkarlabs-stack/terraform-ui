@@ -340,12 +340,27 @@ def test_t_b05_01_startup_lifespan_returns_an_expired_claim_to_pending(
     assert _events(app_engine, code, "request.retry_queued") == 1
 
 
+def _close_leases_left_open_by_earlier_tests(engine: Engine, work: Path, source: Path, project_slug: str) -> None:
+    """Closes every lease that earlier tests left open in the shared database.
+
+    The database is created once per session and sweep_all() is a platform-wide pass over every project (B.6), so a
+    count of its recoveries includes claims made by other tests. test_t_b8_03 deliberately keeps its claim open after
+    a refused submit (its state stays CLAIMED), so that lease is still live when this test moves its clock forward and
+    the sweep would count it. One pass at a clock far enough ahead closes every lease opened so far. The counts this
+    test then reads describe only its own request.
+    """
+    drain = Clock()
+    drain.advance(timedelta(days=1))
+    queue_for(engine, work, source, frozenset({project_slug}), drain).sweep_all()
+
+
 def test_t_b05_02_an_agent_reported_failure_is_not_retried_by_the_sweep(
     app_engine: Engine, tmp_path: Path, source: Path
 ) -> None:
     """Decision (PM, B05 retry): retries happen only on lease expiry, bounded by max attempts. A Failed state the
     agent reports is terminal: no sweep moves it back to Pending and no retry is queued."""
     project = make_project(app_engine)
+    _close_leases_left_open_by_earlier_tests(app_engine, tmp_path / "work", source, project["slug"])
     target = make_target(app_engine, project)
     code = _new_request(app_engine, project, target)
     clock = Clock()
