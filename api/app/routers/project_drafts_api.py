@@ -1,0 +1,243 @@
+"""Create Project wizard: saved drafts, validation and creation (feature project_wizard, off answers 404).
+
+A draft belongs to its creator. Other users get 404 for it, whatever their role. Saving never creates a project.
+Creating a project needs the platform admin right (the same rule as POST /api/v1/projects), and every validated step
+must pass first. The project row is written by the existing create route, so its rules and audit apply unchanged.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select, update
+
+from app.auth.identity import Identity, current_identity, runtime_engine
+from app.db.schema import project_drafts
+from app.feature_flags import require_feature
+from app.routers.project_admin_api import _refuse_account_ids, create_project
+from app.services.project_wizard import STEP_TITLES, blocking_issues, validate_draft
+
+router = APIRouter(
+    prefix="/api/v1/project-drafts",
+    tags=["projects"],
+    dependencies=[Depends(require_feature("project_wizard"))],
+)
+
+MAX_PAYLOAD_BYTES = 64 * 1024
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class DraftCreateIn(_Strict):
+    name: str = Field(default="", max_length=120)
+    step: int = Field(default=1, ge=1, le=9)
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class DraftSaveIn(_Strict):
+    name: str | None = Field(default=None, max_length=120)
+    step: int | None = Field(default=None, ge=1, le=9)
+    payload: dict[str, Any]
+
+
+class DraftSummaryOut(BaseModel):
+    id: str
+    name: str
+    step: int
+    status: str
+    project_slug: str | None
+    updated_at: datetime
+
+
+class DraftOut(DraftSummaryOut):
+    payload: dict[str, Any]
+    created_at: datetime
+
+
+class StepStatusOut(BaseModel):
+    title: str
+    status: str
+    issues: list[dict[str, str]]
+
+
+class ValidationOut(BaseModel):
+    ready: bool
+    steps: dict[int, StepStatusOut]
+
+
+def _check_size(payload: dict[str, Any]) -> None:
+    if len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) > MAX_PAYLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="The draft is too large to save.")
+    _refuse_account_ids(_Carrier(payload))
+
+
+class _Carrier:
+    """Lets the shared account-ID check walk any payload: it reads model_dump() like a request body."""
+
+    def __init__(self, payload: dict[str, Any]) -> None:
+        self._payload = payload
+
+    def model_dump(self) -> dict[str, Any]:
+        return {"payload": self._payload}
+
+
+def _summary(row: Any) -> DraftSummaryOut:
+    return DraftSummaryOut(
+        id=str(row.id),
+        name=row.name,
+        step=row.step,
+        status=row.status,
+        project_slug=row.project_slug,
+        updated_at=row.updated_at,
+    )
+
+
+def _full(row: Any) -> DraftOut:
+    return DraftOut(
+        id=str(row.id),
+        name=row.name,
+        step=row.step,
+        status=row.status,
+        project_slug=row.project_slug,
+        updated_at=row.updated_at,
+        created_at=row.created_at,
+        payload=row.payload or {},
+    )
+
+
+def _owned(conn: Any, draft_id: uuid.UUID, identity: Identity) -> Any:
+    row = conn.execute(
+        select(project_drafts).where(
+            project_drafts.c.id == draft_id,
+            project_drafts.c.owner_user_id == identity.user_id,
+        )
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    return row
+
+
+@router.get("", response_model=list[DraftSummaryOut])
+def list_drafts(request: Request, identity: Identity = Depends(current_identity)) -> list[DraftSummaryOut]:
+    with runtime_engine(request).connect() as conn:
+        rows = conn.execute(
+            select(project_drafts)
+            .where(project_drafts.c.owner_user_id == identity.user_id)
+            .order_by(project_drafts.c.updated_at.desc())
+        ).all()
+    return [_summary(row) for row in rows]
+
+
+@router.post("", response_model=DraftOut, status_code=201)
+def create_draft(
+    body: DraftCreateIn,
+    request: Request,
+    identity: Identity = Depends(current_identity),
+) -> DraftOut:
+    _check_size(body.payload)
+    with runtime_engine(request).begin() as conn:
+        row = conn.execute(
+            project_drafts.insert()
+            .values(
+                owner_user_id=identity.user_id,
+                name=body.name.strip(),
+                step=body.step,
+                payload=body.payload,
+                status="draft",
+            )
+            .returning(project_drafts)
+        ).one()
+    return _full(row)
+
+
+@router.get("/{draft_id}", response_model=DraftOut)
+def read_draft(
+    draft_id: uuid.UUID,
+    request: Request,
+    identity: Identity = Depends(current_identity),
+) -> DraftOut:
+    with runtime_engine(request).connect() as conn:
+        return _full(_owned(conn, draft_id, identity))
+
+
+@router.put("/{draft_id}", response_model=DraftOut)
+def save_draft(
+    draft_id: uuid.UUID,
+    body: DraftSaveIn,
+    request: Request,
+    identity: Identity = Depends(current_identity),
+) -> DraftOut:
+    _check_size(body.payload)
+    with runtime_engine(request).begin() as conn:
+        row = _owned(conn, draft_id, identity)
+        if row.status == "created":
+            raise HTTPException(status_code=409, detail="This draft already created its project.")
+        values: dict[str, Any] = {"payload": body.payload, "updated_at": datetime.now().astimezone()}
+        if body.name is not None:
+            values["name"] = body.name.strip()
+        if body.step is not None:
+            values["step"] = body.step
+        updated = conn.execute(
+            update(project_drafts).where(project_drafts.c.id == draft_id).values(**values).returning(project_drafts)
+        ).one()
+    return _full(updated)
+
+
+@router.post("/{draft_id}/validate", response_model=ValidationOut)
+def validate(
+    draft_id: uuid.UUID,
+    request: Request,
+    identity: Identity = Depends(current_identity),
+) -> ValidationOut:
+    with runtime_engine(request).connect() as conn:
+        row = _owned(conn, draft_id, identity)
+    report = validate_draft(row.payload or {})
+    ready = not blocking_issues(row.payload or {})
+    return ValidationOut(
+        ready=ready,
+        steps={step: StepStatusOut(**data) for step, data in report.items()},
+    )
+
+
+@router.post("/{draft_id}/create", response_model=dict[str, Any], status_code=201)
+def create(
+    draft_id: uuid.UUID,
+    request: Request,
+    identity: Identity = Depends(current_identity),
+) -> dict[str, Any]:
+    if not identity.platform_admin:
+        raise HTTPException(status_code=403, detail="not allowed for your role")
+    with runtime_engine(request).connect() as conn:
+        row = _owned(conn, draft_id, identity)
+    if row.status == "created":
+        raise HTTPException(status_code=409, detail="This draft already created its project.")
+    issues = blocking_issues(row.payload or {})
+    if issues:
+        raise HTTPException(
+            status_code=422,
+            detail={"ready": False, "issues": [issue.as_dict() for issue in issues]},
+        )
+    project = (row.payload or {}).get("project") or {}
+    created = create_project(
+        request=request,
+        raw={
+            "slug": str(project.get("slug", "")).strip(),
+            "name": str(project.get("name", "")).strip(),
+            "description": str(project.get("description", "")).strip(),
+        },
+        identity=identity,
+    )
+    with runtime_engine(request).begin() as conn:
+        conn.execute(
+            update(project_drafts)
+            .where(project_drafts.c.id == draft_id)
+            .values(status="created", project_slug=created.slug, updated_at=datetime.now().astimezone())
+        )
+    return {"slug": created.slug, "draft_id": str(draft_id), "steps": STEP_TITLES}

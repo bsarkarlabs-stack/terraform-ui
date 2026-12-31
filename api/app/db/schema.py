@@ -24,6 +24,7 @@ from sqlalchemy import (
     Index,
     Integer,
     MetaData,
+    SmallInteger,
     String,
     Table,
     UniqueConstraint,
@@ -855,3 +856,23 @@ INVENTORY_MUTABLE_TABLES = (
 MUTABLE_TABLES = tuple(t.name for t in metadata.sorted_tables if t.name not in APPEND_ONLY_TABLES) + (
     INVENTORY_MUTABLE_TABLES
 )
+
+
+# Project onboarding drafts (migration 0032): the Create Project wizard's saved answers, owned by one user.
+project_drafts = Table(
+    "project_drafts",
+    metadata,
+    _id(),
+    Column("owner_user_id", cast(Any, Uuid), ForeignKey("users.id"), nullable=False),
+    Column("name", _str(120), nullable=False, server_default=""),
+    Column("payload", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    Column("step", SmallInteger, nullable=False, server_default=text("1")),
+    Column("status", _str(16), nullable=False, server_default="draft"),
+    Column("project_slug", _str(64), nullable=True),
+    _created(),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
+    CheckConstraint("status IN ('draft', 'created')", name="ck_project_drafts_status"),
+    CheckConstraint("step BETWEEN 1 AND 9", name="ck_project_drafts_step"),
+)
+# The runtime UPDATEs drafts (save, rename, step). Listed here because this table is defined after MUTABLE_TABLES above.
+MUTABLE_TABLES = MUTABLE_TABLES + ("project_drafts",)

@@ -1,0 +1,170 @@
+"""Create Project wizard rules (app/services/project_wizard.py): a complete draft passes, and each rule refuses its
+bad input with the field named. Host tests; no database, no network, no Git provider."""
+
+from __future__ import annotations
+
+import copy
+
+import pytest
+
+from app.services import project_wizard as wiz
+
+TAGS = {
+    "Project": "payments",
+    "Environment": "uat",
+    "Owner": "platform-team",
+    "Application": "ledger api",
+    "CostCenter": "CC-1042",
+    "BusinessUnit": "Finance",
+    "ManagedBy": "terraform",
+    "DataClassification": "confidential",
+    "Criticality": "high",
+}
+
+
+def _valid() -> dict:
+    return {
+        "project": {
+            "slug": "payments-uat",
+            "name": "Payments UAT",
+            "description": "Optional text",
+            "tags": dict(TAGS),
+            "custom_tags": [{"key": "Team", "value": "payments"}],
+        },
+        "git": {
+            "provider": "github",
+            "repository_url": "https://github.com/example-org/payments-terraform",
+            "default_branch": "main",
+            "branches": ["main", "uat"],
+        },
+        "terraform": {"directory": "envs/uat", "modules_directory": "modules"},
+    }
+
+
+def _fields(issues: list[wiz.Issue]) -> set[str]:
+    return {issue.field for issue in issues}
+
+
+def test_complete_draft_passes_every_validated_step() -> None:
+    payload = _valid()
+    assert wiz.blocking_issues(payload) == []
+    report = wiz.validate_draft(payload)
+    assert [report[s]["status"] for s in (1, 2, 5)] == ["valid", "valid", "valid"]
+    assert all(report[s]["status"] == "not_validated" for s in (3, 4, 6, 7, 8, 9))
+
+
+def test_each_mandatory_tag_is_required() -> None:
+    for tag in wiz.DEFAULT_MANDATORY_TAGS:
+        payload = _valid()
+        payload["project"]["tags"][tag] = "   "
+        assert f"project.tags.{tag}" in _fields(wiz.validate_project(payload)), tag
+
+
+def test_fixed_tag_values_are_checked() -> None:
+    payload = _valid()
+    payload["project"]["tags"]["Environment"] = "qa"
+    payload["project"]["tags"]["Criticality"] = "severe"
+    payload["project"]["tags"]["DataClassification"] = "secret"
+    found = _fields(wiz.validate_project(payload))
+    assert {"project.tags.Environment", "project.tags.Criticality", "project.tags.DataClassification"} <= found
+
+
+def test_account_id_and_secret_like_tags_are_refused() -> None:
+    payload = _valid()
+    payload["project"]["tags"]["CostCenter"] = "123456789012"
+    assert "project.tags.CostCenter" in _fields(wiz.validate_project(payload))
+
+
+def test_bad_slug_and_name_are_named() -> None:
+    payload = _valid()
+    payload["project"]["slug"] = "Payments UAT"
+    payload["project"]["name"] = ""
+    found = _fields(wiz.validate_project(payload))
+    assert {"project.slug", "project.name"} <= found
+
+
+def test_custom_tags_reject_duplicates_of_mandatory_tags() -> None:
+    payload = _valid()
+    payload["project"]["custom_tags"] = [{"key": "Owner", "value": "x"}, {"key": "1bad", "value": "y"}]
+    found = _fields(wiz.validate_project(payload))
+    assert {"project.custom_tags.0", "project.custom_tags.1"} <= found
+
+
+def test_too_many_custom_tags_is_refused() -> None:
+    payload = _valid()
+    payload["project"]["custom_tags"] = [{"key": f"K{i}", "value": "v"} for i in range(wiz.MAX_CUSTOM_TAGS + 1)]
+    assert "project.custom_tags" in _fields(wiz.validate_project(payload))
+
+
+@pytest.mark.parametrize(
+    "url, field_hint",
+    [
+        ("http://github.com/example-org/repo", "https"),
+        ("https://user:token@github.com/example-org/repo", "credentials"),
+        ("https://github.com/example-org/repo?x=1", "query"),
+        ("https://gitlab.com/example-org/repo", "must be on github.com"),
+        ("https://github.com/example-org", "owner/repository"),
+        ("https://github.com/example org/repo", "spaces"),
+    ],
+)
+def test_repository_url_rules(url: str, field_hint: str) -> None:
+    payload = _valid()
+    payload["git"]["repository_url"] = url
+    issues = wiz.validate_git(payload)
+    assert any(i.field == "git.repository_url" and field_hint in i.message for i in issues), issues
+
+
+def test_azure_devops_needs_the_git_path_form() -> None:
+    payload = _valid()
+    payload["git"] = {
+        "provider": "azure_devops",
+        "repository_url": "https://dev.azure.com/org/proj/repo",
+        "default_branch": "main",
+    }
+    assert any("_git" in i.message for i in wiz.validate_git(payload))
+    payload["git"]["repository_url"] = "https://dev.azure.com/org/proj/_git/repo"
+    assert wiz.validate_git(payload) == []
+
+
+@pytest.mark.parametrize("branch", ["../etc", "-x", "/main", "a..b", "bad branch", ""])
+def test_branch_names_are_checked(branch: str) -> None:
+    payload = _valid()
+    payload["git"]["default_branch"] = branch
+    assert "git.default_branch" in _fields(wiz.validate_git(payload))
+
+
+@pytest.mark.parametrize("path", ["/abs/path", "envs/../secrets", "a//b", "C:\\x"])
+def test_terraform_directory_must_be_relative_inside_the_repository(path: str) -> None:
+    payload = _valid()
+    payload["terraform"]["directory"] = path
+    assert "terraform.directory" in _fields(wiz.validate_terraform(payload))
+
+
+def test_root_directory_is_allowed() -> None:
+    payload = _valid()
+    payload["terraform"]["directory"] = "."
+    assert wiz.validate_terraform(payload) == []
+
+
+def test_invalid_step_blocks_creation_but_not_saving() -> None:
+    payload = copy.deepcopy(_valid())
+    payload["project"]["tags"]["Owner"] = ""
+    assert wiz.blocking_issues(payload)  # create refuses
+    report = wiz.validate_draft(payload)
+    assert report[1]["status"] == "invalid"  # save still stores; the step says what is missing
+
+
+def test_mandatory_tag_list_can_be_configured_per_installation(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SBE_MANDATORY_TAGS", "Project, Owner")
+    assert wiz.mandatory_tags() == ("Project", "Owner")
+    payload = _valid()
+    assert wiz.validate_project(payload) == []  # Application etc. are no longer mandatory here
+    monkeypatch.setenv("SBE_MANDATORY_TAGS", "Bad Name,Owner")
+    with pytest.raises(ValueError):
+        wiz.mandatory_tags()
+
+
+def test_no_terraform_text_is_produced() -> None:
+    # The wizard stores tag policy as data. It never renders HCL: Cursor writes Terraform (platform rule).
+    report = wiz.validate_draft(_valid())
+    assert "locals" not in str(report) and "default_tags" not in str(report)

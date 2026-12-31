@@ -34,6 +34,7 @@ from app.routers import (
     platform_api,
     project_activation_api,
     project_admin_api,
+    project_drafts_api,
     projects_api,
     projects_ec2_pilot_api,
     requests_api,
@@ -193,6 +194,7 @@ def create_app(
     app.include_router(agent_enrollments_api.router)
     app.include_router(mcp_access_api.router)
     app.include_router(source_stacks_api.router)
+    app.include_router(project_drafts_api.router)
     app.include_router(features_api.router)
     app.include_router(project_activation_api.router)
     # Each route of runs_api checks the simulated_apply flag itself (off answers 404).
