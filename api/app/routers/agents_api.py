@@ -26,9 +26,15 @@ from sqlalchemy import select
 from app.auth.identity import runtime_engine
 from app.auth.rbac import ProjectContext, require_project, visible_target_ids
 from app.db.schema import requests
+from app.feature_flags import require_feature
 from app.services.agent_loss import check_timeline, count_by_type, load_timeline, recovery_row_counts
 
-router = APIRouter(prefix="/api/v1/projects/{slug}", tags=["agent-recovery"])
+# require_feature answers 404 while the flag is off (D-035). The name must be registered in FEATURES first.
+router = APIRouter(
+    prefix="/api/v1/projects/{slug}",
+    tags=["agent-recovery"],
+    dependencies=[Depends(require_feature("agent_recovery"))],
+)
 
 
 class TimelineEventOut(BaseModel):

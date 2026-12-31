@@ -28,6 +28,7 @@ from app.db.schema import (
 from app.domain.leases import LeaseError
 from app.domain.request_state import RequestState
 from app.integrations.interfaces import NotConfiguredDeploymentResult, NotConfiguredError
+from app.services.agent_loss import check_timeline, load_timeline, recovery_row_counts
 from app.services.background_executor import NotConfigured, StartOutcome, offer_queued_job
 from app.services.request_queue import RequestQueue
 from app.services.requests_db import create_request, dashboard_actor
@@ -306,3 +307,28 @@ def test_t_e04_05_recovery_requeues_manual_work_only_and_background_work_stays_r
     # The external result is unavailable and says so; recovery never invents one.
     with pytest.raises(NotConfiguredError, match="not configured"):
         NotConfiguredDeploymentResult().read(world.code)
+
+
+@pytest.mark.simulated
+def test_t_e04_06_recovery_timeline_is_read_from_committed_platform_events(app_engine: Engine, tmp_path: Path) -> None:
+    """The reader that backs GET .../recovery-timeline reads the rows the queue committed, in event ID order."""
+    world = World(app_engine, tmp_path)
+    world.restart().claim(world.code, "agent-timeline")
+    world.clock.advance(timedelta(seconds=200))
+    world.restart().sweep_all()
+    world.clock.advance(PAST_EXPIRY)
+    world.restart().sweep_all()
+
+    project_id = world.project["id"]
+    with app_engine.connect() as conn:
+        timeline = load_timeline(conn, project_id, world.request_id)
+        counts = recovery_row_counts(conn, project_id, world.request_id)
+        other_project = load_timeline(conn, uuid.uuid4(), world.request_id)
+
+    ids = [event.event_id for event in timeline]
+    assert ids == sorted(set(ids))
+    expected = ["request.claimed", "attempt.started", "agent.lost", "lease.expired", "request.retry_queued"]
+    assert [event.event_type for event in timeline if event.event_type in expected] == expected
+    assert check_timeline(timeline) == []
+    assert counts == {"leases": {"expired": 1}, "job_attempts": {"expired": 1}, "code_revisions": 0}
+    assert other_project == []
