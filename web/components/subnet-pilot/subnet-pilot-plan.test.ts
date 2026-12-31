@@ -1,23 +1,33 @@
 import { describe, expect, it } from "vitest";
-import { PILOT_EXPECTED_CHANGE, pilotExpectedSummary, pilotReviewRow } from "./subnet-pilot-plan";
+import { isSingleSubnetAddition, pilotReviewRow, type PilotPlan } from "./subnet-pilot-plan";
 
-describe("private subnet pilot: expected change (H01)", () => {
-  it("positive: the review row states one addition and no other change", () => {
-    expect(pilotReviewRow()).toEqual({
+const ONE_ADDITION: PilotPlan = {
+  resource_type: "aws_subnet",
+  additions: 1,
+  replacements: 0,
+  updates: 0,
+  destroys: 0,
+  summary: "1 addition: aws_subnet. 0 replacements, 0 updates, 0 destroys.",
+};
+
+describe("private subnet pilot: planned change (H01)", () => {
+  it("positive: the review row shows the server's planned change", () => {
+    expect(pilotReviewRow(ONE_ADDITION)).toEqual({
       key: "expected-change",
-      label: "Expected change",
+      label: "Planned change",
       value: "1 addition: aws_subnet. 0 replacements, 0 updates, 0 destroys.",
     });
   });
 
-  it("the expected counts are exactly one addition of aws_subnet", () => {
-    expect(PILOT_EXPECTED_CHANGE).toEqual({ resourceType: "aws_subnet", additions: 1, replacements: 0, updates: 0, destroys: 0 });
+  it("positive: exactly one aws_subnet addition is accepted as the pilot shape", () => {
+    expect(isSingleSubnetAddition(ONE_ADDITION)).toBe(true);
   });
 
-  it("negative: a change that adds two subnets or replaces one never matches the pilot summary", () => {
-    const twoAdditions = pilotExpectedSummary({ ...PILOT_EXPECTED_CHANGE, additions: 2 as 1 });
-    const replacement = pilotExpectedSummary({ ...PILOT_EXPECTED_CHANGE, replacements: 1 as 0 });
-    expect(twoAdditions).not.toBe(pilotExpectedSummary());
-    expect(replacement).not.toBe(pilotExpectedSummary());
+  it("negative: two additions, a replacement, an update or another resource type is not the pilot shape", () => {
+    expect(isSingleSubnetAddition({ ...ONE_ADDITION, additions: 2 })).toBe(false);
+    expect(isSingleSubnetAddition({ ...ONE_ADDITION, replacements: 1 })).toBe(false);
+    expect(isSingleSubnetAddition({ ...ONE_ADDITION, updates: 1 })).toBe(false);
+    expect(isSingleSubnetAddition({ ...ONE_ADDITION, destroys: 1 })).toBe(false);
+    expect(isSingleSubnetAddition({ ...ONE_ADDITION, resource_type: "aws_security_group" })).toBe(false);
   });
 });

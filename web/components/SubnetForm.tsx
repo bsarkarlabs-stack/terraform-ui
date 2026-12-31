@@ -10,7 +10,8 @@ import { ReviewSummary } from "@/components/ReviewSummary";
 import { useReviewedSubmit } from "@/components/use-reviewed-submit";
 import { summaryError } from "@/lib/network-submit";
 import { buildSubnetTfvars, SUBNET_MAIN_TF_PREVIEW } from "@/lib/subnet-hcl";
-import { pilotReviewRow } from "./subnet-pilot/subnet-pilot-plan";
+import { planSubnetPilotAction, type PilotAnswer } from "./subnet-pilot/actions";
+import { isSingleSubnetAddition, pilotReviewRow } from "./subnet-pilot/subnet-pilot-plan";
 import type { VpcOut } from "@/lib/api/subnets";
 import type { TargetOut } from "@/lib/api/types";
 
@@ -42,6 +43,22 @@ export function SubnetForm({ slug, target, vpcs }: Props) {
   const request = useReviewedSubmit(JSON.stringify([values, summary]));
   const reviewButton = useRef<HTMLButtonElement>(null);
   const check = answer?.key === valuesKey ? answer.result : null;
+  // The planned change (H01) is asked for once the review opens on accepted values. It is kept with its values, like the check.
+  const [pilot, setPilot] = useState<{ key: string; answer: PilotAnswer } | null>(null);
+  const plannedValid = check?.status === "valid";
+  useEffect(() => {
+    if (!request.reviewing || !plannedValid) return;
+    let current = true;
+    const key = JSON.stringify(values);
+    planSubnetPilotAction(slug, values).then(
+      (answer) => current && setPilot({ key, answer }),
+      () => current && setPilot({ key, answer: { status: "unavailable" } }),
+    );
+    return () => {
+      current = false;
+    };
+  }, [request.reviewing, plannedValid, slug, values]);
+  const planned = pilot?.key === valuesKey ? pilot.answer : null;
 
   // Ask the API on every change. A stale answer is ignored, so only the latest check is shown.
   useEffect(() => {
@@ -203,7 +220,7 @@ export function SubnetForm({ slug, target, vpcs }: Props) {
             { label: "Availability zone", value: az },
             { label: "Route table", value: routeTableId },
             { label: "Summary", value: summary.trim() },
-            pilotReviewRow(),
+            ...(planned?.status === "planned" && isSingleSubnetAddition(planned.plan) ? [pilotReviewRow(planned.plan)] : []),
           ]}
           pending={request.pending}
           onBack={onBack}

@@ -34,7 +34,7 @@ from app.schemas.inventory import SubnetOut, VpcOut
 from app.schemas.subnet import SubnetValidateResponse
 from app.services.inventory import selector_options
 from app.services.requests_db import check_account_ids
-from app.services.subnet_pilot import plan_private_subnet
+from app.services.subnet_pilot import PilotOutcome, plan_private_subnet
 
 router = APIRouter(prefix="/api/v1/projects/{slug}", tags=["subnets"])
 
@@ -129,7 +129,7 @@ def list_vpcs(
     ]
 
 
-def _subnet_errors(body: SubnetValidateRequest, request: Request, ctx: ProjectContext) -> dict[str, str]:
+def _subnet_outcome(body: SubnetValidateRequest, request: Request, ctx: ProjectContext) -> PilotOutcome:
     with runtime_engine(request).connect() as conn:
         target_id = _require_visible_target(conn, ctx, body.target_key, "create_request")
         vpc = _find_vpc(_vpcs(conn, request, ctx, target_id, body.target_key), body.vpc_id)
@@ -143,7 +143,52 @@ def _subnet_errors(body: SubnetValidateRequest, request: Request, ctx: ProjectCo
             route_table_id=body.route_table_id,
         ),
         vpc.facts,
-    ).errors
+    )
+
+
+def _subnet_errors(body: SubnetValidateRequest, request: Request, ctx: ProjectContext) -> dict[str, str]:
+    return _subnet_outcome(body, request, ctx).errors
+
+
+SUBNET_PILOT_FLAG = "subnet_pilot"
+
+
+def _pilot_enabled(request: Request) -> bool:
+    """H01 pilot flag. Off hides the pilot plan route (404). It never changes the existing validate or create routes."""
+    return SUBNET_PILOT_FLAG in request.app.state.app_settings.features
+
+
+class PilotPlanOut(BaseModel):
+    valid: bool
+    errors: dict[str, str]
+    plan: dict[str, Any] | None
+
+
+@router.post("/subnets/pilot/plan", response_model=PilotPlanOut, responses=_FIELD_ERRORS)
+def pilot_plan(
+    body: SubnetValidateRequest,
+    request: Request,
+    ctx: ProjectContext = Depends(require_project("create_request")),
+) -> Any:
+    """The planned change of an accepted subnet: one addition and nothing else. Answers 404 while the pilot is off."""
+    if not _pilot_enabled(request):
+        raise HTTPException(status_code=404, detail="Not found")
+    outcome = _subnet_outcome(body, request, ctx)
+    if outcome.plan is None:
+        return JSONResponse(status_code=400, content={"valid": False, "errors": outcome.errors, "plan": None})
+    plan = outcome.plan
+    return PilotPlanOut(
+        valid=True,
+        errors={},
+        plan={
+            "resource_type": plan.resource_type,
+            "additions": plan.additions,
+            "replacements": plan.replacements,
+            "updates": plan.updates,
+            "destroys": plan.destroys,
+            "summary": plan.summary(),
+        },
+    )
 
 
 @router.post("/subnets/validate", response_model=SubnetValidateResponse, responses=_FIELD_ERRORS)
