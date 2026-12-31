@@ -4,6 +4,7 @@
 
 **57 scoped tasks · 57 test IDs · 22 named agents**  
 Start at R01. The rows below assign responsibility. [Status](status.md) and evidence determine which tasks are actually running or complete. Every ticket starts UNVERIFIED. Do not reimplement a working feature.
+Dependency column (D-042): every entry is classified **technical** (code, tests or data depend on it) or **sequencing** (order only). An unclassified entry is technical until checked. Classification and evidence: `docs/CHECKPOINT.md` section 9.
 
 | Work group | Cases | Exit rule |
 |---|---:|---|

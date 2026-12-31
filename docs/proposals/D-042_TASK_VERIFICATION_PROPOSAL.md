@@ -1,6 +1,6 @@
 # D-042 proposal: task-level VERIFIED with dependency validation
 
-Status: PROPOSAL. Not in force. Nothing in `docs/decisions.md`, `docs/TASK_REGISTER.md`, `TASKS.md`, `RELEASE.md` or the feature flags has changed for this proposal. Implementation waits for the owner's approval.
+Status: APPROVED by the owner on 2026-12-31 and in force. Implemented in the commit that adds `docs/CHECKPOINT.md` section 9. Nothing in `docs/decisions.md`, `docs/TASK_REGISTER.md`, `TASKS.md`, `RELEASE.md` or the feature flags has changed for this proposal. Implementation waits for the owner's approval.
 
 Written for: the owner (user) and Naina Kapoor, who verifies process claims.
 

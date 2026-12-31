@@ -2,97 +2,178 @@
 
 Read this first in any new IDE, session or agent. It is the single place for the current status. Detail lives in `docs/TASK_REGISTER.md` (status per task), `docs/EVIDENCE.md` (test runs with hashes) and `docs/decisions.md` (rules). If this file disagrees with those files, the committed decisions win and this file must be corrected in the same commit.
 
-Written 2026-12-31 for Laptop 1. Not a rule change.
+Written 2026-12-31 (IST) for Laptop 1 under D-042 (approved). Update it in the same commit as every verification change.
 
-## 1. Repo state at this checkpoint
+## 1. Repo state
 
-- Local `dev` HEAD: `d2483f6`. `origin/dev`: `96ad9b3`. Local is 22 commits ahead, nothing pushed since `96ad9b3`.
-- Push is not done. Push waits for the gates in section 6.
-- Working tree: uncommitted changes from other agents. Commit only with explicit paths (`git commit --only -- <paths>`). Never `git add -A`, never reset, never force.
-- Commit author: `bsarkarlabs-stack`, set per command. Trailer: `Co-Authored-By: Claude Haiku 5.5 <noreply@anthropic.com>`.
+- HEAD when this section was written: `765860a` (B05 fix). `origin/dev`: `96ad9b3`. Local dev was 28 commits ahead before the docs commit that adds this file. Run `git log --oneline -3 dev` for the current HEAD. The commit that contains this file is the checkpoint.
+- Nothing pushed since `96ad9b3`. Push waits for section 6.
+- Working tree has uncommitted changes from other agents. Commit only with explicit paths: `git commit --only -- <paths>`. Never `git add -A`, never reset, never force.
+- Author per command: `GIT_AUTHOR_NAME=bsarkarlabs-stack GIT_AUTHOR_EMAIL=... GIT_COMMITTER_NAME=bsarkarlabs-stack GIT_COMMITTER_EMAIL=...`. Trailer: `Co-Authored-By: Claude Haiku 5.5 <noreply@anthropic.com>`.
+- Laptop 2 (`parallel-development`, `ea595a7`) is paused. Not touched.
 
-## 2. Verification status (D-037 as written today)
+## 2. Verification status (D-042)
 
-C–F VERIFIED: **0 / 19**. Formal acceptance: **0 / 19**.
+Counts. The task IDs C and D belong to both A–D and C–F, so they are counted once in the overall total.
 
-The six C–F tasks recorded as VERIFIED on 2026-12-30 were withdrawn on 2026-12-31 because their listed dependencies had no VERIFIED status. This is the interpretation used by the register, not the D-037 text. See `docs/proposals/D-042_TASK_VERIFICATION_PROPOSAL.md`, which asks the owner to decide it.
+| Scope | VERIFIED | Notes |
+|---|---|---|
+| Phase R | 2 of 6 | R01 (`a0931c4`), R03 (PASS-WITH-GAPS, tests image proven) |
+| A–D (19) | **4 of 19** | B01, B03, B04, B06 |
+| C–F (19) | **1 of 19** | F02 |
+| Unique task IDs VERIFIED | 7 | R01, R03, B01, B03, B04, B06, F02. The "/57" total is not reconciled yet (Naina item). Do not quote a percentage. |
+| Formal acceptance (milestones) | 0 | Unchanged rule. |
 
-| Task | Own QA | Commit or hash | Dependency (TASKS.md) | Restorable now without retest? |
-|---|---|---|---|---|
-| R01 | VERIFIED on `a0931c4` (Naina PASS-WITH-GAPS) | in dev | none | Yes, already VERIFIED, not a C–F task |
-| F02 | QA PASS 17:57: Zoya T-F13-03 3 passed (17:56), Ritu test_worker 31 passed (17:14) | files last committed `fb8eb02`; hashes match today (see 4) | **E04** | No under the current rule. Candidate only if the owner reads "dependency" as technical, not sequencing. E04 has no full PASS (browser is fixme) |
-| F01 | QA PASS 17:10: 81 + 5 passed, hashes match | not re-checked today | E04 | No |
-| F03 | QA PASS 17:59 case map | not re-checked today | F01, F02 | No (F01 blocked) |
-| F05 | QA PASS 18:16 case map | F04 file hash moved (`workspace.py` AC8F6A99 to 5879C963) | F03, F04 | No. F04 needs re-QA |
-| D02 | QA PASS 19:14 | depends on D01 | D01 | No |
-| C01 | QA PASS 19:59 | depends on B03 and A02, neither has QA PASS | B03, A02 | No |
-| F04 | QA PASS 39 passed on dirty hashes; retry test vacuous, PG failed-claim test missing; targeted re-run on `d5940b5`: 7 passed | moved hash | E04 | No |
-| D01 | Old PASS on `inventory.py` hash `4A4896BB`. That hash is not in the git history of the file (LF and CRLF, last 60 commits) | current `6CEFFA5C` (CRLF working copy) | C01, B02 | No. Re-QA needed |
-| T-SI-19 (Stage I) | QA PASS 16:45, 1 passed | | B06 (Open) | No. Not a C–F task |
+### 2a. Restored or verified under D-042 (basis and evidence)
 
-Result: **0 restorable today under the current rule.** One candidate (F02) under a different reading of "dependency". Everything else needs its dependency QA PASS or a re-run on the current hash.
+| Task | Status | Basis | Evidence |
+|---|---|---|---|
+| R03 | VERIFIED | Aman PASS-WITH-GAPS: PostgreSQL 16.16, migrate to head `0021_merge_bind_stack_deps`, role checks. Tests image built `--no-cache`, uid 10001, `pip check` clean | EVIDENCE 2026-12-31 |
+| B01 | VERIFIED | Container, archive of `885cc95`: 13 passed, 1 skipped (`test_m6_4`, gated placeholder, not in T-B01 wording, backlog B-B01-2). Deps: R03 VERIFIED; A01 sequencing | EVIDENCE Aman queue |
+| B03 | VERIFIED | Archive of `c160734` (includes `034f447`): 9 + 4 + 2 + 4 + 6 + 2 passed, 0 failed, 0 skipped | EVIDENCE restoration entry |
+| B04 | VERIFIED | Archive of `5273c2f`: 5 + 8 + 14 passed (+1 xfail T-SI-09, not a B04 case), 0 failed | same |
+| B06 | VERIFIED | Archive of `c160734`: 4 + 2 + 4 passed, 0 failed, 0 skipped. Dep B03 VERIFIED | same |
+| F02 | VERIFIED | Restored, no retest: QA PASS 17:57 with hashes still matching. E04 edge is sequencing (section 9) | EVIDENCE restoration entry |
+
+### 2b. The six tasks VERIFIED on 2026-12-30 (re-evaluated under D-042)
+
+| Task | Result | Reason |
+|---|---|---|
+| C01 | Not restored | Dep A02 (browser QA pending). Technical edge (section 9). Dep B03 is now VERIFIED. |
+| D02 | Not restored | Dep D01 is not VERIFIED (technical). A tag-only container case was added at `5d3d6b0`, its PASS is pending. |
+| F01 | Not restored | QA PASS 17:10 lists no file hashes, so the run cannot be matched to a revision. Targeted re-run needed. |
+| F02 | **Restored** | See 2a. |
+| F03 | Not restored | Dep F01 must be re-run first. F.4 diffs do not touch its validator cases. |
+| F05 | Not restored | Affected cases changed: `requests_db.py`, `stack_conflict.py`, the F.4 test file (`034f447`, `c160734`). 7 T_F4 functions need a re-run. Meera's list is in EVIDENCE. |
+
+F04 was withdrawn earlier because `workspace.py` changed. Its current state: QA PASS on dirty hashes, retry-limit test is now non-vacuous (`d5940b5`), 7 targeted cases passed. Full case check and E04 still open.
+
+### 2c. Withdrawal reason (2026-12-30 → 2026-12-31)
+
+The six 2026-12-30 VERIFIED statuses were withdrawn on 2026-12-31 because their listed dependencies had no VERIFIED status (strict reading, Naina audit V1–V9, NOT ALIGNED). The withdrawal was written only in uncommitted files while the committed ledger still said 6/19. That contradiction is why this file exists. D-042 replaced the strict reading with technical vs sequencing dependencies.
 
 ## 3. Open work, owners and next gates
 
 | Item | Owner | Status | Next gate |
 |---|---|---|---|
-| R03 container readiness (Postgres 16, tests image, uid 10001) | Aman | PASS-WITH-GAPS, not VERIFIED (image not proven) | Tests image build and uid check |
-| B01 denial tests | Arjun | commit `fcf6a92`, QA PASS on `2aafd15`, 2 skipped | Container run on `fcf6a92`. Skips must be resolved to pass |
-| B02 default-deny | Sana | commit `22cbe18` | Container run (`tests/db/test_auth_rbac.py`, 13 tests) |
-| B03 origin idempotency (D-039) | Rohan | commit `034f447` | Container run (9 tests) |
-| B04 two-process claim gaps | Arjun | commit `5273c2f` | Container run |
-| B05 sweep loop and recovery | Tanvi | commit `c382f10` | Container run (`sbe-aman-b05`) |
-| B06 + D-041 disclosure | Rohan | commit `c160734` | Container run (4 + 2 + sweep cases) |
-| A01 review screens | Neha | commit `69f6193`, `8a4bd32` | Ritu browser QA |
-| A02 EC2/subnet/SG review, VPC selector | Ananya | commit `d04b103` | Ritu browser QA (running) |
-| A03 target change, focus | Isha | commit `9bd0a78` | Ritu browser QA (running) |
-| C02 events (SSE) | Isha / Neha | commits `2c861d3`, `3da1689`; spec `341e8ce` | Fresh-stack browser run (running). Last full run was FAIL 6/6 |
-| C03 direct-URL tests | Sana | commit `dc1f71b` (22 vitest passed) | Browser run |
-| D03 target-VPC binding | Ananya | commit `2e41d07` | Container run for 3 env tests and DB selector tests |
-| D04 inventory | Neha / Ananya | commits `ed49406`, `09e3c9d` | Browser run after C02 and D02/D03 are VERIFIED |
-| D01 current-hash QA | Aditya / Aman | docs entry `78f791f` | Container run on current hash. Commands in `docs/EVIDENCE.md` |
-| F04 retry and failed-claim | Kabir / Meera | commit `d5940b5` (7 passed, targeted gate) | Full F04 case check and E04 |
-| GRD-1 guardrails | Omkar | commit `e9015eb` | Independent QA |
-| secret_check (Stage J) | Sana / Kavya | commit `d2483f6` | Independent QA. Known false negative (`#`, `?`) and known false positive (path colon-at) are pinned |
-| R04 baseline | Meera | commit `4d18df6` | Recount at candidate SHA. Counts were grep-only, at `96ad9b3` |
-| K02, K04 | Ananya, Zoya | commits `8a9d8c7`, `5a34e95` | QA. K04 held, not in A–D |
+| B05 sweep and recovery | Tanvi / Aman | Fix committed `765860a` (test-only, helper closes leases left by earlier tests) | Aman full `tests/db/test_recovery.py` on `765860a` (expected 11 passed) |
+| B02 default-deny | Sana / Aman | QA PASS partial: `test_auth_rbac.py` 13 passed on `5bdf705` | Container run of `tests/unit/test_b02_default_deny.py` (9 unit tests) |
+| B07 Compose boot and restart | Nikhil / Aman | Committed `5bdf705` (host 18 checks pass) | Container boot and restart run, project `sbe-aarav-b07` |
+| D01 current-hash QA | Aditya / Aman | Working-tree run only (167 + 12). Not a commit | Clean archive run on a commit SHA, then sha256 lines recorded |
+| D02 S4 classification | Aditya / Zoya | Tag-only container case committed `5d3d6b0` | Container run of `test_s4_classification.py -k T_D02` on `5d3d6b0`, after D01 VERIFIED |
+| D03 target-VPC binding | Ananya / Ritu | Archive of `2e41d07`: 8 + 32 passed | Dep A02 VERIFIED (browser), then re-check |
+| A01 review screens | Neha / Ritu | `69f6193`, `8a4bd32` | Ritu browser QA (fresh stack) |
+| A02 EC2/subnet/SG review, VPC selector | Ananya / Ritu | `d04b103` | Ritu browser QA (running) |
+| A03 target change, focus | Isha / Ritu | `9bd0a78` | Ritu browser QA (running) |
+| C02 events (SSE) | Isha / Ritu | `2c861d3`, `3da1689`, spec `341e8ce` | Fresh-stack browser run (running). Last full run FAIL 6/6 |
+| C03 direct-URL tests | Sana / Ritu | `dc1f71b` (22 vitest passed) | Browser run |
+| D04 inventory | Neha / Ritu | `ed49406`, `09e3c9d` | Browser run after C02, D02, D03 VERIFIED |
+| C01 | Isha | QA PASS 19:59 (historical) | Re-QA after A02 VERIFIED |
+| F01 | Zoya / Aman | QA PASS 17:10, no hashes | Targeted re-run, record hashes, then F03 |
+| F03 | Zoya | QA PASS 18:00 | Restore after F01 re-run |
+| F05 | Meera | QA PASS 18:16, affected | 7 T_F4 functions on archive of HEAD |
+| F04 | Kabir / Meera | `d5940b5` | Full F04 case check, E04 |
+| GRD-1 guardrails | Omkar | `e9015eb` | Independent QA |
+| secret_check (Stage J) | Sana / Kavya | `d2483f6` | Independent QA. Known FN (`#`, `?`) and FP (path colon-at) pinned |
+| D-041 web | Neha | `ca5e260` | Independent QA |
+| K02, K04 | Ananya, Zoya | `8a9d8c7`, `5a34e95` | QA. K04 held, not in A–D |
+| R04 baseline | Meera | `4d18df6` | Recount at candidate SHA |
+| R02 | Naina | PASS-WITH-GAPS | Naina verify |
 
-Active agents at this checkpoint: Aman (container queue) and Ritu (browser QA on A02, A03, C02 spec). Two runners at most.
+Active agents at this checkpoint (last report): Ritu (browser A02, A03, C02 on fresh stack). Aman has finished his queue batches Q1, Q2, Q4 and is waiting for B05's SHA (now `765860a`). Two runners at most.
 
-## 4. Hashes used in this checkpoint (checked 2026-12-31)
+## 4. Hashes (checked 2026-12-31)
 
 - `api/tests/unit/test_validation_real_validator.py`: `8E881A34…` (matches F02 record)
 - `validator/check.sh`: `7FF35CB1…` (matches)
 - `validator/worker.sh`: `A742F6E8…` (matches)
 - `api/app/services/validation.py`: `7472ABD4…` (matches)
-- `api/app/services/inventory.py` working copy: `6CEFFA5C…` (CRLF). Committed blob `00360294…` (LF). Line endings only, per Aditya's check. Core autocrlf is on.
+- `api/app/services/requests_db.py`: changed by `034f447`, `c160734`. F05 record is stale.
+- `api/app/services/stack_conflict.py`: changed by `c160734`. F05 record is stale.
+- `api/tests/unit/test_stage_f_conflict_and_validator.py`: T_F4 functions changed by `c160734`. F05 record is stale.
 - `workspace.py` (F04): `5879C963…` (record AC8F6A99 is older)
+- `api/app/services/inventory.py`: working copy (CRLF) sha256 `6CEFFA5C…`. Git blob of the working file (normalised) equals the HEAD blob `605e6b4a`. That is why D01 needs a clean archive run on a commit SHA instead of this working-tree hash.
 
 ## 5. Known defects and blockers
 
-- Container runs for B01 to B06 and D03 env tests have not run. Host collection fails for any module that imports `app.main` (regex DLL blocked by Application Control). Host collection errors are not passes.
+- Host collection fails for any module that imports `app.main`, `hcl2` or `requests_db` (regex DLL blocked by Application Control). Host collection errors are not passes. Container runs are the only DB results.
 - A02 and C02 browser runs have not passed on current commits.
-- D01 PASS is on a hash that does not match a commit.
-- F04: vacuous retry-limit check fixed in `d5940b5`, PG failed-claim test added, but the full F04 case list has not been checked.
-- E04 browser run: T-E20-04 is fixme. E04 cannot be PASS until it runs.
-- Ledger and EVIDENCE contradictions (6/19 on committed lines) are being corrected in the commit that adds this file.
-- Register dependency for F02 says "-", TASKS.md says E04. Owner to reconcile.
+- D01 has no commit-level PASS yet.
+- F01 has no file hashes recorded. F05 record is stale.
+- F04: full case list not checked. Browser F10-1 and F10-2 are `fixme` (not passes).
+- E04 browser run: T-E20-04 is `fixme`. E04 cannot be PASS until it runs.
+- B02 `test_b02_default_deny.py` not yet run in container.
+- R02 and R04 counts are not reconciled. The "/57" total is not reconciled.
+- Docs with stale text: `docs/TRACEABILITY.md:24` says "mock source script missing". The script exists (`scripts/make-mock-source.sh`, `855b4e4`). `docker-compose.e2e.yml` CRLF comment may be stale (B07 agent).
+- Naina's push-gate hold (on `979bec5`): (a) 6/19 claim in TESTING_BACKLOG line 53 (fixed in the docs commit); (b) this file's section 1 and 6 were stale (fixed here); (c) register and EVIDENCE "awaiting push" text for `2f907ca`, `5a34e95`, `63e9e61`, `40d1297` is stale, they are ancestors of `origin/dev` (fixed in the docs commit); (d) commit metadata not inspected by Naina yet.
 
 ## 6. Push to origin/dev
 
-- 22 local commits (from `96ad9b3` to `d2483f6`) are not pushed. They are NOT VERIFIED.
-- Push is fast-forward only, no force. The owner's rule for the last push was: push with Naina's review and the PM decision recorded. Repeat that for this push: Naina re-check on the exact SHA, then push.
-- Pushing is outward-facing. Do not push without that re-check and the owner's go-ahead.
+- Local is ahead of `origin/dev` by the commits listed in section 1 (from `96ad9b3` onward). None of them is VERIFIED because of the push. Each is recorded with its own status in section 2 and in the register.
+- Push is fast-forward only, no force. Before push: (1) run `git log --format='%h %an <%ae> | %s' origin/dev..dev`, check author; (2) `git log --format='%h %B' origin/dev..dev`, check trailer; (3) `git diff --name-status 96ad9b3 dev`, check paths; (4) grep for `VERIFIED` claims in the diff; (5) Naina re-check PUSH-OK on the exact HEAD; (6) owner go-ahead.
+- Pushing is outward-facing. Do not push without (5) and (6).
 
 ## 7. Decisions pending owner
 
-- **D-042 proposal:** `docs/proposals/D-042_TASK_VERIFICATION_PROPOSAL.md`. Not in force.
-- Product items, parked in backlog (not dependency-blocked): A02 instance selector contract, K05 clean cancel, mock-source `128141d`, 42 legacy deletions, Sana DSN trade-off (`#`, `?` false negative), `http://host:8080/path:x@y` false positive, D-039 consequence (keys stored before the change are not replayed), managed-DB destructive guard, orphan `/settings` route.
+- **D-042:** APPROVED 2026-12-31, in `docs/decisions.md`. Proposal file marked approved.
+- **B01 m6_4:** not in T-B01 wording. Excluded from the required set, moved to backlog B-B01-2. Owner may object.
+- Product items, parked to backlog (not dependency-blocked): A02 instance selector contract, K05 clean cancel, mock-source `128141d`, 42 legacy deletions (needs a D-entry), Sana DSN trade-off (`#`, `?` FN), path colon-at FP, D-039 consequence (keys stored before the change are not replayed), managed-DB destructive guard (database-name check), orphan `/settings` route, B-C02-1 malformed-cursor 400 decision.
 
 ## 8. How to resume
 
-1. `git status` and `git log --oneline -10 dev`. Confirm HEAD matches section 1, or update section 1 first.
-2. Read `docs/TASK_REGISTER.md` rows for the task you are on, then the matching `docs/EVIDENCE.md` entries.
-3. Before any QA run, compare file hashes with section 4 or the task's record. Re-run only if a hash changed.
-4. Do not repeat a test whose hash and environment are unchanged. Cite the earlier entry.
-5. Record every result in `docs/EVIDENCE.md` with the commit SHA and file hashes, then update section 2 and section 3 here in the same commit.
+1. `git status` and `git log --oneline -10 dev`. Confirm HEAD. If it moved, update section 1 in the same commit.
+2. Read the register row for the task, then its EVIDENCE entries.
+3. Before any QA run, compare file hashes with section 4 or the record. Re-run only if a hash changed or the record is missing a commit.
+4. Do not repeat a test whose commit and environment are unchanged. Cite the earlier entry.
+5. Container runs use `git archive <sha>` into a fresh directory, a project named `sbe-<agent>-<task>`, and `docker compose -p ... down` with the exact volume only. Never `-v` on another project.
+6. Record each result in `docs/EVIDENCE.md` with commit SHA and file hashes. Then update sections 2 and 3 here in the same commit.
+
+## 9. Dependency classification (D-042)
+
+Method: source imports (`from app...`), shared files and commit stat. Unclassified edges are technical until checked.
+
+| Edge | Class | Evidence |
+|---|---|---|
+| F02 → E04 | Sequencing | F02 tests import source_hosts, local_promotion, validation, tests.validation_support. No import of platform_api, store, or agent modules. Validator scripts have no agent or heartbeat reference |
+| F01 → E04 | Sequencing | validation.py uses a lease field, but that is B-chain code, not E04 |
+| F03 → F01 | Technical | Same file `validation.py` for pre-init and the five-phase pipeline |
+| F03 → F02 | Technical | Shared validator path (F02 VERIFIED, so satisfied) |
+| F04 → F01 | Technical | F04 imports validation |
+| F05 → F03 | Technical | local_promotion imports validation |
+| F05 → F04 | Sequencing for F05 cases; F.4 cases affected by D-041 | Only the T_F4 functions use requests_db |
+| B03 → B02 | Sequencing | `22cbe18` adds tests only; B03 code does not depend on B02 |
+| B04 → B03 | Sequencing | test_two_process_claim imports leases, store, db.schema; not requests_db |
+| B06 → B03 | Technical | test_sweep_and_live imports requests_db, which B03 changed |
+| B01 → R03 | Technical | Container and PostgreSQL infrastructure |
+| B01 → A01 | Sequencing | B01 tests have no web imports |
+| B02 → B01 | Technical (default, not yet checked) | B02 is marked dependent in TASKS.md; B01 is VERIFIED, so satisfied either way |
+| D01 → C01 | Sequencing | D01 tests import app.config, discovery, integrations, services.inventory; none imports routers, schemas, web or requests_db |
+| D01 → B02 | Sequencing | `22cbe18` adds tests only |
+| D02 → D01 | Technical | HTTP case runs the real discovery path |
+| C01 → A02 | Technical (intent; confirm with Isha) | Form files (NewChangeForm, A02 files) |
+| D03 → A02 | Technical (TASKS.md) | Selector and form files |
+| E01–E04, G, H, J, Z | Not classified this turn | Default technical until checked |
+
+## 10. Time-based schedule (planning targets, IST, not guarantees)
+
+Constraints: two runners at most (Ritu on browser; one container runner). One heavy job at a time. Free RAM floor 50 MB. Estimates are targets. They depend on each run passing.
+
+| Time | Item | Owner | Depends on | Output |
+|---|---|---|---|---|
+| 17:30 | Docs commit (this file, register, EVIDENCE, TASKS, BACKLOG, decisions) | PM | none | commit SHA recorded here |
+| 17:35 | Naina push-gate re-check on new HEAD | Naina | docs commit | PUSH-OK or hold list |
+| 17:30–17:50 | B05 full `test_recovery.py` on `765860a` | Aman | Tanvi fix (done) | PASS → B05 VERIFIED candidate (dep B04 VERIFIED? B04 is VERIFIED, so yes) |
+| 17:50–18:00 | B02 `test_b02_default_deny.py` | Aman | none | PASS → B02 VERIFIED |
+| 17:50–18:20 | A02/A03/C02 fresh-stack browser (running) | Ritu | fresh stack | A02, A03, C02 VERIFIED or FAIL |
+| 18:00–18:15 | D02 tag case on `5d3d6b0` | Aman | D01 for VERIFIED only | PASS recorded; VERIFIED waits D01 |
+| 18:15–18:35 | D01 clean archive run on docs commit SHA, sha256 lines | Aman | none | D01 VERIFIED if PASS |
+| 18:35–18:50 | F05 7 T_F4 functions on archive of HEAD | Meera | none | F05 restore candidate |
+| 18:50–19:10 | F01 targeted re-run with hashes, then F03 | Zoya | none | F01 and F03 restore candidates |
+| 18:20–18:50 | A01 browser (fresh stack) | Ritu | A02 not required (A01 deps R03, B01) | A01 VERIFIED or FAIL |
+| after A02 VERIFIED | C01 re-QA, D03 re-check | Isha, Ananya | A02 | C01, D03 candidates |
+| after C02, D02, D03 VERIFIED | D04 browser | Ritu | those | D04 VERIFIED or FAIL |
+| 19:10–19:30 | B07 Compose boot and restart on HEAD | Aman | B01, B05, B06 | B07 VERIFIED candidate |
+| 19:30+ | F04 full case check | Meera | F01 | may slip past 19:43 |
+| 19:43 | Checkpoint report | PM | all above | updated sections 2 and 3, commit |
+
+Realistic outcome by 19:43 if all runs pass: about 4 more A–D tasks (B02, B05, B07, D01 or D02, A-tasks after browser). Not all 19. Failures move their row to FAIL and are reported as such.

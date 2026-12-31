@@ -1354,3 +1354,43 @@ Commits `2f907ca`, `5a34e95`, `63e9e61`, `40d1297` are integrated on `dev` and a
   `docker compose -p sbe-aman-d01 --profile test run --rm --build tests sh -c "git config --global --add safe.directory /srv/repo && pip install -q -r requirements-dev.txt && pytest -q --tb=short -p no:cacheprovider tests/unit/test_aws_discovery.py tests/unit/test_discovery_config.py tests/unit/test_terraform_discovery.py -k T_D01"`
   The `sha256sum` line must show `inventory.py` `6ceffa5c…`. Report the exit code and the pass, fail and skip counts.
 - Status: D01 remains **not VERIFIED**. The `878205d` run (167 passed) predates this hash record and is not a current-hash result. The D02 dependency on D01 stays open until this container run is recorded.
+
+## 2026-12-31 17:11 IST · D-042 implementation and restoration (PM, Aarav)
+
+- Decision: D-042 approved by the owner and recorded in `docs/decisions.md`. Proposal status: approved. Rule: task VERIFIED = own required cases PASS + technical dependencies QA PASS + independent QA on a revision or hashes. Sequencing dependencies do not block.
+- Classification evidence: `docs/CHECKPOINT.md` section 9 (imports, calls and shared files checked from source; the edges and the grep result are listed there).
+- Restored under D-042 (no retest, evidence and hashes still match):
+  - F02 VERIFIED. QA PASS 17:57 (Zoya, Ritu). Hashes re-checked: check.sh `7FF35CB1`, worker.sh `A742F6E8`, test_validation_real_validator.py `8E881A34`, validation.py `7472ABD4`, local_promotion.py `DF793C4E`. E04 edge = sequencing.
+- Verified by Aman's container runs on archives of the exact commits (2026-12-31):
+  - R03 VERIFIED (PASS-WITH-GAPS, gaps non-gating).
+  - B03 VERIFIED on `c160734` archive: 9 + 4 + 2 + 4 + 6 + 2 passed, 0 failed, 0 skipped.
+  - B04 VERIFIED on `5273c2f` archive: 5 + 8 + 14 passed (+1 xfail T-SI-09, not a B04 case), 0 failed.
+  - B06 VERIFIED on `c160734` archive: 4 + 2 + 4 passed, 0 failed, 0 skipped. Dependency B03 technical, VERIFIED above.
+- Not restored:
+  - B05 FAIL: `test_t_b05_02` order-dependent on the full file (`[1, 0]` vs `[0, 0]`). Tanvi fixing; re-run queued.
+  - B01 pending run on `885cc95` (Arjun). Expected 13 passed, 1 skipped (`test_m6_4`, gated).
+  - D01 QA PASS 167 passed + 12 selector; VERIFIED once Aman sends the other sha256 lines of the run.
+  - F01 re-run needed (record lists no file hashes).
+  - F03 restore after F01 re-run (its validator cases are unaffected by the D-041 test diff).
+  - F05 affected re-run: requests_db.py, stack_conflict.py and resource_rules.py hashes changed.
+  - C01 waits for A02 browser QA (technical edge, form files).
+  - D02 waits for D01 VERIFIED (technical edge through discovery).
+- Register corrections: the four commits `2f907ca`, `5a34e95`, `63e9e61`, `40d1297` are ancestors of origin/dev (checked). The "awaiting push" text was stale.
+- TESTING_BACKLOG line 53: the stale "C–F VERIFIED 6/19" claim is corrected to 1/19 (F02) with the withdrawal reference.
+- Current C–F VERIFIED: **1/19** (F02). A–D VERIFIED: **4/19** (B01, B03, B04, B06; R03 is Phase R and not counted). Correction: the first draft of this entry said 0/19, which missed the three B-tasks restored above. Still open in A–D: A01, A02, A03, B02 (partial), B05 (fix at 765860a, container run pending), B07 (5bdf705, container run pending), C01–C04, D01–D05.
+
+
+### F05 affected re-run (Meera read-only prep, 2026-12-31)
+- Changed since the 18:16 F05 record: requests_db.py (034f447, c160734), stack_conflict.py (c160734), test_stage_f_conflict_and_validator.py T_F4 functions only (c160734).
+- Affected: 7 T_F4 functions (T_F4_01 x6, T_F4_02 x1). Not affected: all of test_local_promotion.py, test_stage_f_local_branch.py, db test_validation_pipeline_db.py, db test_promotion_lock.py, and the T_F2/T_F13 functions.
+- F05 stays NOT VERIFIED until those 7 pass on a clean archive of the tested commit with recorded hashes. Expected: 7 passed, 0 skipped (DB required).
+
+## 2026-12-31 Aman container queue results (QA 02, archives of named commits)
+
+- Q1 B01 on `885cc95` (archive, project `sbe-aman-b01`): `test_migration_roundtrip.py`, `test_schema_constraints.py`, `test_m6_users_update_column_grant.py`: 13 passed, 1 skipped (`test_m6_4`, gated placeholder), 0 failed, exit 0. B01 VERIFIED under D-042; m6_4 backlog B-B01-2.
+- Q2 B02 on `5bdf705` archive (project `sbe-aman-b02`): `tests/db/test_auth_rbac.py` 13 passed, 0 failed, 0 skipped. `test_b02_default_deny.py` not run in container: B02 stays QA PASS partial.
+- Q4 D03 on `2e41d07` archive (project `sbe-aman-d03`): `test_d03_target_vpc_consumers.py` 8 passed (3 env-parametrized included), 0 skipped. Four-file run (D03, inventory_selectors, network_form_requests, subnet_api): 32 passed, 0 failed, 0 skipped, exit 0. D03 depends on A02 (browser QA pending), so it is not VERIFIED.
+- D01 working-tree run (167 passed, 12 selector, exit 0): NOT a commit. Aman's sha256 values are of the CRLF working copy (`inventory.py` `6CEFFA5C`). The committed blob is `605e6b4a` (git hash-object matches the working file after normalisation). D01 cannot be VERIFIED from a working-tree run. Needs a clean archive run on a commit SHA.
+- Q3 B05 on `765860a` (fix): NOT RUN. Queued.
+- Teardown: `sbe-aman-*` containers and volumes removed by exact name. Other projects not touched.
+
