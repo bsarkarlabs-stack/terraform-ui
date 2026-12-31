@@ -8,6 +8,7 @@ Every other path (flag, service lookup, project scope, output shape) is the real
 from __future__ import annotations
 
 import hashlib
+import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -17,8 +18,10 @@ from fastapi.testclient import TestClient
 
 from app.routers import runs_api
 from app.secrets.reference import reset_references, store_reference
+from app.services.approval_policy import PlanSummary
 from app.services.dispatch_service import SimulatedDispatcher
 from app.services.simulated_apply import ApprovalEvidence, PlanRecord, SimulatedApplyService
+from app.services.simulated_apply_store import MemoryApplyStore
 from app.stage_g.run_correlation import RunRegistry
 from app.stage_g.source_binding import Expectation, SourceBinding
 from app.stage_g.workflow_dispatch import DummyProtectedWorkflow
@@ -31,8 +34,15 @@ UNKNOWN_OPERATION = "0" * 32
 
 
 class _Gate:
+    """Test-only approval source. Grants the one plan of this test."""
+
     def approval_for(self, request_id: str, plan_digest: str) -> ApprovalEvidence | None:
-        return ApprovalEvidence(request_id=request_id, plan_digest=plan_digest, approver="approver-2")
+        return ApprovalEvidence(
+            request_id=request_id,
+            plan_digest=plan_digest,
+            approver="approver-2",
+            approval_id=str(uuid.UUID(int=7)),
+        )
 
 
 @pytest.fixture(autouse=True)
@@ -76,7 +86,8 @@ def _service_with_operation(project: str) -> tuple[SimulatedApplyService, str]:
     )
     service = SimulatedApplyService(
         SimulatedDispatcher(DummyProtectedWorkflow(default_ref="main"), RunRegistry()),
-        approval_gate=_Gate(),
+        _Gate(),
+        MemoryApplyStore(),
         clock=lambda: NOW,
     )
     plan = PlanRecord(
@@ -84,7 +95,10 @@ def _service_with_operation(project: str) -> tuple[SimulatedApplyService, str]:
         state_key="state-a",
         plan_digest=DIGEST,
         source_sha=SHA,
+        backend="backend-benign",
+        summary=PlanSummary(create=1, change=0, replace=0, destroy=0),
         requested_by="requester-1",
+        created_at=NOW - timedelta(minutes=1),
         expires_at=NOW + timedelta(hours=1),
     )
     service.register_plan(plan)
