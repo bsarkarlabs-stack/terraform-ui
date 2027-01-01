@@ -53,6 +53,7 @@ from app.domain.stack_detection import StackDetection, detect_stack
 from app.domain.trusted_sources import PinnedProvider, ProviderDeclaration, check_providers
 from app.domain.validation_feedback import ValidationFeedback, sanitize_findings
 from app.domain.validation_retry import RetryOutcome, decide_retry
+from app.integrations.git_trust import canonical_trusted_paths, claim_git_config
 from app.integrations.source_hosts import NO_EXEC_OPTIONS, git_env
 from app.services.audit import record as audit_record
 
@@ -451,12 +452,14 @@ class ValidationService:
             return self._outcome(request, FAILED, "retry_limit", [limit], prior)
 
         try:
-            with self.pre_init(request) as (findings, sides):
-                if findings:
-                    outcome = self._outcome(request, FAILED, "pre_init", findings, attempt)
-                else:
-                    status, findings, mode = self._run(request, sides)
-                    outcome = self._outcome(request, status, "checks", findings, attempt, mode)
+            # Trust only this request's authorized source, for this run (same rule as the claim clone).
+            with claim_git_config(None, canonical_trusted_paths(request.source_repo)):
+                with self.pre_init(request) as (findings, sides):
+                    if findings:
+                        outcome = self._outcome(request, FAILED, "pre_init", findings, attempt)
+                    else:
+                        status, findings, mode = self._run(request, sides)
+                        outcome = self._outcome(request, status, "checks", findings, attempt, mode)
         except (GitError, OSError):
             error = _finding("validation_unavailable", "validator-unavailable", request.stack_dir)
             outcome = self._outcome(request, UNAVAILABLE, "checks", [error], attempt)

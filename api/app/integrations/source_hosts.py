@@ -31,6 +31,7 @@ from app.domain.branch_naming import (
     verify_base,
 )
 from app.domain.secret_check import secret_rules_in
+from app.integrations.git_trust import current_config
 
 _GIT_TIMEOUT_SECONDS = 120
 _BASE_BRANCH_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,100}")
@@ -223,7 +224,8 @@ def git_env() -> dict[str, str]:
         "GIT_ALLOW_PROTOCOL": "file",
         "GIT_ATTR_NOSYSTEM": "1",
         "GIT_TERMINAL_PROMPT": "0",
-        "GIT_CONFIG_GLOBAL": os.devnull,
+        # The temporary trust file of the operation in progress, if any; otherwise no user or system config.
+        "GIT_CONFIG_GLOBAL": current_config() or os.devnull,
     }
 
 

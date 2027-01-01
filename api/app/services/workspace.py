@@ -15,7 +15,6 @@ Rules:
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import logging
@@ -25,8 +24,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,6 +34,11 @@ from app.discovery.config import ConnectionDetailError, local_source_path
 from app.domain.secret_check import secret_rules_in
 from app.domain.submission_rules import files_outside_stack, stack_parts
 from app.domain.workspace_mode import ISOLATED, WORKTREE
+from app.integrations.git_trust import (
+    _GIT_CONFIG_FILE,
+    canonical_trusted_paths,
+    claim_git_config,
+)
 
 if TYPE_CHECKING:
     from app.services.workspace_binding import BindingResolver, SourceBinding
@@ -58,9 +61,6 @@ _GIT_SAFE_OPTIONS: tuple[str, ...] = (
 )
 _DIFF_SAFE_OPTIONS: tuple[str, ...] = ("--no-ext-diff", "--no-textconv", "--ignore-submodules=all")
 _GIT_EXTRA: ContextVar[tuple[str, ...]] = ContextVar("sbe_git_extra", default=())
-# The temporary git config of the claim in progress, if any. Set only by _claim_git_config.
-_GIT_CONFIG_FILE: ContextVar[str | None] = ContextVar("sbe_git_config_file", default=None)
-_UNSAFE_CONFIG_CHARS = frozenset('"\\\n\r\t')
 # The only variables git inherits. Tokens, database URLs and every other secret stay out of its environment.
 _GIT_ENV_KEEP: tuple[str, ...] = ("PATH", "SYSTEMROOT", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "LANG")
 GIT_TIMEOUT_SECONDS = 120
@@ -109,52 +109,6 @@ def _git_env() -> dict[str, str]:
     env.update(HOME=os.devnull, XDG_CONFIG_HOME=os.devnull, GIT_CONFIG_GLOBAL=config)
     env.update(GIT_TERMINAL_PROMPT="0", GIT_ALLOW_PROTOCOL="file")
     return env
-
-
-def canonical_trusted_paths(source: Path) -> tuple[str, ...]:
-    """The source's resolved work tree and its .git folder: the only two paths one claim may trust.
-
-    Returns () when either is a symlink, missing, or holds a character that cannot be written safely into git
-    config. Nothing is trusted in that case, so git refuses the repository and the claim fails closed.
-    """
-    try:
-        if source.is_symlink() or (source / ".git").is_symlink():
-            return ()
-        root = source.resolve(strict=True)
-        git_dir = (source / ".git").resolve(strict=True)
-    except OSError:
-        return ()
-    if git_dir != root / ".git" or not git_dir.exists():
-        return ()
-    paths = (root.as_posix(), git_dir.as_posix())
-    if any(char in _UNSAFE_CONFIG_CHARS for path in paths for char in path):
-        return ()
-    return paths
-
-
-@contextmanager
-def claim_git_config(state: Path, trusted: tuple[str, ...]) -> Iterator[None]:
-    """Run the git calls inside the block with a temporary config that trusts only `trusted`.
-
-    The file has a random name and owner-only permissions, lives in the platform state folder, and is deleted when
-    the block ends, including after an error. The user's and the system's git configuration are never changed.
-    """
-    if not trusted:
-        yield
-        return
-    folder = state / "gitcfg"
-    folder.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(prefix="claim-", suffix=".gitconfig", dir=folder)
-    token = _GIT_CONFIG_FILE.set(name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            for path in trusted:
-                handle.write(f"[safe]\n\tdirectory = {path}\n")
-        yield
-    finally:
-        _GIT_CONFIG_FILE.reset(token)
-        with contextlib.suppress(OSError):
-            os.unlink(name)
 
 
 def _run_git(args: list[str], cwd: Path | _Tree | None = None) -> str:

@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from app.integrations import git_trust
 from app.services import workspace as ws
 
 
@@ -74,7 +75,7 @@ def test_a_symlinked_source_folder_trusts_nothing(source: Path, tmp_path: Path) 
 
 def test_a_path_with_a_quote_or_backslash_is_not_written_into_config(tmp_path: Path) -> None:
     for char in ('"', "\\", "\n", "\t"):
-        assert char in ws._UNSAFE_CONFIG_CHARS
+        assert char in git_trust._UNSAFE_CONFIG_CHARS
     odd = tmp_path / 'bad"name'
     try:
         odd.mkdir()
