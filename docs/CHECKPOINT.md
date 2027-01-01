@@ -4,6 +4,16 @@ Read this first in any new IDE, session or agent. It is the single place for the
 
 Written 2026-12-31 (IST) for Laptop 1 under D-042 (approved). Update it in the same commit as every verification change.
 
+## 0. Current status (2027-01-01, Milestone 1 under the three-developer guide)
+
+- dev HEAD: `c3dbb97` (web deploy of the same commit in progress at the time of writing). Live localhost: web at `6aa9dde`, then `c3dbb97` when that deploy finishes; api and validator at `dd4dd72` (their inputs did not change since).
+- Developers and IDs (guide section 1): Main developer (M) F01, F03, F04, F06, E03. Full-Stack 1 (D1) K04, K05, G02, G03, G04. Integrator (D2) B02, B06, C03, F02, R04.
+- Validation contract (API side, M): `docs/VALIDATION_CONTRACT.md`. Exit 6 = dependency not prepared, which is `unavailable` and charges no attempt. Validator side (D2) pending.
+- Withdrawal (D-043): API verified (several requests, history kept). UI: the "keep" browser test passed; the "withdraw" test is re-running on a new request after the test-id fix in `c3dbb97`.
+- Done on dev by M in this session, reviewed by no one yet: withdraw UI (`6aa9dde`, author M, reviewer pending D1), exit-6 judge (`956ec5e`, pending D2 review).
+- Cursor IDE E2E: pending (quota). Not verified.
+- Not verified: G04 simulate, approve, reject, stale (D1 fixtures). GAP-20 tenant isolation (D2, first). Offline mirror before and after rebuild (D2).
+
 ## 1. Repo state
 
 - HEAD when this section was written: `765860a` (B05 fix). `origin/dev`: `96ad9b3`. Local dev was 28 commits ahead before the docs commit that adds this file. Run `git log --oneline -3 dev` for the current HEAD. The commit that contains this file is the checkpoint.

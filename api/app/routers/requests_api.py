@@ -12,10 +12,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.auth.identity import runtime_engine
-from app.auth.rbac import ProjectContext, require_project, target_allowed, visible_target_ids
+from app.auth.rbac import PERMISSIONS, ProjectContext, require_project, target_allowed, visible_target_ids
 from app.db.schema import code_revisions, requests
 from app.domain.leases import LeaseError
-from app.domain.request_state import TransitionError
+from app.domain.request_state import WITHDRAWABLE, RequestState, TransitionError
 from app.domain.secret_check import contains_secret
 from app.services.inventory import ModifyReferenceError, refuse_hidden_target, visible_active_target_id
 from app.services.request_queue import ScopeError
@@ -65,6 +65,8 @@ class HistoryOut(BaseModel):
 class RequestDetailOut(RequestOut):
     configuration: dict[str, Any]
     lease_holder: str | None  # agent name holding the active lease; never the lease token
+    # The caller may withdraw this request now: a permitted role, the creator or a project admin, and an eligible state.
+    can_withdraw: bool = False
     workspace: str | None  # the claimed workspace folder (the request code) while a claim holds it, else None
     base_branch: str | None  # the dashboard-selected branch the last claim used as its base
     base_sha: str | None  # the commit of that base, recorded at the first claim and reused by retries
@@ -253,8 +255,25 @@ def withdraw(
 def detail(request: Request, code: str, ctx: ProjectContext = Depends(require_project("read"))) -> dict[str, Any]:
     with runtime_engine(request).connect() as conn:
         found = get_request(conn, ctx.project_id, code, visible_target_ids(conn, ctx, "read"))
+        creator = conn.execute(
+            select(requests.c.created_by_user_id).where(
+                requests.c.code == code, requests.c.project_id == ctx.project_id
+            )
+        ).first()
     found.update(_claim_base(request, code))
+    found["can_withdraw"] = _may_withdraw(ctx, str(found["state"]), creator.created_by_user_id if creator else None)
     return found
+
+
+def _may_withdraw(ctx: ProjectContext, state: str, creator_user_id: object) -> bool:
+    """The same rule the withdraw route enforces, so the page offers only what the API will accept (D-043)."""
+    try:
+        eligible = RequestState(state) in WITHDRAWABLE
+    except ValueError:
+        return False
+    if not eligible or ctx.role not in PERMISSIONS["create_request"]:
+        return False
+    return ctx.role == "admin" or (creator_user_id is not None and creator_user_id == ctx.identity.user_id)
 
 
 def _claim_base(request: Request, code: str) -> dict[str, str | None]:

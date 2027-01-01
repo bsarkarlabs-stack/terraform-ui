@@ -90,12 +90,17 @@ export default async function RequestDetailPage({ params, searchParams }: { para
       />
       <RequestSubnav requestId={request.code} projectSlug={slug} current="overview" planEnabled={planOn} />
 
-      {canWithdraw(request.state) && (
+      {request.can_withdraw ? (
         <section aria-labelledby="withdraw-heading">
           <h2 id="withdraw-heading">Withdraw</h2>
-          <WithdrawRequest slug={slug} code={request.code} />
+          <WithdrawRequest slug={slug} code={request.code} claimed={request.state === "Claimed"} />
         </section>
-      )}
+      ) : canWithdraw(request.state) ? (
+        <section aria-labelledby="withdraw-heading">
+          <h2 id="withdraw-heading">Withdraw</h2>
+          <p className="hint">Only the request creator or a project admin can withdraw this request.</p>
+        </section>
+      ) : null}
 
       <h2>Progress</h2>
       <ol className="timeline" aria-label="Request progress">

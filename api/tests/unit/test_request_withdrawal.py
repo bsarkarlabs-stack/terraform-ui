@@ -67,3 +67,34 @@ def test_a_request_past_code_review_is_refused_with_its_state_named(queue) -> No
     queue._store.put(record.with_changes(state=RequestState.VALIDATED))  # type: ignore[attr-defined]
     with pytest.raises(TransitionError, match="Validated request cannot be withdrawn"):
         queue.withdraw("req-0101", PROJECT)
+
+
+# The detail view offers a withdrawal only when the route would accept it (D-043): a permitted role, the creator or a
+# project admin, and an eligible state. The rule is one function, so the page and the route cannot disagree.
+from app.auth.rbac import ProjectContext  # noqa: E402
+from app.routers.requests_api import _may_withdraw  # noqa: E402
+
+
+def _ctx(role: str, user_id: str) -> ProjectContext:
+    identity = type("Identity", (), {"user_id": user_id})()
+    return ProjectContext(slug="demo", project_id="p1", role=role, identity=identity)  # type: ignore[arg-type]
+
+
+def test_creator_can_withdraw_an_eligible_request() -> None:
+    assert _may_withdraw(_ctx("requester", "u1"), "Pending", "u1") is True
+
+
+def test_another_requester_cannot_withdraw_even_when_eligible() -> None:
+    assert _may_withdraw(_ctx("requester", "u2"), "Pending", "u1") is False
+
+
+def test_project_admin_can_withdraw_any_eligible_request() -> None:
+    assert _may_withdraw(_ctx("admin", "u9"), "Claimed", "u1") is True
+
+
+def test_a_viewer_never_can_withdraw() -> None:
+    assert _may_withdraw(_ctx("viewer", "u1"), "Pending", "u1") is False
+
+
+def test_a_state_past_code_review_is_not_offered() -> None:
+    assert _may_withdraw(_ctx("admin", "u9"), "Validated", "u1") is False

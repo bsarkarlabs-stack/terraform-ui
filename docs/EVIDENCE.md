@@ -1458,3 +1458,15 @@ Observed only. No tests or containers run for this entry. F01, F03 and F05 keep 
 - Re-run list (from the 2026-12-31 Meera prep entry above): the 7 T_F4 functions in `api/tests/unit/test_stage_f_conflict_and_validator.py` (T_F4_01 x6, T_F4_02 x1). Expected 7 passed, 0 skipped, DB required.
 - Not in the F05 re-run: `test_local_promotion.py`, `test_stage_f_local_branch.py`, `api/tests/db/test_validation_pipeline_db.py`, `api/tests/db/test_promotion_lock.py`, and the T_F2 and T_F13 functions.
 - Note: `resource_rules.py` is imported only by `api/tests/unit/test_d03_target_vpc_consumers.py` (D03). No F05 test imports it, so its hash change is not an F05 re-run item unless the F05 owner decides otherwise.
+
+## 2027-01-01, dev 956ec5e to c3dbb97 (Laptop 1, main developer session)
+
+Observed results only. Every entry names the command or route it came from.
+
+- Real validator run, dummy-payments staging, `req-37b1674a` (API `GET .../validation`): status `failed`, stage `pre_init`; findings `provider_block` envs/staging/main.tf:6 and `path_outside_stack` envs/staging/main.tf:10 and :15; retryable true; attempts 1 of 3; fmt, tflint, trivy, init, validate skipped. Not Cursor IDE evidence (dummy MCP client).
+- Withdrawal through the API (D-043), history kept, end state `Rejected`: `req-79d5ad3a` (stale validator-unavailable run), `req-c01c7dbd` (stale dev Pending). Earlier: `req-9bf00ca7`, `req-ccdf013f`, `req-bba3c17a`.
+- Withdrawal through the localhost UI: `req-f16e3448` reached `Rejected` on the server after the Withdraw button and confirm. The "keep" browser test passed. The "withdraw" browser test failed on a shared `role=status` selector (a test defect, not an app defect); fixed in c3dbb97 with a test id. Re-run pending on a new request.
+- Unit: `test_validation_service`, `test_validation_retry`, `test_stage_f_retry_and_errors` and the new `test_validation_dependency_not_prepared` ran together: 81 passed, 3 failed. Two failures are the known Windows-only symlink and file-mode cases (environmental, pre-existing). One failure was my new test (wrong finding key); fixed, and the new file passes 2 of 2.
+- Deploys to localhost, each with exit 0 and a post-deploy HTTP check: `dd4dd72` (api, validator, migrate, web), `f5d9a97` (api, web), `3df6d0c` (web), `6aa9dde` (web), `c3dbb97` (web, in progress at the time of writing). `check-deploy-sync.sh` reported OK at `dd4dd72`.
+- Read-only localhost checks from the Full-Stack 1 session (I03, J01, G04 "no plan", J02 slug refusal, H01 x3, H02 x3, K04 x2, K05 x2): reported passes; K05 created `e2e-k05-mycrht6r` on the user's localhost (not archived, user decision). Split into its own spec in 81adde2.
+- Not yet verified: G04 simulate, approve, reject and stale (D1, fixtures), GAP-20 tenant isolation (D2), offline mirror before and after a rebuild (D2), Cursor IDE E2E (quota).

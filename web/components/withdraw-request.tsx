@@ -7,7 +7,7 @@ import { useState } from "react";
 import { withdrawRequestAction } from "@/app/requests/[id]/withdraw-actions";
 import { WITHDRAW_REASON_MAX } from "@/lib/withdraw";
 
-export function WithdrawRequest({ slug, code }: { slug: string; code: string }) {
+export function WithdrawRequest({ slug, code, claimed }: { slug: string; code: string; claimed: boolean }) {
   const router = useRouter();
   const [confirming, setConfirming] = useState(false);
   const [pending, setPending] = useState(false);
@@ -52,6 +52,9 @@ export function WithdrawRequest({ slug, code }: { slug: string; code: string }) 
   return (
     <div>
       <p>Withdraw this request? Its workspace is discarded. The history stays, and the request ends as Rejected.</p>
+      {claimed && (
+        <p className="hint">An agent holds this request. Withdrawing closes its claim, so the agent cannot submit after that.</p>
+      )}
       <label>
         Reason (optional)
         <textarea
