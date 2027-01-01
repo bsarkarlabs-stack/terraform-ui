@@ -55,6 +55,7 @@ from app.services.validation import (
     build_outcome,
     early_findings,
 )
+from app.integrations.git_trust import canonical_trusted_paths, claim_git_config
 from app.services.workspace import WorkspaceError, Workspaces
 from app.store.postgres_requests import PostgresRequestStore
 from app.store.requests import RequestRecord, RequestStore, StoreConflict
@@ -332,15 +333,15 @@ class RequestQueue:
                 stack_dir=str(bound["stack_dir"]),
                 feature_branch=bound.get("feature_branch"),
             )
-            findings = early_findings(request, files)
+            # The same scoped trust as the full run: the early check reads the source's base files too.
+            with claim_git_config(None, canonical_trusted_paths(request.source_repo)):
+                findings = early_findings(request, files)
         except (GitError, OSError, WorkspaceError) as exc:
             logger.warning("early check of %s could not run; the full run decides: %s", request_id, type(exc).__name__)
             return None
         if not findings:
             return None
-        return build_outcome(
-            request, FAILED, "pre_init", findings, attempt=attempt, max_attempts=self._max_attempts
-        )
+        return build_outcome(request, FAILED, "pre_init", findings, attempt=attempt, max_attempts=self._max_attempts)
 
     def _limit_reached(self, failed_runs: int) -> bool:
         return decide_retry(attempts=failed_runs, max_attempts=self._max_attempts).outcome is RetryOutcome.FAILED
