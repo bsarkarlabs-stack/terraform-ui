@@ -15,6 +15,8 @@ from sqlalchemy import Engine, func, select, update
 from sqlalchemy.exc import DBAPIError
 
 from app.db.schema import (
+    approvals,
+    audit_events,
     code_revisions,
     local_commits,
     plan_artifacts,
@@ -24,7 +26,7 @@ from app.db.schema import (
     stacks,
     validation_results,
 )
-from app.services.approval_db import create_simulated_plan, decide, plan_stale_reason
+from app.services.approval_db import DbApprovalGate, create_simulated_plan, decide, plan_stale_reason
 from app.services.plan_execution import ProtectedAutomationPlanExecutor, SimulatedPlanExecutor
 from tests.db.stage_b_support import make_project, make_target, make_user, uid
 from tests.db.test_lifecycle_records import DIFF, _add
@@ -220,3 +222,118 @@ def test_the_plan_artifact_cannot_be_changed_or_removed(app_engine: Engine, owne
             conn.execute(
                 update(plan_artifacts).where(plan_artifacts.c.request_id == setup["request_id"]).values(artifact={})
             )
+
+
+def _decide(engine: Engine, setup: dict[str, Any], plan_id: Any, approver: dict[str, Any], decision: str) -> Any:
+    with engine.begin() as conn:
+        return decide(
+            conn,
+            project_id=setup["project_id"],
+            plan_record_id=plan_id,
+            approver_user_id=approver["id"],
+            decision=decision,
+            reason="" if decision == "approved" else "not the right change",
+            now=_now(),
+            audit_login=f"test-{decision}",
+        )
+
+
+def _plan_digest(engine: Engine, plan_id: Any) -> str:
+    with engine.begin() as conn:
+        return str(conn.execute(select(plan_records.c.plan_digest).where(plan_records.c.id == plan_id)).scalar_one())
+
+
+def test_the_gate_gives_evidence_for_a_fresh_approval_and_refuses_it_after_the_commit_moves(
+    app_engine: Engine, owner_engine: Engine
+) -> None:
+    setup = _setup(app_engine, owner_engine)
+    _commit(app_engine, setup, COMMIT, sequence=1)
+    plan_id = _create(app_engine, setup, SimulatedPlanExecutor()).plan_id
+    assert _decide(app_engine, setup, plan_id, setup["approver"], "approved").refusal is None
+    digest = _plan_digest(app_engine, plan_id)
+    gate = DbApprovalGate(app_engine, setup["project_id"])
+    assert gate.approval_for(setup["code"], digest) is not None
+    _commit(app_engine, setup, NEXT_COMMIT, sequence=2)
+    # Freshness is rechecked at consumption: the same approval is no longer evidence.
+    assert gate.approval_for(setup["code"], digest) is None
+
+
+def test_a_second_decision_on_one_plan_writes_no_second_approval(app_engine: Engine, owner_engine: Engine) -> None:
+    setup = _setup(app_engine, owner_engine)
+    _commit(app_engine, setup, COMMIT, sequence=1)
+    plan_id = _create(app_engine, setup, SimulatedPlanExecutor()).plan_id
+    assert _decide(app_engine, setup, plan_id, setup["approver"], "approved").refusal is None
+    second = _decide(app_engine, setup, plan_id, setup["approver"], "approved")
+    assert second.refusal == "already_decided"
+    with app_engine.begin() as conn:
+        count = conn.execute(select(func.count()).select_from(approvals).where(approvals.c.plan_record_id == plan_id))
+        assert int(count.scalar_one()) == 1
+
+
+def test_the_requester_cannot_approve_their_own_plan(app_engine: Engine, owner_engine: Engine) -> None:
+    setup = _setup(app_engine, owner_engine)
+    _commit(app_engine, setup, COMMIT, sequence=1)
+    plan_id = _create(app_engine, setup, SimulatedPlanExecutor()).plan_id
+    result = _decide(app_engine, setup, plan_id, setup["requester"], "approved")
+    assert result.refusal == "self_approval"
+    with app_engine.begin() as conn:
+        count = conn.execute(select(func.count()).select_from(approvals).where(approvals.c.plan_record_id == plan_id))
+        assert int(count.scalar_one()) == 0
+
+
+def test_a_rejection_is_recorded_and_audited(app_engine: Engine, owner_engine: Engine) -> None:
+    setup = _setup(app_engine, owner_engine)
+    _commit(app_engine, setup, COMMIT, sequence=1)
+    plan_id = _create(app_engine, setup, SimulatedPlanExecutor()).plan_id
+    assert _decide(app_engine, setup, plan_id, setup["approver"], "rejected").refusal is None
+    with app_engine.begin() as conn:
+        decision = conn.execute(select(approvals.c.decision).where(approvals.c.plan_record_id == plan_id)).scalar_one()
+        audited = conn.execute(
+            select(func.count())
+            .select_from(audit_events)
+            .where(audit_events.c.request_id == setup["request_id"], audit_events.c.action == "approval.decided")
+        ).scalar_one()
+    assert decision == "rejected"
+    assert int(audited) >= 1
+
+
+def test_a_repeated_approval_gets_the_same_result_and_writes_no_second_row(
+    app_engine: Engine, owner_engine: Engine
+) -> None:
+    setup = _setup(app_engine, owner_engine)
+    _commit(app_engine, setup, COMMIT, sequence=1)
+    plan_id = _create(app_engine, setup, SimulatedPlanExecutor()).plan_id
+    first = _decide(app_engine, setup, plan_id, setup["approver"], "approved")
+    second = _decide(app_engine, setup, plan_id, setup["approver"], "approved")
+    assert first.refusal is None and second.refusal is None
+    assert second.approval_id == first.approval_id
+    with app_engine.begin() as conn:
+        count = conn.execute(select(func.count()).select_from(approvals).where(approvals.c.plan_record_id == plan_id))
+        assert int(count.scalar_one()) == 1
+
+
+def test_a_concurrent_pair_of_approvals_makes_one_approval_and_one_result(
+    app_engine: Engine, owner_engine: Engine
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    setup = _setup(app_engine, owner_engine)
+    _commit(app_engine, setup, COMMIT, sequence=1)
+    plan_id = _create(app_engine, setup, SimulatedPlanExecutor()).plan_id
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: _decide(app_engine, setup, plan_id, setup["approver"], "approved"), range(2)))
+    assert all(result.refusal is None for result in results)
+    assert results[0].approval_id == results[1].approval_id
+    with app_engine.begin() as conn:
+        count = conn.execute(select(func.count()).select_from(approvals).where(approvals.c.plan_record_id == plan_id))
+        assert int(count.scalar_one()) == 1
+
+
+def test_a_rejected_plan_cannot_be_approved_later(app_engine: Engine, owner_engine: Engine) -> None:
+    setup = _setup(app_engine, owner_engine)
+    _commit(app_engine, setup, COMMIT, sequence=1)
+    plan_id = _create(app_engine, setup, SimulatedPlanExecutor()).plan_id
+    assert _decide(app_engine, setup, plan_id, setup["approver"], "rejected").refusal is None
+    later = _decide(app_engine, setup, plan_id, setup["approver"], "approved")
+    assert later.refusal == "already_decided"
+    assert later.approval_id is None

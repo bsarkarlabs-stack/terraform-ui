@@ -10,6 +10,9 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import pytest
+
+from app.services import approval_db
 from app.services.approval_db import DbApprovalGate, GateEvidence
 
 NOW = datetime(2030, 1, 1, tzinfo=UTC)
@@ -66,6 +69,13 @@ def gate(rows: list[object]) -> DbApprovalGate:
     return DbApprovalGate(ScriptedEngine(rows), PROJECT, clock=lambda: NOW)  # type: ignore[arg-type]
 
 
+@pytest.fixture(autouse=True)
+def _plan_is_fresh(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The freshness query runs several SQL statements, which this scripted connection does not answer. Its real
+    # queries are covered by the database tests. The tests below that need a stale plan change this stub.
+    monkeypatch.setattr(approval_db, "plan_stale_reason", lambda *_args, **_kwargs: None)
+
+
 def test_evidence_carries_the_approval_id_and_the_approver() -> None:
     evidence = gate([REQUEST, latest(), approved_row(), None]).approval_for("req-0601", DIGEST)
     assert evidence == GateEvidence(
@@ -93,3 +103,9 @@ def test_an_unknown_request_gets_no_evidence() -> None:
 def test_the_evidence_type_has_the_fields_simulated_apply_reads() -> None:
     names = set(GateEvidence.__dataclass_fields__)
     assert {"request_id", "plan_digest", "approver", "approval_id"} <= names
+
+
+def test_a_plan_that_is_no_longer_fresh_gets_no_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The gate rechecks freshness at consumption: a stale plan gets no evidence even when its approval is valid.
+    monkeypatch.setattr(approval_db, "plan_stale_reason", lambda *_args, **_kwargs: "target_changed")
+    assert gate([REQUEST, latest(), approved_row(), None]).approval_for("req-0601", DIGEST) is None

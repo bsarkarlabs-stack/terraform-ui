@@ -47,6 +47,7 @@ from app.services.approval_policy import (
 from app.services.audit import record
 from app.services.plan_execution import PlanExecutor
 from app.services.simulated_plan import (
+    PLAN_POLICY_VERSION,
     PLAN_TTL,
     PlanBinding,
     PlanRunFailed,
@@ -176,9 +177,16 @@ def decide(
     newest = conn.execute(
         select(func.max(plan_records.c.sequence)).where(plan_records.c.request_id == request_row.request_id)
     ).scalar_one()
-    already = (
-        conn.execute(select(approvals.c.id).where(approvals.c.plan_record_id == plan_record_id)).first() is not None
-    )
+    existing = conn.execute(
+        select(approvals.c.id, approvals.c.decision, approvals.c.approver_user_id).where(
+            approvals.c.plan_record_id == plan_record_id
+        )
+    ).first()
+    if existing is not None and existing.decision == decision and existing.approver_user_id == approver_user_id:
+        # The same decision by the same approver again (a double click or a retry) gets the same result and
+        # writes no second approval. A different decision on a decided plan is still refused below.
+        return DecisionResult(approval_id=existing.id, refusal=None)
+    already = existing is not None
     user = conn.execute(select(users.c.status).where(users.c.id == approver_user_id)).scalar_one_or_none()
     member_role = conn.execute(
         select(project_memberships.c.role).where(
@@ -362,6 +370,7 @@ def current_binding(facts: RequestFacts) -> PlanBinding | None:
         target_id=str(facts.target_id),
         state_key_ref=facts.state_key_ref,
         inputs_digest=inputs_digest(facts.operation, facts.resource_type, facts.configuration),
+        policy_version=PLAN_POLICY_VERSION,
     )
 
 
@@ -481,6 +490,7 @@ def create_simulated_plan(
         summary_extra={
             "resource_kinds": list(plan.resource_kinds),
             "inputs_digest": plan.inputs_digest,
+            "policy_version": PLAN_POLICY_VERSION,
             "simulated": True,
         },
     )
@@ -555,6 +565,7 @@ def latest_plan_view(conn: Connection, project_id: uuid.UUID, code: str) -> tupl
             target_id=str(row.target_id),
             state_key_ref=row.state_key_ref,
             inputs_digest=str(summary.get("inputs_digest", "")),
+            policy_version=str(summary.get("policy_version", "")),
         ),
         is_latest=True,
     )
@@ -615,6 +626,9 @@ class DbApprovalGate:
                 .limit(1)
             ).first()
             if latest is None or latest.plan_digest != plan_digest or latest.expires_at <= now:
+                return None
+            # Freshness is rechecked at consumption: a commit, target, state or policy change after approval refuses it.
+            if plan_stale_reason(conn, self._project_id, latest.id) is not None:
                 return None
             approval = conn.execute(
                 select(approvals.c.id, approvals.c.approver_user_id, approvals.c.expires_at).where(

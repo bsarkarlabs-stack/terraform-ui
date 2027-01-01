@@ -20,7 +20,18 @@ from typing import Any
 SIMULATED = True
 PLAN_TTL = timedelta(hours=24)
 # The reasons a plan stops applying. "expired" is checked last and is a plan state, not a change of source.
-STALE_REASONS = ("superseded", "source_changed", "target_changed", "state_changed", "inputs_changed")
+# The version of the rules that make a plan (G04). A change to these rules changes the plan digest, so every plan made
+# under older rules is stale and needs a new plan and a new approval.
+PLAN_POLICY_VERSION = "simulated-plan-v1"
+
+STALE_REASONS = (
+    "superseded",
+    "source_changed",
+    "target_changed",
+    "state_changed",
+    "policy_changed",
+    "inputs_changed",
+)
 RUN_FAILURE_REASONS = ("unsupported_operation", "protected_automation_not_connected")
 
 
@@ -65,6 +76,7 @@ class PlanBinding:
     target_id: str
     state_key_ref: str
     inputs_digest: str
+    policy_version: str = PLAN_POLICY_VERSION
 
 
 def _canonical(value: Any) -> bytes:
@@ -103,12 +115,14 @@ def build_simulated_plan(source: PlanSource) -> SimulatedPlan:
         "inputs_digest": inputs,
         "counts": counts,
         "resource_kinds": [source.resource_type],
+        "policy_version": PLAN_POLICY_VERSION,
     }
     plan_digest = _digest(artifact)
     summary = {
         **counts,
         "resource_kinds": [source.resource_type],
         "inputs_digest": inputs,
+        "policy_version": PLAN_POLICY_VERSION,
         "simulated": SIMULATED,
     }
     return SimulatedPlan(
@@ -143,6 +157,8 @@ def stale_reason(
         return "target_changed"
     if stored.state_key_ref != current.state_key_ref:
         return "state_changed"
+    if stored.policy_version != current.policy_version:
+        return "policy_changed"
     if stored.inputs_digest != current.inputs_digest:
         return "inputs_changed"
     return None

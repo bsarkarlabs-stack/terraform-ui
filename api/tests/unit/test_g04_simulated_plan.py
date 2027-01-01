@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
+import app.services.simulated_plan as simulated_plan
 from app.auth.identity import Identity, current_identity
 from app.config import AppSettings
 from app.feature_flags import FEATURES
@@ -23,6 +24,8 @@ from app.services.plan_execution import (
     select_executor,
 )
 from app.services.simulated_plan import (
+    PLAN_POLICY_VERSION,
+    STALE_REASONS,
     PlanBinding,
     PlanRunFailed,
     PlanSource,
@@ -99,6 +102,7 @@ def test_the_sanitized_summary_carries_no_commit_state_target_or_configuration_v
         "destroy",
         "resource_kinds",
         "inputs_digest",
+        "policy_version",
         "simulated",
     }
     assert plan.summary["simulated"] is True
@@ -243,3 +247,20 @@ def test_the_write_routes_need_create_request_and_the_read_needs_read() -> None:
     assert "viewer" not in PERMISSIONS["create_request"]
     assert "requester" in PERMISSIONS["create_request"]
     assert "viewer" in PERMISSIONS["read"]
+
+
+def test_a_change_of_the_plan_rules_makes_the_plan_stale() -> None:
+    current = PlanBinding(COMMIT, TARGET, STATE, "i" * 64)
+    assert "policy_changed" in STALE_REASONS
+    older = PlanBinding(COMMIT, TARGET, STATE, "i" * 64, policy_version="simulated-plan-v0")
+    assert stale_reason(older, current, is_latest=True) == "policy_changed"
+    # The policy check comes after the source, target and state checks and before the inputs check.
+    assert stale_reason(older, PlanBinding(OTHER_COMMIT, TARGET, STATE, "i" * 64), is_latest=True) == "source_changed"
+
+
+def test_the_plan_digest_and_the_summary_carry_the_policy_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    plan = build_simulated_plan(_source())
+    assert plan.artifact["policy_version"] == PLAN_POLICY_VERSION
+    assert plan.summary["policy_version"] == PLAN_POLICY_VERSION
+    monkeypatch.setattr(simulated_plan, "PLAN_POLICY_VERSION", "simulated-plan-v2")
+    assert build_simulated_plan(_source()).plan_digest != plan.plan_digest
