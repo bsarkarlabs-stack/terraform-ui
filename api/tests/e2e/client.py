@@ -186,7 +186,11 @@ class SimulatedAgent:
             enrollment = api.create_enrollment()
             if enrollment.status_code != 201:
                 raise McpToolError(f"enrollment refused: HTTP {enrollment.status_code}")
-            code = str(enrollment.json()["code"])
+            body = enrollment.json()
+            code = str(body["code"])
+            # The server generates the session credential at enrollment and shows it once. Registration must present
+            # that value, not a credential this client made, or the audit refuses it with credential_mismatch (409).
+            self.credential = str(body["session_credential"])
         finally:
             api.close()
         self.call(
