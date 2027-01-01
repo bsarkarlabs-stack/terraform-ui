@@ -132,8 +132,9 @@ def test_suggested_targets_are_returned_and_none_is_created(app_engine: Engine) 
     payload["cloud"] = {"region": "ap-south-1"}
     payload["environments"] = ["uat", "production", "dev"]
     result = _create(app_engine, payload)
-    assert [item["key"] for item in result["suggested_targets"]] == ["uat", "production"]
-    assert result["unmapped_environments"] == ["dev"]
+    assert [item["key"] for item in result["suggested_targets"]] == ["uat", "production", "dev"]
+    assert [item["environment"] for item in result["suggested_targets"]] == ["uat", "production", "dev"]
+    assert result["unmapped_environments"] == []
     assert _project_targets(app_engine, slug) == 0
 
 

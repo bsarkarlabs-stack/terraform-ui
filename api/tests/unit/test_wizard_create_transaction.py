@@ -327,17 +327,24 @@ def test_each_supported_environment_gets_one_suggestion_with_the_region() -> Non
         "key": "uat",
         "label": "Payments uat",
         "environment": "uat",
+        "environment_name": "uat",
         "region_label": "ap-south-1",
     }
     assert unmapped == []
 
 
-def test_unsupported_environment_names_are_reported_not_guessed() -> None:
+def test_dev_maps_to_type_dev_and_other_names_become_custom_with_the_name_kept() -> None:
+    """A name that is a type maps to it (dev is the dev type). Any other name is type custom, and the name is kept."""
     suggestions, unmapped = wiz.suggest_targets(
-        {"cloud": {"region": "eu-west-1"}, "environments": ["dev", "prod", "uat"]}
+        {"cloud": {"region": "eu-west-1"}, "environments": ["dev", "prod", "uat", "payments-staging-eu"]}
     )
-    assert [item["key"] for item in suggestions] == ["uat"]
-    assert unmapped == ["dev", "prod"]
+    by_name = {item["environment_name"]: item for item in suggestions}
+    assert by_name["dev"]["environment"] == "dev"
+    assert by_name["prod"]["environment"] == "custom"
+    assert by_name["uat"]["environment"] == "uat"
+    assert by_name["payments-staging-eu"]["environment"] == "custom"
+    assert by_name["payments-staging-eu"]["key"] == "payments-staging-eu"
+    assert unmapped == []
 
 
 def test_duplicates_blank_and_case_are_normalised() -> None:

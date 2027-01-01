@@ -108,14 +108,4 @@ describe("createdNotice", () => {
     });
     expect(notice.targetLines).toEqual(["dev (dev, ap-south-1)", "payments-staging-eu (custom, eu-west-1)"]);
   });
-
-  it("gives no unmapped note when every environment has a suggestion", () => {
-    const notice = createdNotice({
-      ...base,
-      suggested_targets: [{ key: "uat", label: "Payments uat", environment: "uat", region_label: "ap-south-1" }],
-      unmapped_environments: [],
-    });
-    expect(notice.targetLines).toHaveLength(1);
-    expect(notice.unmappedNote).toBeNull();
-  });
 });
