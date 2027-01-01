@@ -241,7 +241,7 @@ def withdraw(
         raise HTTPException(status_code=403, detail="Only the request creator or a project admin can withdraw it.")
     queue = request.app.state.queue
     try:
-        saved = queue.withdraw(code, str(ctx.project_id))
+        saved = queue.withdraw(code, ctx.slug)  # the queue's records carry the project slug
     except ScopeError as exc:
         raise HTTPException(status_code=404, detail="Request not found.") from exc
     except (TransitionError, LeaseError) as exc:

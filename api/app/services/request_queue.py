@@ -373,7 +373,7 @@ class RequestQueue:
         self._discard_workspace(record.id)  # released or failed: the clone is never kept
         return saved
 
-    def withdraw(self, request_id: str, project_id: str) -> RequestRecord:
+    def withdraw(self, request_id: str, project_slug: str) -> RequestRecord:
         """D-043: withdraw an eligible request. The caller (the REST route) has already checked who may do it.
 
         The state change and the lease close are one store write: an open claim is closed with it, so the agent's
@@ -383,7 +383,7 @@ class RequestQueue:
         with self._lock:
             now = self._clock()
             record = self._store.get(request_id)
-            if record is None or str(record.project_id) != str(project_id):
+            if record is None or record.project_id != project_slug:
                 raise ScopeError(NOT_IN_SCOPE)
             record, _ = self._recover(record, now)
             if record.state not in WITHDRAWABLE:
