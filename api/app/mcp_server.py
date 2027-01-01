@@ -744,8 +744,10 @@ def _start_validation(
     """Hand a stored submission to validation. "queued" or "not_run"; never a pass. The submit stands either way.
     F10-3: runs on one project, target and stack go one after the other. Other stacks are not held up."""
     workspaces = queue._workspaces  # noqa: SLF001 - no public getter yet
-    source = workspaces._source  # noqa: SLF001
     binding = _binding(queue, record.id)
+    # The request's own bound source is the one to validate against. The configured SBE_SOURCE_REPO is a fallback
+    # for the legacy single-source setup only, and is not a git repository in the named-source setup.
+    source = str(binding["source"]) if binding is not None and binding.get("source") else ""
     if validate is None or binding is None or not source or not record.diff_ref or not record.diff_sha256:
         return "not_run"
     try:
@@ -847,9 +849,7 @@ def _stored_feedback(
     )
 
 
-def _submit_feedback(
-    engine: Engine | None, queue: RequestQueue, record: RequestRecord, handoff: str
-) -> dict[str, Any]:
+def _submit_feedback(engine: Engine | None, queue: RequestQueue, record: RequestRecord, handoff: str) -> dict[str, Any]:
     """Unified F04 payload: stored result when present, otherwise queued/not_run with the same keys."""
     max_attempts = _max_attempts(queue)
     stored = _stored_feedback(engine, record.id, record.diff_sha256 or "", max_attempts)
