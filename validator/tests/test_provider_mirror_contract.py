@@ -39,9 +39,9 @@ def test_manifest_rows_are_complete_and_unique() -> None:
         keys.add((source, version, arch))
 
 
-def test_manifest_covers_both_validator_arches_for_the_pinned_aws_version() -> None:
+def test_manifest_lists_only_the_approved_amd64_aws_package_while_arm64_is_deferred() -> None:
     aws = {(row[2]): row[3] for row in manifest_rows() if row[0] == "hashicorp/aws" and row[1] == "5.100.0"}
-    assert set(aws) == ARCHES
+    assert set(aws) == {"linux_amd64"}
 
 
 def test_aws_amd64_checksum_matches_the_validator_image_pin() -> None:

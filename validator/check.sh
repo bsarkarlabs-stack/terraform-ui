@@ -77,18 +77,28 @@ case "$PROVIDER_SOURCE" in
     [ -x "$PROVIDER" ] || die 3 "missing mirror entry: hashicorp/aws 5.100.0 linux_amd64" ;;
   mirror)
     MANIFEST="$VOL/approved-manifest.txt"
-    [ -s "$MANIFEST" ] || die 3 "PROVIDER_NOT_PREPARED: the approved provider mirror is not prepared yet; it is prepared automatically on compose up"
+    # No manifest copy means no complete set. Provider files without it are a partial publish, reported separately.
+    if [ ! -s "$MANIFEST" ]; then
+      [ -d "$VOL/registry.terraform.io" ] \
+        && die 3 "MIRROR_INCOMPLETE: provider files exist but the approved set is not marked complete; the mirror is prepared again on compose up"
+      die 3 "PROVIDER_NOT_PREPARED: the approved provider mirror is not prepared yet; it is prepared automatically on compose up"
+    fi
     printf '%s\n' "$LOCKED" > /tmp/sbe-locked
     while read -r src ver; do
       ns=${src%/*}; typ=${src#*/}
       entry=$(awk -v s="$src" -v v="$ver" -v a="$ARCH" '$0 !~ /^[[:space:]]*#/ && $1==s && $2==v && $3==a {print $4}' "$MANIFEST")
       if [ -z "$entry" ]; then
+        # The source and version are approved for other arches only: this arch is not prepared yet (arm64 is deferred).
+        awk -v s="$src" -v v="$ver" '$0 !~ /^[[:space:]]*#/ && $1==s && $2==v {f=1} END {exit !f}' "$MANIFEST" \
+          && die 3 "PROVIDER_NOT_PREPARED: dependency missing: $src $ver $ARCH is not approved or prepared for this arch"
         awk -v s="$src" '$0 !~ /^[[:space:]]*#/ && $1==s {f=1} END {exit !f}' "$MANIFEST" \
-          && die 3 "PROVIDER_VERSION_NOT_APPROVED: $src $ver $ARCH is not an approved version"
+          && die 3 "PROVIDER_VERSION_NOT_APPROVED: $src $ver is not an approved version"
         die 3 "PROVIDER_NOT_APPROVED: $src is not in the approved provider manifest"
       fi
-      zip="$VOL/registry.terraform.io/$ns/$typ/terraform-provider-${typ}_${ver}_${ARCH}.zip"
-      [ -f "$zip" ] || die 3 "PROVIDER_NOT_PREPARED: dependency missing: $src $ver $ARCH is not prepared; it is prepared automatically on compose up"
+      bin="$VOL/registry.terraform.io/$ns/$typ/$ver/$ARCH/terraform-provider-${typ}_v${ver}_x5"
+      zip="$VOL/.archive/terraform-provider-${typ}_${ver}_${ARCH}.zip"
+      [ -x "$bin" ] && [ -f "$zip" ] \
+        || die 3 "PROVIDER_NOT_PREPARED: dependency missing: $src $ver $ARCH is not prepared; it is prepared automatically on compose up"
       [ "$(sha256sum "$zip" | cut -d' ' -f1)" = "$entry" ] \
         || die 3 "PROVIDER_CHECKSUM_MISMATCH: $src $ver $ARCH does not match its approved sha256; the mirror is not used"
     done < /tmp/sbe-locked ;;
