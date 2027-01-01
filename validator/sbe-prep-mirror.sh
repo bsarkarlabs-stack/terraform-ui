@@ -26,6 +26,8 @@ die() { echo "PREP FAILED: $*" >&2; exit 1; }
 
 [ -s "$MAN" ] || die "approved manifest $MAN is missing"
 [ -d "$OUT" ] && [ -w "$OUT" ] || die "mirror folder $OUT is not writable"
+# A run killed before its cleanup (SIGKILL) leaves a staging folder behind. Nothing in it is published; remove it.
+rm -rf "$OUT"/.stage.* 2>/dev/null || true
 
 work=$(mktemp -d /tmp/prep.XXXXXX)
 stage=
