@@ -27,7 +27,7 @@ The local stack is rebuilt every 5 minutes from the latest commit. A new build m
 
 ### 1.2 Feature flags
 
-Flags are set in the local, git-ignored `.env` as `SBE_FEATURE_FLAGS=<comma list>`. Changing them needs an API restart. The repo default is all off. The local stack currently has all 16 flags on. A flag only shows or enables its feature. It never turns off a security check.
+Flags are set in the local, git-ignored `.env` as `SBE_FEATURE_FLAGS=<comma list>`. Changing them needs an API restart. The repo default is all off. The code defines 19 flags: the original 16, plus `workspace_mode`, `project_wizard` and `aws_profile_status`, added later. The local stack has all 19 on. A flag only shows or enables its feature. It never turns off a security check.
 
 | Flag | Feature |
 |---|---|

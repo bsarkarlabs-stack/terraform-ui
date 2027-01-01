@@ -10,7 +10,7 @@ The local stack runs as Docker Compose project `sbe-aarav-live`. It is rebuilt e
 - API health: http://localhost:8000/health (should return `{"status":"ok"}`)
 - Feature flags: API endpoint http://localhost:8000/api/v1/features lists each flag as true or false.
 
-Flags are set in the local, git-ignored `.env` as `SBE_FEATURE_FLAGS=<comma list>`. Changing it needs an API restart. All 16 flags are on for the local stack as of this guide.
+Flags are set in the local, git-ignored `.env` as `SBE_FEATURE_FLAGS=<comma list>`. Changing it needs an API restart. The code defines 19 flags (the original 16, plus `workspace_mode`, `project_wizard` and `aws_profile_status`). All 19 are on for the local stack as of this guide.
 
 Never edit or print `.env` values in a shared log. Do not run terraform apply. The app uses dummy HCL fixtures only.
 
