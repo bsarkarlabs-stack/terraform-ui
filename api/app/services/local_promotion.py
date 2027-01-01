@@ -27,6 +27,7 @@ from typing import Final, Protocol
 from sqlalchemy import Engine, text
 
 from app.domain.branch_naming import BranchNamingError, resolve_request_branch
+from app.integrations.git_trust import canonical_trusted_paths, claim_git_config
 from app.integrations.source_hosts import SourceHostConfig, SourceHostError, build_source_adapter
 from app.services.validation import PASSED, GitError, ValidationOutcome, candidate_tree, git
 
@@ -99,14 +100,16 @@ def ensure_fixture_repo(source: Path, destination: Path, base_branch: str) -> Pa
     Only `source` is read. A rewritten source branch is refused, never forced.
     """
     try:
-        if not (destination / "HEAD").is_file():
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            args = ["clone", "--quiet", "--bare", "--no-local", "--", str(source), str(destination)]
-            git(args, cwd=destination.parent)
-            git(["remote", "remove", "origin"], cwd=destination)
-        else:
-            ref = f"refs/heads/{base_branch}"
-            git(["fetch", "--quiet", "--no-tags", "--", str(source), f"{ref}:{ref}"], cwd=destination)
+        # Trust only this source's work tree and .git, for this call (the same scoped config a claim uses).
+        with claim_git_config(None, canonical_trusted_paths(source)):
+            if not (destination / "HEAD").is_file():
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                args = ["clone", "--quiet", "--bare", "--no-local", "--", str(source), str(destination)]
+                git(args, cwd=destination.parent)
+                git(["remote", "remove", "origin"], cwd=destination)
+            else:
+                ref = f"refs/heads/{base_branch}"
+                git(["fetch", "--quiet", "--no-tags", "--", str(source), f"{ref}:{ref}"], cwd=destination)
     except GitError as exc:
         raise PromotionError("fixture_repository_unavailable") from exc
     return destination
