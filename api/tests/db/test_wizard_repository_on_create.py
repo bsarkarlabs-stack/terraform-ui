@@ -4,13 +4,16 @@ Real PostgreSQL 16 as the runtime role. Test-only identities. Runs in the `tests
 
 from __future__ import annotations
 
+import threading
 import uuid
 
 import pytest
-from sqlalchemy import Engine, select
+from fastapi import HTTPException
+from sqlalchemy import Engine, select, update
 
-from app.db.schema import project_drafts, repository_connections
+from app.db.schema import project_drafts, projects, repository_connections
 from app.routers import project_drafts_api as api
+from app.routers.project_admin_api import check_project_create, insert_project
 from tests.db.test_project_drafts import TAGS, _identity, _request, _slug
 
 
@@ -147,3 +150,119 @@ def _project_targets(engine: Engine, slug: str) -> int:
     with engine.connect() as conn:
         project_id = conn.execute(select(projects.c.id).where(projects.c.slug == slug)).scalar_one()
         return len(conn.execute(select(targets.c.id).where(targets.c.project_id == project_id)).all())
+
+
+# Concurrency and races on real PostgreSQL. Each test holds the draft row lock from a second connection, so the request
+# under test is blocked on the lock, and the outcome after the holder commits is what PostgreSQL decides.
+# NOT YET RUN: status is "implemented, not verified" until run in the tests container on PostgreSQL 16.
+
+
+def _draft(engine: Engine, payload: dict, admin: object) -> uuid.UUID:
+    draft = api.create_draft(api.DraftCreateIn(payload=payload), _request(engine), admin)
+    return uuid.UUID(draft.id)
+
+
+def _project_rows(engine: Engine, slug: str) -> int:
+    with engine.connect() as conn:
+        return len(conn.execute(select(projects.c.id).where(projects.c.slug == slug)).all())
+
+
+def _draft_row(engine: Engine, draft_id: uuid.UUID) -> tuple[str, dict]:
+    with engine.connect() as conn:
+        row = conn.execute(
+            select(project_drafts.c.status, project_drafts.c.payload).where(project_drafts.c.id == draft_id)
+        ).one()
+    return row.status, row.payload
+
+
+def _run_in_thread(call) -> tuple[threading.Thread, dict]:
+    outcome: dict = {}
+
+    def _target() -> None:
+        try:
+            outcome["result"] = call()
+        except HTTPException as exc:
+            outcome["error"] = exc
+
+    thread = threading.Thread(target=_target, daemon=True)
+    thread.start()
+    return thread, outcome
+
+
+def test_a_second_concurrent_create_waits_for_the_first_and_gets_the_409(app_engine: Engine) -> None:
+    slug = _slug()
+    req = _request(app_engine)
+    admin = _identity(app_engine, admin=True)
+    draft_id = _draft(app_engine, _payload(slug), admin)
+    body = check_project_create({"slug": slug, "name": "Payments UAT", "description": ""})
+
+    first = app_engine.connect()
+    tx = first.begin()
+    try:
+        # The first create, up to its commit: the draft lock, the project, and the draft marked created.
+        first.execute(select(project_drafts.c.status).where(project_drafts.c.id == draft_id).with_for_update()).first()
+        insert_project(first, admin, body)
+        thread, outcome = _run_in_thread(lambda: api.create(draft_id, req, admin))
+        thread.join(timeout=1.0)
+        assert thread.is_alive(), "the second create must block on the draft row lock"
+        first.execute(
+            update(project_drafts).where(project_drafts.c.id == draft_id).values(status="created", project_slug=slug)
+        )
+        tx.commit()
+    finally:
+        if tx.is_active:
+            tx.rollback()
+        first.close()
+    thread.join(timeout=30)
+    assert not thread.is_alive()
+    assert outcome["error"].status_code == 409
+    assert outcome["error"].detail == api.DRAFT_CREATED_DETAIL
+    assert _project_rows(app_engine, slug) == 1
+
+
+def test_a_slug_taken_by_another_project_is_refused_and_the_draft_stays_a_draft(app_engine: Engine) -> None:
+    slug = _slug()
+    req = _request(app_engine)
+    admin = _identity(app_engine, admin=True)
+    api.create(_draft(app_engine, _payload(slug), admin), req, admin)
+    second = _draft(app_engine, _payload(slug), admin)
+    with pytest.raises(HTTPException) as refused:
+        api.create(second, req, admin)
+    assert refused.value.status_code == 409
+    assert refused.value.detail == api.PROJECT_SLUG_TAKEN_DETAIL
+    assert _draft_row(app_engine, second)[0] == "draft"
+    assert _project_rows(app_engine, slug) == 1
+
+
+def test_a_save_that_waits_behind_a_create_is_refused_and_keeps_the_created_payload(app_engine: Engine) -> None:
+    slug = _slug()
+    req = _request(app_engine)
+    admin = _identity(app_engine, admin=True)
+    draft_id = _draft(app_engine, _payload(slug), admin)
+    changed = _payload(slug)
+    changed["project"]["name"] = "Changed while creating"
+
+    creator = app_engine.connect()
+    tx = creator.begin()
+    try:
+        # A create holds the draft row lock and has not committed yet. The save reads the draft as still a draft, and
+        # its UPDATE waits on the same row.
+        creator.execute(
+            select(project_drafts.c.status).where(project_drafts.c.id == draft_id).with_for_update()
+        ).first()
+        thread, outcome = _run_in_thread(lambda: api.save_draft(draft_id, api.DraftSaveIn(payload=changed), req, admin))
+        thread.join(timeout=1.0)
+        assert thread.is_alive(), "the save's UPDATE must wait on the draft row lock"
+        creator.execute(
+            update(project_drafts).where(project_drafts.c.id == draft_id).values(status="created", project_slug=slug)
+        )
+        tx.commit()
+    finally:
+        if tx.is_active:
+            tx.rollback()
+        creator.close()
+    thread.join(timeout=30)
+    assert not thread.is_alive()
+    assert outcome["error"].status_code == 409
+    assert outcome["error"].detail == api.DRAFT_CREATED_DETAIL
+    assert _draft_row(app_engine, draft_id)[1]["project"]["name"] == "Payments UAT"
