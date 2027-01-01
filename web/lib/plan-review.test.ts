@@ -122,3 +122,17 @@ describe("plan text", () => {
     expect(SIMULATED_BANNER).toMatch(/no Terraform plan or apply ran/);
   });
 });
+
+describe("stale reasons (G04)", () => {
+  it("turns each fixed stale code into a plain sentence", async () => {
+    const { staleReasonText } = await import("./plan-review");
+    expect(staleReasonText("source_changed")).toBe("the source commit changed");
+    expect(staleReasonText("inputs_changed")).toBe("the request inputs changed");
+    expect(staleReasonText("superseded")).toBe("a newer plan has been made");
+  });
+
+  it("shows any other text as it is", async () => {
+    const { staleReasonText } = await import("./plan-review");
+    expect(staleReasonText("the branch moved")).toBe("the branch moved");
+  });
+});

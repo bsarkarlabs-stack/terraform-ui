@@ -3,9 +3,9 @@
 // - getRunTimeline: the REAL read-only G03 route, GET /api/v1/projects/{slug}/runs/{operation_id}/timeline. It is
 //   registered in app.main only once Laptop 1 wires the G02 approval path, so until then it answers 404 and the page
 //   shows "not connected yet".
-// - getRequestPlan, approveRequestPlan, rejectRequestPlan: CONTRACT PENDING (G02). No route exists in api/app/routers
-//   yet, and docs hold no route list for them. The paths are PROVISIONAL and must be confirmed against the FastAPI
-//   OpenAPI document when G02 ships. Until then each call answers 404, and the page shows "no plan yet".
+// - getRequestPlan, simulateRequestPlan, approveRequestPlan, rejectRequestPlan: the routes of api/app/routers/
+//   approvals_api.py (G02, G04), behind plan_and_approval. Without a saved plan the read answers 404 and the page
+//   shows "no plan yet".
 // Only sanitized fields are typed here. No raw saved plan, state, secret or token value is ever part of these types.
 // There is no retry call. G03 never retries a partial failure: release needs a new corrective plan and approval.
 import { apiGet, apiPost, segment, type ApiResult } from "./client";
@@ -90,6 +90,11 @@ export function approveRequestPlan(
 }
 
 // POST: reject one plan with a reason (PROVISIONAL, G02).
+// Runs the SIMULATED plan for the newest commit (G04). Nothing is applied. A retry returns the same plan.
+export function simulateRequestPlan(slug: string, code: string): Promise<ApiResult<PlanOut>> {
+  return safe(() => apiPost<PlanOut>(`${requestBase(slug, code)}/plan/simulate`, {}));
+}
+
 export function rejectRequestPlan(slug: string, code: string, planId: string, reason: string): Promise<ApiResult<PlanOut>> {
   return safe(() => apiPost<PlanOut>(`${requestBase(slug, code)}/plan/reject`, { plan_id: planId, reason }));
 }

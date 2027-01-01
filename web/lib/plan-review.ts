@@ -83,11 +83,28 @@ export function holdNote(status: string): string | null {
   return null;
 }
 
+// The API answers fixed stale codes. Each has a plain sentence here. Any other text is shown as it is.
+const STALE_REASON_TEXT: Record<string, string> = {
+  superseded: "a newer plan has been made",
+  source_changed: "the source commit changed",
+  target_changed: "the target changed",
+  state_changed: "the state identity changed",
+  inputs_changed: "the request inputs changed",
+};
+
+export function staleReasonText(reason: string): string {
+  return STALE_REASON_TEXT[reason] ?? reason;
+}
+
+export const SIMULATE_DONE = "The simulated plan is ready for review. Nothing is applied.";
+export const SIMULATE_UNAVAILABLE =
+  "The simulated plan could not be made. Nothing was approved or rejected. Check that the request has a local commit and a stack state, then try again.";
+
 // What the page shows about a plan that is no longer current. Stale and expired plans need a new plan and approval.
 export function planNote(plan: PlanOut): string | null {
   if (plan.state === "stale") {
     return plan.stale_reason
-      ? `This plan is stale: ${plan.stale_reason}. Make a new plan and approval before anything runs.`
+      ? `This plan is stale: ${staleReasonText(plan.stale_reason)}. Make a new plan and approval before anything runs.`
       : "This plan is stale. Make a new plan and approval before anything runs.";
   }
   if (plan.state === "expired") return "This approval expired. Make a new plan and approval before anything runs.";

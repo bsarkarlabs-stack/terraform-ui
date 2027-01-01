@@ -2,6 +2,7 @@
 import { notFound } from "next/navigation";
 import { ForbiddenState, UnknownOrForbidden } from "@/components/ApiStates";
 import { PlanDecision } from "@/components/plan-decision";
+import { SimulatePlanButton } from "@/components/plan-simulate";
 import { RequestSubnav } from "@/components/RequestSubnav";
 import { StateBadge } from "@/components/StateBadge";
 import { Alert, DefinitionList, EmptyState, ErrorState, PageHeader } from "@/components/ui";
@@ -87,6 +88,7 @@ export default async function RequestPlanPage({ params, searchParams }: { params
         <>
           {header}
           <EmptyState title="No plan yet">{PLAN_NONE}</EmptyState>
+          {runsOn && <SimulatePlanButton slug={slug} code={detail.code} />}
         </>
       );
     }

@@ -2,8 +2,9 @@
 
 // Plan approve and reject (G04). Server-only: the browser sends the ids and the reason here. The API checks the role,
 // the requester, the approval binding and the expiry. Failures show fixed text, never the API's own message.
-import { approveRequestPlan, rejectRequestPlan } from "@/lib/api/plan-review";
-import { DECISION_UNAVAILABLE, reasonError } from "@/lib/plan-review";
+import { approveRequestPlan, rejectRequestPlan, simulateRequestPlan } from "@/lib/api/plan-review";
+import { featureEnabled } from "@/lib/features";
+import { DECISION_UNAVAILABLE, reasonError, SIMULATE_DONE, SIMULATE_UNAVAILABLE } from "@/lib/plan-review";
 
 export type PlanDecisionResult = { ok: true; message: string } | { ok: false; message: string };
 
@@ -50,4 +51,16 @@ export async function rejectPlanAction(input: {
   const result = await rejectRequestPlan(input.slug, input.code, input.planId, input.reason.trim());
   if (!result.ok) return { ok: false, message: failureText(result.kind) };
   return { ok: true, message: "Plan rejected. The request stays as it is until a new plan is made." };
+}
+
+// Runs the simulated plan (G04). Nothing is applied and no Terraform runs. A refused or failed run is reported as not
+// made: it is never shown as a rejection, and it records no decision.
+export async function simulatePlanAction(input: { slug: string; code: string }): Promise<PlanDecisionResult> {
+  if (!(await featureEnabled("simulated_apply"))) return { ok: false, message: SIMULATE_UNAVAILABLE };
+  const result = await simulateRequestPlan(input.slug, input.code);
+  if (!result.ok) {
+    if (result.kind === "conflict") return { ok: false, message: SIMULATE_UNAVAILABLE };
+    return { ok: false, message: failureText(result.kind) };
+  }
+  return { ok: true, message: SIMULATE_DONE };
 }
