@@ -49,7 +49,8 @@ side() { # side <job> <name>
   src=/tmp/job/$2
   mkdir -p "$src" && cp "$1/$2"/*.tf "$src"/ && chmod a-w "$src"/*.tf "$src" || return 1
   rm -rf /work/src
-  SBE_SRC="$src" "$CHECK" > "$1/out/$2.log" 2>&1
+  # SBE_OUT: where check.sh writes out/dependency-missing.txt (exit 6). Both sides write the same prepared set.
+  SBE_SRC="$src" SBE_OUT="$1/out" "$CHECK" > "$1/out/$2.log" 2>&1
   rc=$?
   # A verdict (0 or 1) counts only when all five phases are in the log. Anything else is not a pass.
   if [ "$rc" -le 1 ]; then
