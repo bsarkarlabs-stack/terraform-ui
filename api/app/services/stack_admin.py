@@ -24,6 +24,7 @@ from app.db.schema import repository_connections
 from app.discovery.config import ConnectionDetailError, has_account_id
 from app.discovery.source_registry import linked_path
 from app.discovery.terraform_source import discover_terraform_source
+from app.domain.environment_types import same_type
 
 SOURCE_DIR_RE: Final = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_./-]{0,199}")
 STATE_KEY_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}")
@@ -99,8 +100,8 @@ def require_stack_in_source(source_dir: str, stacks: frozenset[str]) -> None:
 
 
 def check_target_matches_account_environment(target_environment: str, account_environment: str) -> None:
-    """D-031: a target must use the same environment as its AWS account. The values are not echoed."""
-    if target_environment != account_environment:
+    """D-031: a target must use the same environment type as its AWS account. The values are not echoed."""
+    if not same_type(target_environment, account_environment):
         raise ConnectionDetailError("environment", "must match the AWS account environment")
 
 

@@ -68,6 +68,7 @@ def _target_row(target_id: uuid.UUID, key: str) -> SimpleNamespace:
         key=key,
         label=key.title(),
         environment="dev",
+        environment_name=key,
         region_label="eu-west-1",
         status="active",
     )
@@ -91,7 +92,7 @@ def test_list_targets_hides_a_restricted_target_from_a_member_who_is_not_on_it(m
 
     assert [target.key for target in listed] == ["open-dev"]
     assert calls == ["read"]
-    assert set(listed[0].model_dump()) == {"key", "label", "environment", "region_label", "status"}
+    assert set(listed[0].model_dump()) == {"key", "label", "environment", "environment_name", "region_label", "status"}
 
 
 def test_list_targets_shows_every_target_to_an_admin(monkeypatch: pytest.MonkeyPatch) -> None:

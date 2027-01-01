@@ -20,6 +20,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from app.domain.environment_types import STORED_ENVIRONMENTS
 from app.domain.secret_check import SECRET_NAME, secret_rules_in
 
 RULE_ENVIRONMENT = "env-environment"
@@ -36,7 +37,7 @@ RULE_SECRET_REF = "env-secret-ref-name"  # noqa: S105 - a rule name, not a crede
 RULE_SECRET_CONFLICT = "env-secret-ref-conflict"  # noqa: S105 - a rule name, not a credential
 RULE_BACKEND = "env-backend-ref"
 
-ENVIRONMENTS = ("uat", "staging", "production", "other")
+ENVIRONMENTS = STORED_ENVIRONMENTS  # the environment types plus the legacy "other" (app/domain/environment_types.py)
 WITHHELD = "(name withheld)"
 
 _STATE_PLAN_MESSAGE = "state or plan content is not allowed in environment configuration"
@@ -96,9 +97,7 @@ def validate_env_config(
     """Findings for one stack's environment configuration. An empty list means the configuration passes."""
     findings: list[EnvFinding] = []
     if environment not in ENVIRONMENTS:
-        findings.append(
-            EnvFinding(RULE_ENVIRONMENT, "environment", "environment is not uat, staging, production or other")
-        )
+        findings.append(EnvFinding(RULE_ENVIRONMENT, "environment", "environment is not a known environment type"))
 
     declared = {variable.name: variable for variable in module_variables}
     allowed = None if allowed_variables is None else frozenset(allowed_variables)

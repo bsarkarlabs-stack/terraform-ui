@@ -91,7 +91,6 @@ export function ProjectWizard({ draft, meta, canCreate }: Props) {
             Suggested targets, not created yet. Add each one on the project page: {created.notice.targetLines.join("; ")}.
           </p>
         ) : null}
-        {created.notice.unmappedNote ? <p className="hint">{created.notice.unmappedNote}</p> : null}
         <p>
           <Link href={created.href}>Open the project</Link>
         </p>

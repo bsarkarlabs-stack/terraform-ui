@@ -43,10 +43,12 @@ export function AwsAccountForm({ slug }: { slug: string }) {
         <div className="field">
           <label htmlFor="aa-env">Environment</label>
           <select id="aa-env" {...fieldA11y("aa-env", fields.environment)} value={environment} onChange={(e) => setEnvironment(e.target.value)}>
-            <option value="uat">UAT</option>
+            <option value="dev">Dev</option>
+            <option value="qa">QA</option>
             <option value="staging">Staging</option>
+            <option value="uat">UAT</option>
             <option value="production">Production</option>
-            <option value="other">Other</option>
+            <option value="custom">Custom</option>
           </select>
           {fields.environment && <div className="error" id="aa-env-error">{fields.environment}</div>}
         </div>

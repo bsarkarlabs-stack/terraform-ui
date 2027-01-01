@@ -15,6 +15,7 @@ from sqlalchemy import select
 from app.auth.identity import Identity, current_identity, runtime_engine
 from app.auth.rbac import ProjectContext, require_project, visible_target_ids
 from app.db.schema import audit_events, project_memberships, projects, stacks, targets
+from app.domain.environment_types import environment_type
 
 router = APIRouter(prefix="/api/v1/projects", tags=["projects"])
 
@@ -30,7 +31,8 @@ class ProjectOut(BaseModel):
 class TargetOut(BaseModel):
     key: str
     label: str
-    environment: str
+    environment: str  # the type: dev, qa, staging, uat, production or custom (legacy other reads as custom)
+    environment_name: str = ""  # the customer-defined name
     region_label: str
     status: str
 
@@ -119,6 +121,7 @@ def list_targets(
                 targets.c.key,
                 targets.c.label,
                 targets.c.environment,
+                targets.c.environment_name,
                 targets.c.region_label,
                 targets.c.status,
             )
@@ -129,7 +132,8 @@ def list_targets(
         TargetOut(
             key=row.key,
             label=row.label,
-            environment=row.environment,
+            environment=environment_type(row.environment),
+            environment_name=row.environment_name or row.key,
             region_label=row.region_label,
             status=row.status,
         )

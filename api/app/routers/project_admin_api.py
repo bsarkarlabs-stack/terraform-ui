@@ -38,6 +38,7 @@ from app.db.schema import (
     users,
 )
 from app.discovery.config import ConnectionDetailError, check_default_branch, check_repo_ref, has_account_id
+from app.domain.environment_types import ENVIRONMENT_NAME_MAX, normalise_for_storage
 from app.domain.secret_check import contains_secret
 from app.integrations.aws_discovery import DiscoveryConfigError, validate_region, validate_role_ref
 from app.routers.projects_api import ProjectOut, StackOut, TargetOut
@@ -116,7 +117,10 @@ class TargetIn(_Strict):
     key: str = Field(pattern=TARGET_KEY_PATTERN.pattern)
     label: str = Field(min_length=1, max_length=120)
     aws_account_label: str = Field(min_length=1, max_length=120)
-    environment: Literal["uat", "staging", "production", "other"]
+    # The environment TYPE. "other" is the legacy value: accepted, and stored as "custom".
+    environment: Literal["dev", "qa", "staging", "uat", "production", "custom", "other"]
+    # The customer-defined name. Defaults to the key. Several targets may share a type, never a key.
+    environment_name: str | None = Field(default=None, min_length=1, max_length=ENVIRONMENT_NAME_MAX)
     region_label: str = Field(min_length=1, max_length=64)
     branch: str = Field(default="main", pattern=BRANCH_PATTERN.pattern)
 
@@ -606,6 +610,9 @@ def add_target(
     engine = runtime_engine(request)
     _refuse_account_ids(body)
     _refuse_reference(body.label, "label")
+    environment_name = body.environment_name or body.key
+    _refuse_reference(environment_name, "environment_name")
+    stored_environment = normalise_for_storage(body.environment)
     try:
         validate_region(body.region_label)
     except DiscoveryConfigError as exc:
@@ -641,7 +648,8 @@ def add_target(
                     aws_account_id=account.id,
                     key=body.key,
                     label=body.label,
-                    environment=body.environment,
+                    environment=stored_environment,
+                    environment_name=environment_name,
                     region_label=body.region_label,
                     branch=body.branch,
                     status="active",
@@ -656,14 +664,15 @@ def add_target(
                 outcome="allowed",
                 target_type="target",
                 target_id=body.key,
-                detail={"environment": body.environment},
+                detail={"environment": stored_environment},
             )
     except IntegrityError as exc:
         raise HTTPException(status_code=409, detail="A target with this key already exists.") from exc
     return TargetOut(
         key=body.key,
         label=body.label,
-        environment=body.environment,
+        environment=stored_environment,
+        environment_name=environment_name,
         region_label=body.region_label,
         status="active",
     )

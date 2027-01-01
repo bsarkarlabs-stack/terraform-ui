@@ -34,13 +34,15 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 
 from app.domain.agent_source import AGENT_SOURCES, DEFAULT_SOURCE
+from app.domain.environment_types import STORED_ENVIRONMENTS
 from app.domain.request_state import RequestState
 
 metadata = MetaData()
 
 # --- enumerations (also listed in the CHECK constraints) ---------------------------------------
 ROLES = ("viewer", "requester", "approver", "auditor", "admin")
-ENVIRONMENTS = ("uat", "staging", "production", "other")
+# Environment TYPE values (app/domain/environment_types.py). "other" is the legacy value of rows written before 0037.
+ENVIRONMENTS = STORED_ENVIRONMENTS
 STATUS_ACTIVE_DISABLED = ("active", "disabled")
 CONNECTION_STATUS = ("unverified", "verified", "failed")
 REPO_PROVIDERS = ("github",)
@@ -180,6 +182,7 @@ targets = Table(
     Column("key", _str(64), nullable=False),
     Column("label", _str(120), nullable=False),
     Column("environment", _str(16), nullable=False),
+    Column("environment_name", _str(64), nullable=True),  # customer-defined name; NULL reads as the key (0037)
     Column("region_label", _str(64), nullable=False),
     Column("branch", _str(120), nullable=False, server_default="main"),
     Column("state_key_ref", _str(120), nullable=True),  # reference name only, never the state
@@ -193,6 +196,10 @@ targets = Table(
         name="fk_targets_account_project",
     ),
     _in("targets", "environment", ENVIRONMENTS),
+    CheckConstraint(
+        "environment_name IS NULL OR char_length(environment_name) BETWEEN 1 AND 64",
+        name="ck_targets_environment_name_len",
+    ),
     _in("targets", "status", STATUS_ACTIVE_DISABLED),
 )
 

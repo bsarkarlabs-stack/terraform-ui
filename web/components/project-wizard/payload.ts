@@ -65,13 +65,11 @@ export function normalisePayload(payload: DraftPayload): DraftPayload {
 
 // What the created-project panel says about the repository and the suggested targets. Pure, so it is unit-tested.
 // Suggested targets are named here as proposals: the user adds each one on the project page.
-export function createdNotice(created: CreatedProject): { warning: string | null; targetLines: string[]; unmappedNote: string | null } {
+// Each line is the customer name, its environment type and region. No list of types is written here: the type comes
+// from the server, so a change to the types needs no change in this text.
+export function createdNotice(created: CreatedProject): { warning: string | null; targetLines: string[] } {
   const targetLines = created.suggested_targets.map(
-    (target) => `${target.key} (${target.environment}, ${target.region_label})`,
+    (target) => `${target.environment_name} (${target.environment}, ${target.region_label})`,
   );
-  const unmappedNote =
-    created.unmapped_environments.length > 0
-      ? `No target suggestion for: ${created.unmapped_environments.join(", ")}. Targets accept uat, staging and production.`
-      : null;
-  return { warning: created.warning, targetLines, unmappedNote };
+  return { warning: created.warning, targetLines };
 }

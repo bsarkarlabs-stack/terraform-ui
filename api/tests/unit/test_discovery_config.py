@@ -171,7 +171,7 @@ def test_D1_1_malformed_region_label_is_refused(region: str) -> None:
     assert excinfo.value.field == "region_label"
 
 
-@pytest.mark.parametrize("environment", ["", "dev", "Production", "prod"])
+@pytest.mark.parametrize("environment", ["", "sandbox", "Production", "prod"])
 def test_D1_1_environment_outside_the_allowed_list_is_refused(environment: str) -> None:
     with pytest.raises(ConnectionDetailError) as excinfo:
         AwsAccountConnectionDetail.create(read_role_ref="sbe-read", region_label="us-east-1", environment=environment)

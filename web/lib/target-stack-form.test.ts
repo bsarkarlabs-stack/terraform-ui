@@ -11,6 +11,7 @@ import {
   WRONG_TARGET,
   availableAccountPairs,
   environmentsForAccount,
+  environmentType,
   isEnvironment,
   isPlainBranch,
   isSourceDir,
@@ -76,7 +77,7 @@ describe("environment target rules (GAP-2)", () => {
 
   it("requires an AWS account reference and a known environment", () => {
     expect(validateEnvironmentTarget({ ...validTarget, awsAccountLabel: "" })).toHaveProperty("aws_account_label");
-    expect(validateEnvironmentTarget({ ...validTarget, environment: "dev" })).toHaveProperty("environment");
+    expect(validateEnvironmentTarget({ ...validTarget, environment: "sandbox" })).toHaveProperty("environment");
   });
 
   it.each(["eu-west-2", "us-east-1", "ap-southeast-2"])("accepts the region %s", (region) => {
@@ -140,9 +141,11 @@ describe("stack rules (GAP-2)", () => {
 });
 
 describe("environment choice and branch helpers", () => {
-  it("knows the four environments only", () => {
-    expect(["uat", "staging", "production", "other"].every(isEnvironment)).toBe(true);
+  it("knows the environment types, and reads the legacy other as custom", () => {
+    expect(["dev", "qa", "staging", "uat", "production", "custom"].every(isEnvironment)).toBe(true);
     expect(isEnvironment("sandbox")).toBe(false);
+    expect(environmentType("other")).toBe("custom");
+    expect(isEnvironment("other")).toBe(false);
   });
 
   it("accepts a plain branch name", () => {

@@ -80,7 +80,7 @@ describe("createdNotice", () => {
   };
 
   it("has no warning when the repository was recorded", () => {
-    expect(createdNotice(base)).toEqual({ warning: null, targetLines: [], unmappedNote: null });
+    expect(createdNotice(base)).toEqual({ warning: null, targetLines: [] });
   });
 
   it("passes the warning of a repository that was not recorded", () => {
@@ -92,14 +92,21 @@ describe("createdNotice", () => {
     expect(notice.warning).toContain("only GitHub");
   });
 
-  it("lists suggested targets as proposals and names the environments with no suggestion", () => {
+  it("lists each suggested target by its name, type and region, as a proposal", () => {
     const notice = createdNotice({
       ...base,
-      suggested_targets: [{ key: "uat", label: "Payments uat", environment: "uat", region_label: "ap-south-1" }],
-      unmapped_environments: ["dev"],
+      suggested_targets: [
+        { key: "dev", label: "Payments dev", environment: "dev", environment_name: "dev", region_label: "ap-south-1" },
+        {
+          key: "payments-staging-eu",
+          label: "Payments payments-staging-eu",
+          environment: "custom",
+          environment_name: "payments-staging-eu",
+          region_label: "eu-west-1",
+        },
+      ],
     });
-    expect(notice.targetLines).toEqual(["uat (uat, ap-south-1)"]);
-    expect(notice.unmappedNote).toContain("dev");
+    expect(notice.targetLines).toEqual(["dev (dev, ap-south-1)", "payments-staging-eu (custom, eu-west-1)"]);
   });
 
   it("gives no unmapped note when every environment has a suggestion", () => {

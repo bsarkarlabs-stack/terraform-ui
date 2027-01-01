@@ -9,15 +9,25 @@
 
 import { referenceRefusal } from "./reference-rules";
 
-export const ENVIRONMENTS = ["uat", "staging", "production", "other"] as const;
+// Environment TYPES (api/app/domain/environment_types.py). The legacy value "other" is still accepted from older rows and
+// reads as "custom": environmentType() maps it, and the target always takes the type.
+export const ENVIRONMENTS = ["dev", "qa", "staging", "uat", "production", "custom"] as const;
 export type Environment = (typeof ENVIRONMENTS)[number];
+export const LEGACY_ENVIRONMENT = "other";
 
 export const ENVIRONMENT_LABELS: Record<Environment, string> = {
-  uat: "UAT",
+  dev: "Dev",
+  qa: "QA",
   staging: "Staging",
+  uat: "UAT",
   production: "Production",
-  other: "Other",
+  custom: "Custom",
 };
+
+// The type a stored or sent environment value names: the legacy "other" reads as "custom".
+export function environmentType(value: string): string {
+  return value === LEGACY_ENVIRONMENT ? "custom" : value;
+}
 
 export const LABEL_MAX = 120;
 export const REFERENCE_MAX = 120;
@@ -121,7 +131,7 @@ export function referenceNameRefusal(value: string): string | null {
 export function isAvailableAccount(account: AccountPair): boolean {
   if ((account.status ?? "active") !== "active") return false;
   if (account.connection_status === "failed") return false;
-  return account.label.trim() !== "" && isEnvironment(account.environment);
+  return account.label.trim() !== "" && isEnvironment(environmentType(account.environment));
 }
 
 export function availableAccountPairs(accounts: AccountPair[]): AccountPair[] {
@@ -130,8 +140,9 @@ export function availableAccountPairs(accounts: AccountPair[]): AccountPair[] {
 
 // The environment control offers only the selected account's environment, so a uat account never lists production.
 export function environmentsForAccount(account: AccountPair | undefined): Environment[] {
-  if (!account || !isAvailableAccount(account) || !isEnvironment(account.environment)) return [];
-  return [account.environment];
+  if (!account || !isAvailableAccount(account)) return [];
+  const type = environmentType(account.environment);
+  return isEnvironment(type) ? [type] : [];
 }
 
 export function validateEnvironmentTarget(input: TargetFormInput, context: TargetFormContext = {}): FieldErrors {
@@ -152,7 +163,7 @@ export function validateEnvironmentTarget(input: TargetFormInput, context: Targe
     const available = availableAccountPairs(context.accounts);
     const selected = available.find((account) => account.label === accountLabel);
     if (accountLabel !== "" && !selected) fields.aws_account_label = MISSING_PAIR;
-    if (selected && isEnvironment(input.environment) && input.environment !== selected.environment) {
+    if (selected && isEnvironment(input.environment) && input.environment !== environmentType(selected.environment)) {
       fields.environment = ENVIRONMENT_MISMATCH;
     }
   }

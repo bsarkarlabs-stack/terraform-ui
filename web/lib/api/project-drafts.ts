@@ -79,7 +79,7 @@ export function validateDraft(id: string): Promise<ApiResult<DraftValidation>> {
 
 // What the create route answers. The repository is recorded only for GitHub; any other provider is reported here with
 // a reason and a warning the wizard shows. Suggested targets are proposals only: nothing is created for them.
-export type SuggestedTarget = { key: string; label: string; environment: string; region_label: string };
+export type SuggestedTarget = { key: string; label: string; environment: string; environment_name: string; region_label: string };
 
 export type CreatedProject = {
   slug: string;

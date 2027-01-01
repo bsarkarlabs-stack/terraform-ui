@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Final
 
 from app.db.schema import ENVIRONMENTS
+from app.domain.environment_types import normalise_for_storage
 from app.integrations.aws_discovery import DiscoveryConfigError, validate_region, validate_role_ref
 
 # A 12-digit AWS account ID, written plainly or with at most one space or hyphen between adjacent digits. It must not
@@ -97,7 +98,12 @@ class AwsAccountConnectionDetail:
             raise ConnectionDetailError("region_label", "must look like an AWS region name") from exc
         if environment not in ENVIRONMENTS:
             raise ConnectionDetailError("environment", f"must be one of: {', '.join(ENVIRONMENTS)}")
-        return cls(read_role_ref=read_role_ref, region_label=region_label, environment=environment)
+        # Stored as the type: the legacy "other" is written as "custom" (app/domain/environment_types.py).
+        return cls(
+            read_role_ref=read_role_ref,
+            region_label=region_label,
+            environment=normalise_for_storage(environment),
+        )
 
     def public(self) -> dict[str, str | None]:
         return {

@@ -16,6 +16,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from app.discovery.config import has_account_id
+from app.domain.environment_types import ENVIRONMENT_NAME_MAX, ENVIRONMENT_TYPES
 from app.domain.secret_check import contains_secret
 
 DEFAULT_MANDATORY_TAGS: tuple[str, ...] = (
@@ -269,38 +270,62 @@ def refused_text_path(value: Any, path: str = "") -> str | None:
     return None
 
 
-# Environments the targets API accepts (TargetIn.environment in app/routers/project_admin_api.py, which also has
-# "other"). A wizard environment outside this list is reported as unmapped, never guessed into a target.
-TARGET_ENVIRONMENTS: tuple[str, ...] = ("uat", "staging", "production")
+# Suggested targets. The TYPE is one of the environment types (app/domain/environment_types.py). A wizard name that is
+# exactly a type (dev, qa, staging, uat, production) becomes that type; any other name becomes type "custom" with the
+# name kept. Suggestions are proposals only: the user edits and adds each one on the project page.
 # Same shape as the region label the targets API accepts (app/integrations/aws_discovery.py _REGION_RE).
 REGION_LABEL_RE = re.compile(r"[a-z]{2}(?:-[a-z]+)+-\d{1,2}")
 TARGET_LABEL_MAX = 120
+# The environment types a target may take (the targets API accepts these, plus the legacy "other").
+TARGET_ENVIRONMENTS: tuple[str, ...] = ENVIRONMENT_TYPES
+TARGET_KEY_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
+
+
+def _suggested_key(name: str, taken: set[str]) -> str | None:
+    base = re.sub(r"[^a-z0-9-]+", "-", name.lower()).strip("-")[:63].rstrip("-")
+    if TARGET_KEY_RE.fullmatch(base) is None:
+        return None
+    key, number = base, 2
+    while key in taken:
+        suffix = f"-{number}"
+        key = base[: 63 - len(suffix)].rstrip("-") + suffix
+        number += 1
+    return key
 
 
 def suggest_targets(payload: dict[str, Any]) -> tuple[list[dict[str, str]], list[str]]:
-    """Proposed targets from the wizard's environments and region: (suggestions, unmapped environment names).
-
-    A suggestion is {key, label, environment, region_label}. Nothing is created: the user adds each target on the
-    project page. No region, or a region that is not a valid label, gives no suggestions at all.
-    """
+    """Proposed targets from the wizard's environments and region: ({key, label, environment, environment_name,
+    region_label} entries, unmapped names). Nothing is created. No region, or a region that is not a valid label, gives
+    no suggestions. Every name maps to a type or to custom, so the unmapped list is always empty; it stays in the
+    return value for the create response's existing shape."""
     project = payload.get("project") if isinstance(payload.get("project"), dict) else {}
     cloud = payload.get("cloud") if isinstance(payload.get("cloud"), dict) else {}
     region = _text(cloud.get("region"))
+    if REGION_LABEL_RE.fullmatch(region) is None:
+        return [], []
     names = payload.get("environments") if isinstance(payload.get("environments"), list) else []
     project_name = _text(project.get("name"))
     suggestions: list[dict[str, str]] = []
-    unmapped: list[str] = []
     seen: set[str] = set()
+    taken: set[str] = set()
     for raw in names:
-        env = _text(raw).lower()
-        if not env or env in seen:
+        name = _text(raw)[:ENVIRONMENT_NAME_MAX]
+        if not name or name.lower() in seen or has_account_id(name) or contains_secret(name):
             continue
-        seen.add(env)
-        if env not in TARGET_ENVIRONMENTS:
-            unmapped.append(env)
+        seen.add(name.lower())
+        environment = name.lower() if name.lower() in ENVIRONMENT_TYPES and name.lower() != "custom" else "custom"
+        key = _suggested_key(name, taken)
+        if key is None:
             continue
-        if REGION_LABEL_RE.fullmatch(region) is None:
-            continue
-        label = f"{project_name} {env}".strip()[:TARGET_LABEL_MAX]
-        suggestions.append({"key": env, "label": label, "environment": env, "region_label": region})
-    return suggestions, unmapped
+        taken.add(key)
+        label = f"{project_name} {name}".strip()[:TARGET_LABEL_MAX]
+        suggestions.append(
+            {
+                "key": key,
+                "label": label,
+                "environment": environment,
+                "environment_name": name,
+                "region_label": region,
+            }
+        )
+    return suggestions, []
