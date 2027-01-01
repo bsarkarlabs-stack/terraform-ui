@@ -89,6 +89,7 @@ const STALE_REASON_TEXT: Record<string, string> = {
   source_changed: "the source commit changed",
   target_changed: "the target changed",
   state_changed: "the state identity changed",
+  policy_changed: "the plan rules changed since the plan was made",
   inputs_changed: "the request inputs changed",
 };
 

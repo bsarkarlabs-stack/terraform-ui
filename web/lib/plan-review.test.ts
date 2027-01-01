@@ -128,6 +128,7 @@ describe("stale reasons (G04)", () => {
     const { staleReasonText } = await import("./plan-review");
     expect(staleReasonText("source_changed")).toBe("the source commit changed");
     expect(staleReasonText("inputs_changed")).toBe("the request inputs changed");
+    expect(staleReasonText("policy_changed")).toBe("the plan rules changed since the plan was made");
     expect(staleReasonText("superseded")).toBe("a newer plan has been made");
   });
 
