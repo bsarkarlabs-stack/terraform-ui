@@ -15,6 +15,7 @@ Rules:
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -24,7 +25,8 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
@@ -56,6 +58,9 @@ _GIT_SAFE_OPTIONS: tuple[str, ...] = (
 )
 _DIFF_SAFE_OPTIONS: tuple[str, ...] = ("--no-ext-diff", "--no-textconv", "--ignore-submodules=all")
 _GIT_EXTRA: ContextVar[tuple[str, ...]] = ContextVar("sbe_git_extra", default=())
+# The temporary git config of the claim in progress, if any. Set only by _claim_git_config.
+_GIT_CONFIG_FILE: ContextVar[str | None] = ContextVar("sbe_git_config_file", default=None)
+_UNSAFE_CONFIG_CHARS = frozenset('"\\\n\r\t')
 # The only variables git inherits. Tokens, database URLs and every other secret stay out of its environment.
 _GIT_ENV_KEEP: tuple[str, ...] = ("PATH", "SYSTEMROOT", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "LANG")
 GIT_TIMEOUT_SECONDS = 120
@@ -99,10 +104,57 @@ class _Tree:
 
 def _git_env() -> dict[str, str]:
     env = {name: os.environ[name] for name in _GIT_ENV_KEEP if name in os.environ}
-    # HOME and the global config point nowhere. The system config is root-owned and holds safe.directory.
-    env.update(HOME=os.devnull, XDG_CONFIG_HOME=os.devnull, GIT_CONFIG_GLOBAL=os.devnull)
+    # HOME and the global config point nowhere. Trust comes only from the claim's own temporary config (below).
+    config = _GIT_CONFIG_FILE.get() or os.devnull
+    env.update(HOME=os.devnull, XDG_CONFIG_HOME=os.devnull, GIT_CONFIG_GLOBAL=config)
     env.update(GIT_TERMINAL_PROMPT="0", GIT_ALLOW_PROTOCOL="file")
     return env
+
+
+def canonical_trusted_paths(source: Path) -> tuple[str, ...]:
+    """The source's resolved work tree and its .git folder: the only two paths one claim may trust.
+
+    Returns () when either is a symlink, missing, or holds a character that cannot be written safely into git
+    config. Nothing is trusted in that case, so git refuses the repository and the claim fails closed.
+    """
+    try:
+        if source.is_symlink() or (source / ".git").is_symlink():
+            return ()
+        root = source.resolve(strict=True)
+        git_dir = (source / ".git").resolve(strict=True)
+    except OSError:
+        return ()
+    if git_dir != root / ".git" or not git_dir.exists():
+        return ()
+    paths = (root.as_posix(), git_dir.as_posix())
+    if any(char in _UNSAFE_CONFIG_CHARS for path in paths for char in path):
+        return ()
+    return paths
+
+
+@contextmanager
+def claim_git_config(state: Path, trusted: tuple[str, ...]) -> Iterator[None]:
+    """Run the git calls inside the block with a temporary config that trusts only `trusted`.
+
+    The file has a random name and owner-only permissions, lives in the platform state folder, and is deleted when
+    the block ends, including after an error. The user's and the system's git configuration are never changed.
+    """
+    if not trusted:
+        yield
+        return
+    folder = state / "gitcfg"
+    folder.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix="claim-", suffix=".gitconfig", dir=folder)
+    token = _GIT_CONFIG_FILE.set(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            for path in trusted:
+                handle.write(f"[safe]\n\tdirectory = {path}\n")
+        yield
+    finally:
+        _GIT_CONFIG_FILE.reset(token)
+        with contextlib.suppress(OSError):
+            os.unlink(name)
 
 
 def _run_git(args: list[str], cwd: Path | _Tree | None = None) -> str:
@@ -162,15 +214,12 @@ class Workspaces:
         return self._root / _check_id(request_id)
 
     def create(self, request_id: str, feature_branch: str | None = None) -> str:
-        """Clone or worktree the source for one claim. The source is trusted for these git calls only."""
-        token = _GIT_EXTRA.set(self._source_trust(request_id))
-        try:
+        """Clone or worktree the source for one claim. Only this claim's canonical source is trusted, and only here."""
+        with claim_git_config(self._state, self._trusted_paths(request_id)):
             return self._create(request_id, feature_branch)
-        finally:
-            _GIT_EXTRA.reset(token)
 
-    def _source_trust(self, request_id: str) -> tuple[str, ...]:
-        """`-c safe.directory=<source>` for this claim's source, so a mounted repository owned by another user works."""
+    def _trusted_paths(self, request_id: str) -> tuple[str, ...]:
+        """The canonical paths of this claim's own source. Empty when the source is not configured or not local."""
         try:
             bound = self._resolver(request_id) if self._resolver is not None else None
             configured = str(bound.source) if bound is not None else self._source
@@ -179,10 +228,7 @@ class Workspaces:
             return ()
         if source is None:
             return ()
-        # git checks both the work tree and its .git directory, so both are trusted for this claim only.
-        root = str(source).rstrip("/\\")
-        trusted = (root, root + "/.git")
-        return tuple(item for path in trusted for item in ("-c", f"safe.directory={path}"))
+        return canonical_trusted_paths(Path(source))
 
     def _create(self, request_id: str, feature_branch: str | None = None) -> str:
         """Clone the source into a fresh folder and, when given, check out the request's feature branch there.
@@ -410,17 +456,20 @@ class Workspaces:
         """Delete the request's folder. A worktree is unregistered from its source first, so no metadata is left."""
         path = self.path_for(request_id)
         source = self._worktree_source(request_id) if path.exists() else None
+        trusted = canonical_trusted_paths(source) if source is not None else ()
         if source is not None:
-            try:
-                _run_git(["worktree", "remove", "--force", "--", str(path)], cwd=source)
-            except WorkspaceError:
-                pass  # the folder is removed below; the prune after it clears the registration
+            with claim_git_config(self._state, trusted):
+                try:
+                    _run_git(["worktree", "remove", "--force", "--", str(path)], cwd=source)
+                except WorkspaceError:
+                    pass  # the folder is removed below; the prune after it clears the registration
         _remove_tree(path)
         if source is not None:
-            try:
-                _run_git(["worktree", "prune"], cwd=source)
-            except WorkspaceError:
-                logger.warning("worktree prune did not run for a released request")
+            with claim_git_config(self._state, trusted):
+                try:
+                    _run_git(["worktree", "prune"], cwd=source)
+                except WorkspaceError:
+                    logger.warning("worktree prune did not run for a released request")
 
     def _worktree_source(self, request_id: str) -> Path | None:
         """The source checkout of a worktree-mode binding, or None. Never raises: removal must still run."""
