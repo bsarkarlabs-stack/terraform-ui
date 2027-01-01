@@ -20,7 +20,7 @@ const SLUG = `e2e-k05-${RUN}`;
 const REF = { kind: "git", label: `e2e-git-${RUN}`, reference: `e2e-git-ref-${RUN}` };
 
 // Returns the reason the environment guard refuses, or "" when the target is a disposable QA stack. Pure.
-export function disposableGuardReason(env: NodeJS.ProcessEnv = process.env): string {
+export function disposableGuardReason(env: Record<string, string | undefined> = process.env): string {
   if (env.E2E_QA_MARKER !== QA_MARKER) return `E2E_QA_MARKER is not set to ${QA_MARKER}`;
   const target = env.E2E_DISPOSABLE_TARGET ?? "";
   if (!target) return "E2E_DISPOSABLE_TARGET is not set (it must equal E2E_API_URL of the disposable stack)";
