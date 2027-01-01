@@ -61,6 +61,9 @@ from app.services.audit import record as audit_record
 PASSED: Final = "passed"
 FAILED: Final = "failed"
 UNAVAILABLE: Final = "unavailable"
+# Validator exit code for "a required dependency is not in the prepared offline set" (exit 1 is findings, 3 and 4 are
+# tool and source problems, 5 is a rejected source). Agreed with the validator owner; see docs/ for the interface.
+DEPENDENCY_NOT_PREPARED_EXIT: Final = 6
 
 PINNED_PROVIDER: Final = PinnedProvider(version="5.100.0")  # the only provider in the validator mirror
 MAX_PATCH_BYTES: Final = 200 * 1024
@@ -794,6 +797,10 @@ def _judge(
             return PASSED, []
         if code == 5:
             return FAILED, [_finding("source_rejected", "validator-source-rejected", stack)]
+        if code == DEPENDENCY_NOT_PREPARED_EXIT:
+            # A required provider or module is not in the prepared set. Infrastructure, not a customer error: the
+            # correction attempt is not charged (the run is not recorded as FAILED).
+            return UNAVAILABLE, [_finding("provider_not_prepared", "provider-not-prepared", stack)]
         if code != 1:
             return unavailable
         phases = _phases(job, "candidate")
