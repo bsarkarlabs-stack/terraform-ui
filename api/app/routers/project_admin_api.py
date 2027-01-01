@@ -40,7 +40,7 @@ from app.db.schema import (
 from app.discovery.config import ConnectionDetailError, check_default_branch, check_repo_ref, has_account_id
 from app.domain.secret_check import contains_secret
 from app.integrations.aws_discovery import DiscoveryConfigError, validate_region, validate_role_ref
-from app.routers.projects_api import ProjectOut, TargetOut
+from app.routers.projects_api import ProjectOut, StackOut, TargetOut
 from app.services.audit import record
 from app.services.inventory import configured_source_root
 from app.services.requests_db import contains_account_id
@@ -129,14 +129,6 @@ class StackIn(_Strict):
     repository_label: str | None = Field(default=None, min_length=1, max_length=120)
     state_key_ref: str | None = Field(default=None, min_length=1, max_length=120)
     depends_on: str | None = Field(default=None, min_length=1, max_length=280)
-
-
-class StackOut(BaseModel):
-    target_key: str
-    source_dir: str
-    state_key_ref: str | None
-    status: str
-    depends_on: str | None = None
 
 
 class ReferenceOut(BaseModel):
