@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select, update
+from sqlalchemy import Connection, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.auth.identity import Identity, current_identity, runtime_engine
@@ -342,7 +342,7 @@ def _not_recorded(reason: str, warning: str) -> tuple[dict[str, str], str]:
 
 
 def _record_repository(
-    conn: Any, project_id: uuid.UUID, identity: Identity, payload: dict[str, Any]
+    conn: Connection, project_id: uuid.UUID, identity: Identity, payload: dict[str, Any]
 ) -> tuple[dict[str, str], str | None]:
     """Step 2 on create, on the same connection as the project: the `primary` GitHub connection, with its local source
     link when one was chosen. Returns (repository status, warning). A refused repository is reported, never stored
