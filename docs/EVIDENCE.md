@@ -1484,3 +1484,11 @@ Observed results only.
 - Cause of the refused commit: API container `dubious ownership` when cloning the root-owned source mount; audit `request.commit` denied with reason `fixture_repository_unavailable`. Fixed in `3226e1e` (scoped trust, same as a claim).
 - Startup recovery for the stuck `Validated` request: `d4ef172` (`retry_validated_promotions`, called on API start). After the API restart, `req-685b63c2` is `CodeCommitted`, branch `feature/2027-01-01-req-685b63c2-dummy-dev-subnet-check`, base `1d9af0c`. Host: `test_f05_startup_promotion_retry.py` and `test_local_promotion.py` 12 passed.
 - Not in this entry: G04 simulate, approve and reject on localhost (D1 is running it now).
+
+## G02 independent QA on 3c5b1ae (2027-01-01)
+
+- Verdict: G02 PASS, VERIFIED on commit `3c5b1ae` (an ancestor of dev). G03 PARTIAL, not closed.
+- Independent QA agent (Aman role), clean `git archive 3c5b1ae`, disposable PostgreSQL 16.16 container (removed after the run).
+- Unit: 63 passed (G02 23, G03 40), exit 0. DB: 20 passed (lifecycle records), 11 passed (G02 concurrent approval), exit 0. No skips.
+- G03 open items: restart recovery and in-flight interruption not proven (docstring at `api/tests/unit/test_stage_g03_simulated_apply.py` line 18 claims it, no test exists); true concurrent dispatch not proven (tests are sequential); GAP-38 still open.
+- Full report copied to `docs/evidence/G02-independent-qa-3c5b1ae.md`.
