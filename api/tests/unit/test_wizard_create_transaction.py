@@ -160,6 +160,22 @@ def test_the_draft_is_locked_and_its_payload_is_read_before_any_write(wiring: di
     assert statements[-1].startswith("UPDATE project_drafts")
 
 
+def test_a_save_that_loses_the_race_to_a_create_is_refused_and_changes_nothing(
+    admin: Identity, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The save's UPDATE carries the status condition, so when the create committed first the update matches no row:
+    the save answers 409 and the transaction rolls back."""
+    engine = _FakeEngine(draft_status="draft")
+    monkeypatch.setattr(api, "runtime_engine", lambda request: engine)
+    monkeypatch.setattr(api, "_owned", lambda conn, draft_id, identity: SimpleNamespace(status="draft", payload={}))
+    with pytest.raises(HTTPException) as refused:
+        api.save_draft(uuid.uuid4(), api.DraftSaveIn(payload=_payload()), SimpleNamespace(), admin)
+    assert refused.value.status_code == 409
+    assert refused.value.detail == api.DRAFT_CREATED_DETAIL
+    assert engine.rolled_back is True
+    assert "status !=" in engine.conn.statements[-1]
+
+
 def test_a_failing_repository_step_rolls_back_the_whole_create(
     wiring: dict[str, Any], admin: Identity, monkeypatch: pytest.MonkeyPatch
 ) -> None:

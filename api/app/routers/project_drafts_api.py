@@ -273,9 +273,20 @@ def save_draft(
             values["name"] = body.name.strip()
         if body.step is not None:
             values["step"] = body.step
+        # The status condition is checked by the database under the row lock, so a create that commits while this save
+        # waits makes the save return 0 rows, not overwrite the payload of the project it just created.
         updated = conn.execute(
-            update(project_drafts).where(project_drafts.c.id == draft_id).values(**values).returning(project_drafts)
-        ).one()
+            update(project_drafts)
+            .where(
+                project_drafts.c.id == draft_id,
+                project_drafts.c.owner_user_id == identity.user_id,
+                project_drafts.c.status != "created",
+            )
+            .values(**values)
+            .returning(project_drafts)
+        ).first()
+        if updated is None:
+            raise HTTPException(status_code=409, detail=DRAFT_CREATED_DETAIL)
     return _full(updated)
 
 
