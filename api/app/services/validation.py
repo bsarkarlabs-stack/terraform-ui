@@ -163,7 +163,10 @@ def git(args: list[str], *, cwd: Path, index: Path | None = None) -> bytes:
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise GitError("git could not run") from exc
     if done.returncode != 0:
-        raise GitError(f"git {args[0]} failed")
+        # git's own first line goes to the error (server log only, never to the customer finding). It names the
+        # refusal (for example ownership or a missing ref) and carries no file contents.
+        detail = done.stderr.decode("utf-8", "replace").strip().splitlines()[:1]
+        raise GitError(f"git {args[0]} failed: {detail[0][:200] if detail else 'no message'}")
     return done.stdout
 
 
