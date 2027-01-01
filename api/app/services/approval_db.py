@@ -178,15 +178,14 @@ def decide(
         select(func.max(plan_records.c.sequence)).where(plan_records.c.request_id == request_row.request_id)
     ).scalar_one()
     existing = conn.execute(
-        select(approvals.c.id, approvals.c.decision, approvals.c.approver_user_id).where(
+        select(approvals.c.id, approvals.c.decision, approvals.c.approver_user_id, approvals.c.expires_at).where(
             approvals.c.plan_record_id == plan_record_id
         )
     ).first()
-    if existing is not None and existing.decision == decision and existing.approver_user_id == approver_user_id:
-        # The same decision by the same approver again (a double click or a retry) gets the same result and
-        # writes no second approval. A different decision on a decided plan is still refused below.
-        return DecisionResult(approval_id=existing.id, refusal=None)
-    already = existing is not None
+    # The same decision by the same approver again (a double click or a retry) is not a new decision. It gets the
+    # same result only after the authority and freshness checks below pass. A different decision is refused.
+    same = existing is not None and existing.decision == decision and existing.approver_user_id == approver_user_id
+    already = existing is not None and not same
     user = conn.execute(select(users.c.status).where(users.c.id == approver_user_id)).scalar_one_or_none()
     member_role = conn.execute(
         select(project_memberships.c.role).where(
@@ -211,6 +210,10 @@ def decide(
     refusal = decision_refusal(facts)
     if refusal is not None:
         return _refused(conn, project_id, request_row.request_id, audit_login, refusal, decision)
+    if same:
+        if existing.expires_at > now:
+            return DecisionResult(approval_id=existing.id, refusal=None)
+        return _refused(conn, project_id, request_row.request_id, audit_login, "already_decided", decision)
     try:
         approval_id = conn.execute(
             insert(approvals)
@@ -620,7 +623,9 @@ class DbApprovalGate:
             if request_uuid is None:
                 return None
             latest = conn.execute(
-                select(plan_records.c.id, plan_records.c.plan_digest, plan_records.c.expires_at)
+                select(
+                    plan_records.c.id, plan_records.c.plan_digest, plan_records.c.expires_at, plan_records.c.target_id
+                )
                 .where(plan_records.c.request_id == request_uuid)
                 .order_by(plan_records.c.sequence.desc())
                 .limit(1)
@@ -641,6 +646,22 @@ class DbApprovalGate:
                 return None
             used = conn.execute(select(simulated_runs.c.id).where(simulated_runs.c.approval_id == approval.id)).first()
             if used is not None:
+                return None
+            # The approver must still be active and still an approver for this target. Checked again at consumption.
+            approver_status = conn.execute(
+                select(users.c.status).where(users.c.id == approval.approver_user_id)
+            ).scalar_one_or_none()
+            member_role = conn.execute(
+                select(project_memberships.c.role).where(
+                    project_memberships.c.project_id == self._project_id,
+                    project_memberships.c.user_id == approval.approver_user_id,
+                )
+            ).scalar_one_or_none()
+            if approver_status != "active" or member_role is None:
+                return None
+            if target_role(conn, self._project_id, latest.target_id, approval.approver_user_id, member_role) != (
+                APPROVER_TARGET_ROLE
+            ):
                 return None
         return GateEvidence(
             request_id=request_id,

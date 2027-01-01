@@ -75,7 +75,7 @@ def _setup(engine: Engine, owner: Engine) -> dict[str, Any]:
         code_revisions,
         project_id=project["id"],
         request_id=request_id,
-        sequence=1,
+        sequence=100,
         diff_path="test.diff",
         diff_sha256=DIFF,
     )
@@ -256,18 +256,6 @@ def test_the_gate_gives_evidence_for_a_fresh_approval_and_refuses_it_after_the_c
     _commit(app_engine, setup, NEXT_COMMIT, sequence=2)
     # Freshness is rechecked at consumption: the same approval is no longer evidence.
     assert gate.approval_for(setup["code"], digest) is None
-
-
-def test_a_second_decision_on_one_plan_writes_no_second_approval(app_engine: Engine, owner_engine: Engine) -> None:
-    setup = _setup(app_engine, owner_engine)
-    _commit(app_engine, setup, COMMIT, sequence=1)
-    plan_id = _create(app_engine, setup, SimulatedPlanExecutor()).plan_id
-    assert _decide(app_engine, setup, plan_id, setup["approver"], "approved").refusal is None
-    second = _decide(app_engine, setup, plan_id, setup["approver"], "approved")
-    assert second.refusal == "already_decided"
-    with app_engine.begin() as conn:
-        count = conn.execute(select(func.count()).select_from(approvals).where(approvals.c.plan_record_id == plan_id))
-        assert int(count.scalar_one()) == 1
 
 
 def test_the_requester_cannot_approve_their_own_plan(app_engine: Engine, owner_engine: Engine) -> None:

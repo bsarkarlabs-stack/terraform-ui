@@ -64,8 +64,8 @@ def _request_row(created_by: uuid.UUID = REQUESTER) -> object:
     )
 
 
-def _existing(decision: str) -> object:
-    return SimpleNamespace(id=APPROVAL, decision=decision, approver_user_id=APPROVER)
+def _existing(decision: str, expires_in: timedelta = timedelta(minutes=30)) -> object:
+    return SimpleNamespace(id=APPROVAL, decision=decision, approver_user_id=APPROVER, expires_at=NOW + expires_in)
 
 
 def _decide(conn: _Conn, decision: str) -> Any:
@@ -130,3 +130,36 @@ def test_a_self_approval_is_refused_and_audited(audited: list[dict[str, Any]]) -
     assert not [s for s in conn.statements if isinstance(s, Insert)]
     assert [entry["action"] for entry in audited] == ["approval.refused"]
     assert audited[0]["detail"] == {"decision": "approved", "reason": "self_approval"}
+
+
+def test_a_repeated_approval_by_the_same_active_approver_returns_the_same_result(audited: list[dict[str, Any]]) -> None:
+    conn = _Conn([_request_row(), None, 1, _existing("approved"), "active", "approver"])
+    result = _decide(conn, "approved")
+    assert result.refusal is None
+    assert result.approval_id == APPROVAL
+    assert not [s for s in conn.statements if isinstance(s, Insert)]
+    assert audited == []
+
+
+def test_a_repeated_approval_by_a_disabled_approver_is_refused_and_returns_no_id(audited: list[dict[str, Any]]) -> None:
+    conn = _Conn([_request_row(), None, 1, _existing("approved"), "disabled", "approver"])
+    result = _decide(conn, "approved")
+    assert result.refusal is not None
+    assert result.approval_id is None
+    assert not [s for s in conn.statements if isinstance(s, Insert)]
+
+
+def test_a_repeated_approval_of_a_superseded_plan_is_refused_and_returns_no_id(audited: list[dict[str, Any]]) -> None:
+    conn = _Conn([_request_row(), None, 2, _existing("approved"), "active", "approver"])
+    result = _decide(conn, "approved")
+    assert result.refusal == "plan_superseded"
+    assert result.approval_id is None
+
+
+def test_a_repeated_approval_after_the_approval_expired_is_refused(audited: list[dict[str, Any]]) -> None:
+    conn = _Conn(
+        [_request_row(), None, 1, _existing("approved", expires_in=-timedelta(minutes=1)), "active", "approver"]
+    )
+    result = _decide(conn, "approved")
+    assert result.refusal == "already_decided"
+    assert result.approval_id is None

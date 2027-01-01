@@ -22,6 +22,7 @@ PLAN = uuid.UUID("00000000-0000-4000-8000-000000000003")
 APPROVAL = uuid.UUID("00000000-0000-4000-8000-000000000004")
 APPROVER = uuid.UUID("00000000-0000-4000-8000-000000000005")
 DIGEST = "1" * 64
+TARGET = uuid.UUID("00000000-0000-4000-8000-000000000006")
 
 
 class Result:
@@ -58,7 +59,7 @@ class ScriptedEngine:
 
 
 def latest(digest: str = DIGEST, expires_in: timedelta = timedelta(hours=1)) -> object:
-    return SimpleNamespace(id=PLAN, plan_digest=digest, expires_at=NOW + expires_in)
+    return SimpleNamespace(id=PLAN, plan_digest=digest, expires_at=NOW + expires_in, target_id=TARGET)
 
 
 def approved_row() -> object:
@@ -74,10 +75,11 @@ def _plan_is_fresh(monkeypatch: pytest.MonkeyPatch) -> None:
     # The freshness query runs several SQL statements, which this scripted connection does not answer. Its real
     # queries are covered by the database tests. The tests below that need a stale plan change this stub.
     monkeypatch.setattr(approval_db, "plan_stale_reason", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(approval_db, "target_role", lambda *_args, **_kwargs: approval_db.APPROVER_TARGET_ROLE)
 
 
 def test_evidence_carries_the_approval_id_and_the_approver() -> None:
-    evidence = gate([REQUEST, latest(), approved_row(), None]).approval_for("req-0601", DIGEST)
+    evidence = gate([REQUEST, latest(), approved_row(), None, "active", "approver"]).approval_for("req-0601", DIGEST)
     assert evidence == GateEvidence(
         request_id="req-0601",
         plan_digest=DIGEST,
@@ -108,4 +110,18 @@ def test_the_evidence_type_has_the_fields_simulated_apply_reads() -> None:
 def test_a_plan_that_is_no_longer_fresh_gets_no_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
     # The gate rechecks freshness at consumption: a stale plan gets no evidence even when its approval is valid.
     monkeypatch.setattr(approval_db, "plan_stale_reason", lambda *_args, **_kwargs: "target_changed")
-    assert gate([REQUEST, latest(), approved_row(), None]).approval_for("req-0601", DIGEST) is None
+    assert (
+        gate([REQUEST, latest(), approved_row(), None, "active", "approver"]).approval_for("req-0601", DIGEST) is None
+    )
+
+
+def test_an_approver_who_is_disabled_or_no_longer_an_approver_gets_no_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The approver is checked again at consumption. A disabled user, or one who lost the role, gets no evidence.
+    assert (
+        gate([REQUEST, latest(), approved_row(), None, "disabled", "approver"]).approval_for("req-0601", DIGEST) is None
+    )
+    assert gate([REQUEST, latest(), approved_row(), None, "active", None]).approval_for("req-0601", DIGEST) is None
+    monkeypatch.setattr(approval_db, "target_role", lambda *_args, **_kwargs: "viewer")
+    assert (
+        gate([REQUEST, latest(), approved_row(), None, "active", "approver"]).approval_for("req-0601", DIGEST) is None
+    )
