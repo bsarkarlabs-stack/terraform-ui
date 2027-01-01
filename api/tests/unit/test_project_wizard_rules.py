@@ -211,3 +211,18 @@ def test_source_name_must_be_a_registry_key_not_a_path() -> None:
     for bad in ("/srv/linked/dummy-tf", "../etc", "C:\\repos", "a b", "-x", "Dummy_TF", "x" * 64):
         issues = validate_git({"git": {**base["git"], "source_name": bad}})
         assert [issue.field for issue in issues] == ["git.source_name"], bad
+
+
+def test_each_wizard_route_is_bound_to_its_own_handler() -> None:
+    """A decorator left above a helper binds the route to that helper (this shipped once: the create route answered
+    400 'url required'). Each wizard route must resolve to the handler named after its path."""
+    from app.routers import project_drafts_api as api
+
+    bound = {
+        (next(iter(route.methods - {"HEAD"})), route.path): route.endpoint.__name__
+        for route in api.router.routes
+        if getattr(route, "methods", None)
+    }
+    assert bound[("POST", "/api/v1/project-drafts/{draft_id}/create")] == "create"
+    assert bound[("POST", "/api/v1/project-drafts/{draft_id}/validate")] == "validate"
+    assert bound[("GET", "/api/v1/project-drafts/source-names")] == "wizard_source_names"

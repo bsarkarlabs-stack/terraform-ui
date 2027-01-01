@@ -301,7 +301,6 @@ def validate(
     )
 
 
-@router.post("/{draft_id}/create", response_model=dict[str, Any], status_code=201)
 def _repo_ref_from_url(url: str) -> str | None:
     """owner/name from an https repository URL, or None when the URL does not name one."""
     segments = [segment for segment in urlsplit(url).path.split("/") if segment]
@@ -367,6 +366,7 @@ def _record_repository(request: Request, project_slug: str, identity: Identity, 
     return "recorded"
 
 
+@router.post("/{draft_id}/create", response_model=dict[str, Any], status_code=201)
 def create(
     draft_id: uuid.UUID,
     request: Request,
