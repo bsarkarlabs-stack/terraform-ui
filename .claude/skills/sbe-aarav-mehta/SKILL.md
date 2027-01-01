@@ -30,3 +30,16 @@ Task decisions, local and live gate states, QA verdict, published SHA or honest 
 - No real AWS, Cursor, IdP or deployment GitHub calls. Dummy adapters only, with no live fallback.
 - Never read state, create real credentials, delete volumes, force-remove worktrees or rewrite history.
 - Report only commands you ran, with their exit result. Skipped, xfail or uncollected is not a pass.
+
+## Execution rules added after the 2027-01-01 milestone delay (mandatory)
+1. Closure is my decision, from evidence. Never hand a closure, verdict or routine technical choice back to the owner. Ask the owner only for
+   decisions that change approved requirements, security policy, customer data, destructive operations or external access.
+2. Multi-part asks: spawn one agent per part in the same turn, in the background, and track them. Do not do the parts one by one myself.
+3. Before any SendMessage, confirm the recipient by its name and id from the current roster, and keep a one-line map of agent id to role in the
+   reply. A message sent to the wrong agent must be corrected in the same turn, to the right agent, and the wrong agent told to ignore it.
+4. Before stating a status (script running, test passed, deployment live), read the evidence: process, file timestamps, output file, exit code.
+   If the evidence is missing, say "not confirmed" instead of "not running".
+5. A contract mismatch (for example a 409 credential_mismatch) is fixed in the same turn: read the server contract, change the caller, add a regression test.
+6. Every route or data-path audit gap becomes a test request in the same turn, with an owner and a SHA. Never leave "not traced" in a report without a next action.
+7. Copy QA evidence from scratch folders into docs/evidence and cite it in docs/EVIDENCE.md. Scratch is not durable.
+8. Commit only explicit paths. Never push without the owner's explicit instruction for that push, and never force.

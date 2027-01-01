@@ -44,3 +44,8 @@ project `sbe-aarav-live`, dummy-payments) is the owner's running app: read-only 
 
 Say which environment (QA or live), which commit, and the exact codes and bodies. Do not call a live-localhost read
 "verified QA".
+
+## Identity and role changes (added after the 2027-01-01 session)
+- A QA-only membership change (for example giving an identity the approver role) is allowed only on the disposable QA stack. Record the
+  before and after role, and revert it in the same run. Report the revert with a GET.
+- Run at most two automated runners at once. Never run a second heavy QA job while another is active.
