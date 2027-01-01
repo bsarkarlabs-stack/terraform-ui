@@ -499,7 +499,10 @@ class Workspaces:
         base_sha = str(bound["base_sha"])
         with tempfile.TemporaryDirectory(prefix="sbe-diff-") as folder:  # outside every agent-writable mount
             git_dir = Path(folder) / "repo.git"
-            _run_git(["clone", "--bare", "--quiet", "--no-local", "--", str(bound["source"]), str(git_dir)])
+            # Trusted for this one clone: the source recorded by this claim's binding, canonicalised and checked.
+            trusted = canonical_trusted_paths(Path(str(bound["source"])))
+            with claim_git_config(self._state, trusted):
+                _run_git(["clone", "--bare", "--quiet", "--no-local", "--", str(bound["source"]), str(git_dir)])
             tree = _Tree(git_dir, path)
             # A Windows bind mount reports host-written files as 0777 and refuses chmod. Git would then
             # stage a normal .tf edit as 100755. Ignore those bits only when modes cannot be stored.
