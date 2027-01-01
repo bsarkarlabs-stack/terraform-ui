@@ -61,6 +61,12 @@ class _RecordingEngine:
         yield _RecordingConn(self._events, self._scalar)
         self._events.append(("commit", ""))
 
+    @contextmanager
+    def connect(self) -> Iterator[_RecordingConn]:
+        # The source read of stack create (stack_admin.stack_dirs_in_source) opens a plain connection first. It is
+        # not a transaction, so nothing is recorded for it: the lock-order checks below are unchanged.
+        yield _RecordingConn([], self._scalar)
+
 
 def _first(events: list[Event], predicate: Callable[[Event], bool]) -> int:
     for index, event in enumerate(events):
@@ -88,7 +94,11 @@ def events() -> list[Event]:
 
 @pytest.fixture
 def audit_calls(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
-    monkeypatch.setattr(api, "stack_dirs_in_source", lambda _read: frozenset({"stacks/network", "stacks/app"}))
+    monkeypatch.setattr(
+        api,
+        "stack_dirs_in_source",
+        lambda _read, **_kwargs: frozenset({"stacks/network", "stacks/app"}),
+    )
     monkeypatch.setattr(api, "require_stack_in_source", lambda _source_dir, _stacks: None)
     return spy_audit(monkeypatch)
 
