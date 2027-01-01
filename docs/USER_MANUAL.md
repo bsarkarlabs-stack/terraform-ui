@@ -85,6 +85,24 @@ Direct URLs are checked too: a requester who types an admin page address is refu
 
 Desktop only (mobile is out of scope for this release).
 
+### 3.1 Create Project wizard (K00, flag `project_wizard`)
+
+With the flag on, **Projects** shows **Saved drafts** and **Create project** (platform admins). Create project opens the nine-step wizard at `/projects/wizard/new`. With the flag off, Create project opens the one-form page `/projects/new`. Drafts are saved at each step and are private to their creator.
+
+| Step | Title | What the platform checks | Status |
+|---|---|---|---|
+| 1 | Project information and mandatory tags | Slug, name, tag values, fixed values | DONE (host tests) |
+| 2 | Git repository and branch | Provider, https URL on the provider host, branch names. Local source picker | DONE for the URL and branch rules. Provider sync NOT BUILT (no provider access). Only GitHub repositories are stored on create |
+| 3 | Cloud account integration | Free-text note only. Accounts are attached on `/accounts` after creation | PARTIAL |
+| 4 | Environments | Names stored only | PARTIAL: not checked, not mapped to targets |
+| 5 | Terraform configuration and code discovery | Folder rules. Stack folders are listed from the linked local source (read only) and can be picked | DONE (local source) |
+| 6 | Cursor and MCP | Intent only. MCP is switched on from the Agents page | PARTIAL |
+| 7 | Team and access | Admin names stored as text. Access is granted after creation | PARTIAL |
+| 8 | Automation and governance | One approval flag stored | PARTIAL |
+| 9 | Review and validation | Per-step status and blocking issues. Create only when every validated step passes | DONE |
+
+A created draft becomes read-only and links to the project. A browser run of the wizard has not been done.
+
 ## 4. Phase B: database, requests and recovery
 
 | Task | Feature | Status |
@@ -129,7 +147,7 @@ Cursor is the only tool that writes Terraform. The platform never writes it.
 | E03 | Verified workspace binding for diffs | Internal. Used by Cursor submissions | Built (`23d8bab`). Waits for E02 QA |
 | E04 | Recovery timeline after simulated agent loss | Open a request; the **Recovery timeline** section shows the timeline | API checked (200). UI basic. Flag on |
 
-**Connecting Cursor is blocked for you.** The enrollment code is created through the API only, and there is no dashboard button for it yet. The Cursor config is not documented. See docs/CURSOR_INTEGRATION_TEST.md.
+**Connect Cursor** is on the Agents page (`/agents?project=<slug>`, flag `cursor_context_panel`). A project admin creates the enrollment code there. The live Cursor connection is not tested: no real Cursor is available. See docs/CURSOR_INTEGRATION_TEST.md.
 
 ## 8. Phase F: validation and promotion
 
@@ -230,7 +248,7 @@ Status: **BUILT, NOT VERIFIED**. Database approval and apply runs are pending.
 
 ### 15.5 Onboard a project
 
-1. Create the project (`/projects/new`).
+1. Create the project: the wizard (section 3.1, `/projects/wizard/new`) when `project_wizard` is on, else `/projects/new`. The wizard stores the GitHub repository on create; environments are not turned into targets, so map them on `/environments` (step 2).
 2. Map targets, branches, backends and stacks (`/environments`).
 3. Save connection references and test them (simulated). Disconnect a reference if needed.
 4. Activate the project.
@@ -239,10 +257,13 @@ Status: steps 1 and 3 **BUILT, NOT VERIFIED** on localhost; step 2 has a static 
 
 ## 16. Known gaps (summary)
 
-- Enrollment for Cursor has no screen. The API route exists.
+- Connect Cursor is on the Agents page, but the live Cursor connection is untested (no real Cursor).
 - A02 and A03 browser runs failed earlier; C02 has a 6-case failure.
 - No failed-validation request exists on localhost, so F06 is unchecked.
 - Database-backed checks (sign-in, approvals, background runs, tenant tests) have not run in a container.
-- H03 has no page.
+- H03 (shared security-group pilot) has no service, route or page in the code. No commit for H03 was found.
+- J01 background jobs have API routes (`/requests/<code>/background-job`) and no UI.
+- Git providers: the database accepts only `github` (migration 0002 check, `REPO_PROVIDERS`). GitLab, Bitbucket and Azure DevOps are accepted by the wizard rules but not stored. The Bitbucket change-request adapter (N04) works on local repositories only.
+- Wizard step 4 (environments) is stored, not mapped to targets.
 - Z (release) is not started.
 - The register has a few stale rows. Where this manual and the register differ, check the register and the EVIDENCE log.
