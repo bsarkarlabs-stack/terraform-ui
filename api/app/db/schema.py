@@ -800,6 +800,19 @@ approvals = Table(
     _in("approvals", "decision", APPROVAL_DECISIONS),
 )
 
+# Raw plan document of a simulated saved plan. Server only: no API or UI route returns it (G04).
+plan_artifacts = Table(
+    "plan_artifacts",
+    metadata,
+    _id(),
+    _project(),
+    Column("request_id", Uuid, nullable=False),
+    Column("plan_record_id", Uuid, ForeignKey("plan_records.id", ondelete="RESTRICT"), nullable=False, unique=True),
+    Column("artifact", JSONB, nullable=False),
+    _created(),
+    CheckConstraint("pg_column_size(artifact) <= 65536", name="ck_plan_artifacts_size"),
+)
+
 # --- append-only history ----------------------------------------------------------------------
 platform_events = Table(
     "platform_events",

@@ -47,6 +47,8 @@ FEATURES: dict[str, Feature] = {
     "project_wizard": Feature("K00", "Create Project wizard (saved drafts, validation, create)"),
     "workspace_mode": Feature("D6", "Per-project workspace mode: git worktree of the linked source"),
     "aws_profile_status": Feature("C3", "AWS profile mapping status on the Accounts page (local file only)"),
+    # Interface only: real planning through protected automation is not connected. Stays off (D-035).
+    "real_terraform_plan": Feature("G04", "Real Terraform planning through protected automation (interface only)"),
 }
 
 

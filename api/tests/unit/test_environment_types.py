@@ -212,13 +212,16 @@ def _load_migration():
     return module
 
 
-def test_migration_0037_chains_on_0036_and_is_the_single_head() -> None:
+def test_migration_0037_chains_on_0036_and_the_chain_has_one_head() -> None:
     module = _load_migration()
     assert module.revision == "0037_environment_types"
     assert module.down_revision == "0036_project_workspace_mode"
     cfg = Config(str(API / "alembic.ini"))
     cfg.set_main_option("script_location", str(API / "migrations"))
-    assert ScriptDirectory.from_config(cfg).get_heads() == ["0037_environment_types"]
+    # The head moves with each later migration; the chain check above is what this test pins.
+    script = ScriptDirectory.from_config(cfg)
+    assert len(script.get_heads()) == 1
+    assert "0037_environment_types" in [rev.revision for rev in script.walk_revisions()]
 
 
 def test_migration_constraints_match_the_stored_list() -> None:

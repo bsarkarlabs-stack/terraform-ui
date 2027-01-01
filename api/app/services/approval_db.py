@@ -15,15 +15,27 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import Connection, Engine, func, insert, select
 from sqlalchemy.exc import IntegrityError
 
 from app.auth.rbac import target_role
-from app.db.schema import approvals, plan_records, project_memberships, requests, simulated_runs, users
+from app.db.schema import (
+    approvals,
+    local_commits,
+    plan_artifacts,
+    plan_records,
+    project_memberships,
+    requests,
+    simulated_runs,
+    stacks,
+    targets,
+    users,
+)
 from app.services.approval_policy import (
     APPROVAL_TTL,
     REASON_LIMIT,
@@ -33,6 +45,16 @@ from app.services.approval_policy import (
     decision_refusal,
 )
 from app.services.audit import record
+from app.services.plan_execution import PlanExecutor
+from app.services.simulated_plan import (
+    PLAN_TTL,
+    PlanBinding,
+    PlanRunFailed,
+    PlanSource,
+    dispatch_key,
+    inputs_digest,
+    stale_reason,
+)
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -70,8 +92,12 @@ def record_plan(
     summary: PlanSummary,
     expires_at: datetime,
     now: datetime,
+    summary_extra: Mapping[str, Any] | None = None,
 ) -> uuid.UUID:
-    """Store the metadata of a new saved plan as the newest plan of its request. Raises ValueError on bad input."""
+    """Store the metadata of a new saved plan as the newest plan of its request. Raises ValueError on bad input.
+
+    summary_extra holds sanitized fields only (resource kinds, inputs digest, simulated label), never the raw plan.
+    """
     if not _COMMIT.fullmatch(commit_sha) or not _SHA256.fullmatch(plan_sha256):
         raise ValueError("commit and plan digest must be lowercase hex of the expected length")
     if not _STATE_KEY.fullmatch(state_key_ref):
@@ -103,6 +129,7 @@ def record_plan(
             target_id=target_id,
             state_key_ref=state_key_ref,
             summary={
+                **dict(summary_extra or {}),
                 "create": summary.create,
                 "change": summary.change,
                 "replace": summary.replace,
@@ -227,6 +254,342 @@ def _refused(
         detail={"decision": decision, "reason": refusal},
     )
     return DecisionResult(approval_id=None, refusal=refusal)
+
+
+# ---- Simulated saved plan (G04). Produced here; no Terraform runs. Every output is labelled simulated. ----
+
+
+@dataclass(frozen=True)
+class RequestFacts:
+    request_id: uuid.UUID
+    code: str
+    target_id: uuid.UUID
+    target_key: str
+    operation: str
+    resource_type: str
+    configuration: dict[str, Any]
+    state_key_ref: str | None
+    local_commit_id: uuid.UUID | None
+    commit_sha: str | None
+    base_sha: str | None
+    requested_by_user_id: uuid.UUID | None
+
+
+@dataclass(frozen=True)
+class PlanCreate:
+    """One simulated plan run. plan_id is set when a plan was written; failure is set when the run failed."""
+
+    plan_id: uuid.UUID | None
+    created: bool
+    failure: str | None  # a fixed reason: a technical failure of the run, never a rejection
+    refusal: str | None = None  # a precondition that stopped the run before it started (no run row is written)
+
+
+@dataclass(frozen=True)
+class PlanView:
+    plan_id: uuid.UUID
+    sequence: int
+    plan_digest: str
+    commit_sha: str
+    target_id: uuid.UUID
+    target_key: str
+    state_key_ref: str
+    expires_at: datetime
+    counts: dict[str, int]
+    resource_kinds: tuple[str, ...]
+    requested_by_user_id: uuid.UUID | None
+    approval_decision: str | None
+    approval_approver_id: uuid.UUID | None
+    approval_expires_at: datetime | None
+    approval_reason: str | None
+    stored: PlanBinding = field(repr=False)
+    is_latest: bool = True
+
+
+def request_facts(conn: Connection, project_id: uuid.UUID, code: str, *, lock: bool = False) -> RequestFacts | None:
+    query = (
+        select(
+            requests.c.id,
+            requests.c.code,
+            requests.c.target_id,
+            targets.c.key.label("target_key"),
+            requests.c.operation,
+            requests.c.resource_type,
+            requests.c.configuration,
+            stacks.c.state_key_ref,
+            requests.c.created_by_user_id,
+        )
+        .select_from(
+            requests.join(targets, targets.c.id == requests.c.target_id).outerjoin(
+                stacks, stacks.c.id == requests.c.stack_id
+            )
+        )
+        .where(requests.c.project_id == project_id, requests.c.code == code)
+    )
+    if lock:
+        query = query.with_for_update(of=requests)
+    row = conn.execute(query).first()
+    if row is None:
+        return None
+    commit = conn.execute(
+        select(local_commits.c.id, local_commits.c.commit_sha, local_commits.c.base_sha)
+        .where(local_commits.c.request_id == row.id)
+        .order_by(local_commits.c.created_at.desc())
+        .limit(1)
+    ).first()
+    return RequestFacts(
+        request_id=row.id,
+        code=row.code,
+        target_id=row.target_id,
+        target_key=row.target_key,
+        operation=row.operation,
+        resource_type=row.resource_type,
+        configuration=dict(row.configuration or {}),
+        state_key_ref=row.state_key_ref,
+        local_commit_id=None if commit is None else commit.id,
+        commit_sha=None if commit is None else commit.commit_sha,
+        base_sha=None if commit is None else commit.base_sha,
+        requested_by_user_id=row.created_by_user_id,
+    )
+
+
+def current_binding(facts: RequestFacts) -> PlanBinding | None:
+    """What the request is now. None when it has no commit or no state identity (then no plan can be current)."""
+    if facts.commit_sha is None or facts.state_key_ref is None:
+        return None
+    return PlanBinding(
+        commit_sha=facts.commit_sha,
+        target_id=str(facts.target_id),
+        state_key_ref=facts.state_key_ref,
+        inputs_digest=inputs_digest(facts.operation, facts.resource_type, facts.configuration),
+    )
+
+
+def create_simulated_plan(
+    conn: Connection,
+    *,
+    project_id: uuid.UUID,
+    code: str,
+    executor: PlanExecutor,
+    now: datetime,
+    audit_login: str,
+) -> PlanCreate:
+    """Run the simulated plan for a request's newest commit and write it once. Runs in the caller's transaction.
+
+    A retry for the same commit and inputs returns the plan already written (no second plan). A technical failure of
+    the run is recorded as a failed run with its reason; it writes no plan and records no decision.
+    """
+    facts = request_facts(conn, project_id, code, lock=True)
+    if facts is None:
+        return PlanCreate(plan_id=None, created=False, failure=None, refusal="unknown_request")
+    if facts.local_commit_id is None or facts.commit_sha is None or facts.base_sha is None:
+        return PlanCreate(plan_id=None, created=False, failure=None, refusal="no_local_commit")
+    if facts.state_key_ref is None:
+        return PlanCreate(plan_id=None, created=False, failure=None, refusal="state_identity_missing")
+    inputs = inputs_digest(facts.operation, facts.resource_type, facts.configuration)
+    prefix = f"plan:{facts.local_commit_id}:{inputs}:"
+    existing = conn.execute(
+        select(plan_records.c.id)
+        .select_from(plan_records.join(simulated_runs, simulated_runs.c.id == plan_records.c.run_id))
+        .where(
+            plan_records.c.request_id == facts.request_id,
+            plan_records.c.local_commit_id == facts.local_commit_id,
+            simulated_runs.c.dispatch_key.like(prefix + "%"),
+        )
+        .order_by(plan_records.c.sequence.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if existing is not None:
+        return PlanCreate(plan_id=existing, created=False, failure=None)
+    attempts = conn.execute(
+        select(func.count())
+        .select_from(simulated_runs)
+        .where(
+            simulated_runs.c.request_id == facts.request_id,
+            simulated_runs.c.dispatch_key.like(prefix + "%"),
+        )
+    ).scalar_one()
+    key = dispatch_key(str(facts.local_commit_id), inputs, int(attempts) + 1)
+    source = PlanSource(
+        request_code=facts.code,
+        operation=facts.operation,
+        resource_type=facts.resource_type,
+        configuration=facts.configuration,
+        target_id=str(facts.target_id),
+        state_key_ref=facts.state_key_ref,
+        local_commit_id=str(facts.local_commit_id),
+        commit_sha=facts.commit_sha,
+        base_sha=facts.base_sha,
+    )
+    try:
+        plan = executor.plan(source)
+    except PlanRunFailed as failed:
+        conn.execute(
+            insert(simulated_runs).values(
+                project_id=project_id,
+                request_id=facts.request_id,
+                local_commit_id=facts.local_commit_id,
+                kind="plan",
+                status="failed",
+                state_key_ref=facts.state_key_ref,
+                dispatch_key=key,
+                summary={"simulated": True, "reason": failed.reason},
+                created_at=now,
+                finished_at=now,
+            )
+        )
+        record(
+            conn,
+            project_id=project_id,
+            actor_type="user",
+            actor_id=audit_login,
+            action="plan.run_failed",
+            outcome="denied",
+            request_id=facts.request_id,
+            detail={"reason": failed.reason, "simulated": True},
+        )
+        return PlanCreate(plan_id=None, created=False, failure=failed.reason)
+    run_id = conn.execute(
+        insert(simulated_runs)
+        .values(
+            project_id=project_id,
+            request_id=facts.request_id,
+            local_commit_id=facts.local_commit_id,
+            kind="plan",
+            status="succeeded",
+            state_key_ref=facts.state_key_ref,
+            dispatch_key=key,
+            summary={"simulated": True},
+            created_at=now,
+            finished_at=now,
+        )
+        .returning(simulated_runs.c.id)
+    ).scalar_one()
+    plan_id = record_plan(
+        conn,
+        project_id=project_id,
+        request_code=facts.code,
+        run_id=run_id,
+        local_commit_id=facts.local_commit_id,
+        commit_sha=facts.commit_sha,
+        plan_sha256=plan.plan_digest,
+        target_id=facts.target_id,
+        state_key_ref=facts.state_key_ref,
+        summary=PlanSummary(**plan.counts),
+        expires_at=now + PLAN_TTL,
+        now=now,
+        summary_extra={
+            "resource_kinds": list(plan.resource_kinds),
+            "inputs_digest": plan.inputs_digest,
+            "simulated": True,
+        },
+    )
+    conn.execute(
+        insert(plan_artifacts).values(
+            project_id=project_id,
+            request_id=facts.request_id,
+            plan_record_id=plan_id,
+            artifact=plan.artifact,
+            created_at=now,
+        )
+    )
+    record(
+        conn,
+        project_id=project_id,
+        actor_type="user",
+        actor_id=audit_login,
+        action="plan.created",
+        outcome="allowed",
+        request_id=facts.request_id,
+        detail={"plan_sequence_created": True, "simulated": True},
+    )
+    return PlanCreate(plan_id=plan_id, created=True, failure=None)
+
+
+def latest_plan_view(conn: Connection, project_id: uuid.UUID, code: str) -> tuple[RequestFacts, PlanView] | None:
+    """The newest plan of a request, with its approval, and the request facts it is compared with."""
+    facts = request_facts(conn, project_id, code)
+    if facts is None:
+        return None
+    row = conn.execute(
+        select(
+            plan_records.c.id,
+            plan_records.c.sequence,
+            plan_records.c.plan_digest,
+            plan_records.c.commit_sha,
+            plan_records.c.target_id,
+            plan_records.c.state_key_ref,
+            plan_records.c.expires_at,
+            plan_records.c.summary,
+        )
+        .where(plan_records.c.request_id == facts.request_id)
+        .order_by(plan_records.c.sequence.desc())
+        .limit(1)
+    ).first()
+    if row is None:
+        return None
+    approval = conn.execute(
+        select(approvals.c.decision, approvals.c.approver_user_id, approvals.c.expires_at, approvals.c.reason).where(
+            approvals.c.plan_record_id == row.id
+        )
+    ).first()
+    summary = dict(row.summary or {})
+    view = PlanView(
+        plan_id=row.id,
+        sequence=row.sequence,
+        plan_digest=row.plan_digest,
+        commit_sha=row.commit_sha,
+        target_id=row.target_id,
+        target_key=facts.target_key,
+        state_key_ref=row.state_key_ref,
+        expires_at=row.expires_at,
+        counts={key: int(summary.get(key, 0)) for key in ("create", "change", "replace", "destroy")},
+        resource_kinds=tuple(str(kind) for kind in summary.get("resource_kinds", [])),
+        requested_by_user_id=facts.requested_by_user_id,
+        approval_decision=None if approval is None else approval.decision,
+        approval_approver_id=None if approval is None else approval.approver_user_id,
+        approval_expires_at=None if approval is None else approval.expires_at,
+        approval_reason=None if approval is None else approval.reason,
+        stored=PlanBinding(
+            commit_sha=row.commit_sha,
+            target_id=str(row.target_id),
+            state_key_ref=row.state_key_ref,
+            inputs_digest=str(summary.get("inputs_digest", "")),
+        ),
+        is_latest=True,
+    )
+    return facts, view
+
+
+def plan_stale_reason(conn: Connection, project_id: uuid.UUID, plan_record_id: uuid.UUID) -> str | None:
+    """Why this plan no longer applies to the request, or None. Expiry is checked separately, not here."""
+    plan_request = conn.execute(
+        select(plan_records.c.request_id, requests.c.code)
+        .select_from(plan_records.join(requests, requests.c.id == plan_records.c.request_id))
+        .where(plan_records.c.id == plan_record_id, plan_records.c.project_id == project_id)
+    ).first()
+    if plan_request is None:
+        return "superseded"
+    view = latest_plan_view(conn, project_id, plan_request.code)
+    if view is None:
+        return "superseded"
+    facts, latest = view
+    if latest.plan_id != plan_record_id:
+        return "superseded"
+    return stale_reason(latest.stored, current_binding(facts), is_latest=True)
+
+
+def refuse_decision(
+    conn: Connection,
+    *,
+    project_id: uuid.UUID,
+    request_id: uuid.UUID | None,
+    audit_login: str,
+    refusal: str,
+    decision: str,
+) -> DecisionResult:
+    """Record a refusal decided outside decide() (for example a stale plan). Audited, and returned, not raised."""
+    return _refused(conn, project_id, request_id, audit_login, refusal, decision)
 
 
 class DbApprovalGate:
