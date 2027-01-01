@@ -115,7 +115,12 @@ def create_app(
     # local default of a project without a repository connection.
     resolver = None
     if engine is not None and isinstance(chosen, PostgresRequestStore):
-        source_env = {"APP_ENV": os.environ.get("APP_ENV", ""), "SBE_SOURCE_REPO": cfg.source_repo or ""}
+        source_env = {
+            "APP_ENV": os.environ.get("APP_ENV", ""),
+            "SBE_SOURCE_REPO": cfg.source_repo or "",
+            # D6: a repository's linked source is named in this registry file, so the claim resolver needs it.
+            "SBE_SOURCE_REGISTRY_FILE": os.environ.get("SBE_SOURCE_REGISTRY_FILE", ""),
+        }
         resolver = database_resolver(engine, source_env)
     workspaces = Workspaces(cfg.work_dir, cfg.source_repo, resolver)
     # Per-project MCP switch (0031): a project admin turns it on in the dashboard.
