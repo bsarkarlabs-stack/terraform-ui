@@ -13,6 +13,8 @@ Written 2026-12-31 (IST) for Laptop 1 under D-042 (approved). Update it in the s
 - Done on dev by M in this session, reviewed by no one yet: withdraw UI (`6aa9dde`, author M, reviewer pending D1), exit-6 judge (`956ec5e`, pending D2 review).
 - Cursor IDE E2E: pending (quota). Not verified.
 - G04 DB tests and GAP-20 tenant isolation (PostgreSQL, clean `2aa2fa8` archive): 22 passed, exit 0 (`docs/EVIDENCE.md`, 2027-01-01 entry). Host-level G04 and rejection-audit tests are also on dev.
+- Blocker (2027-01-01): the G04 localhost run needs a request whose validation PASSES. Every dummy-payments stack has a provider block, and that rule stays unchanged, so the seeded request `req-9a5b6b54` went to NeedsCorrection (simulate: 409 no_local_commit, correct). Needed: a benign dummy fixture, outside the platform repo, or an approved passing project. Decision pending with the owner.
+- Active (2027-01-01): D2 mirror matrix v4 on `56c0623` (after image rebuild), then cleanup; D2 R04 and C03 web check after it. D1 mocked UI tests for stale and not-current plan states, GAP-38 test dedupe review. Main: correction feedback, cancellation UI, lease recovery checks.
 - Not verified: G04 simulate, approve, reject on localhost (D1, needs a seeded request). Offline mirror before and after rebuild (D2, matrix3 running; `22a6056`, `5e227f8`, `da548ba` not integrated until `MATRIX_EXIT=0`).
 
 ## 1. Repo state
