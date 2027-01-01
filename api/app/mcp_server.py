@@ -783,6 +783,26 @@ def _start_validation(
     return "queued"
 
 
+def retry_validated_promotions(
+    queue: RequestQueue,
+    validate: Callable[[ValidationInput], object] | None,
+    engine: Engine | None,
+) -> int:
+    """Startup recovery for F05: a request that is Validated but has no local commit (its promotion was refused,
+    for example the fixture clone failed) runs the same validation callable again. That callable reuses the stored
+    pass and, when the req/<code> branch already exists, the existing commit, so no second branch or run is made.
+    Returns how many were handed to validation. Each hand-off is a background thread, as on submit."""
+    if validate is None or engine is None:
+        return 0
+    handed = 0
+    for record in queue._store.list_all():  # noqa: SLF001 - the store is the one the queue already uses for recovery
+        if record.state is not RequestState.VALIDATED:
+            continue
+        if _start_validation(validate, queue, record, engine) == "queued":
+            handed += 1
+    return handed
+
+
 def _max_attempts(queue: RequestQueue) -> int:
     return int(getattr(queue, "_max_attempts", 3))
 

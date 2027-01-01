@@ -16,7 +16,7 @@ from sqlalchemy import Engine
 from app.config import AppSettings, ConfigError
 from app.db.engine import make_engine
 from app.feature_flags import require_feature
-from app.mcp_server import build_mcp, mcp_lifespan, mount_mcp
+from app.mcp_server import build_mcp, mcp_lifespan, mount_mcp, retry_validated_promotions
 from app.routers import (
     agent_enrollments_api,
     agents_api,
@@ -162,6 +162,8 @@ def create_app(
         if engine is not None and "background_runs" in base.features:
             # J01 restart rule: a background job still running from an earlier process is failed, never re-run.
             await asyncio.to_thread(recover_interrupted, engine, datetime.now(UTC))
+        # F05 startup recovery: a Validated request without a local commit gets its promotion retried once.
+        await asyncio.to_thread(retry_validated_promotions, queue, validate, engine)
         sweeper = asyncio.create_task(_sweep_loop(queue, base.sweep_interval.total_seconds()))
         # Scheduled discovery (D.8). Needs the database; SBE_DISCOVERY_MINUTES=0 disables it.
         scheduler = start_scheduler(engine, base.discovery_minutes) if engine is not None else None
