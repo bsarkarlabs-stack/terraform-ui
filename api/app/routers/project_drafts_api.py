@@ -389,9 +389,22 @@ def create(
 ) -> dict[str, Any]:
     """One transaction: the project, its admin membership, its audit rows, the repository connection and the draft's
     status either all commit or none does. A failure leaves the draft as it was, so a retry is not answered 409."""
-    if not identity.platform_admin:
-        raise HTTPException(status_code=403, detail="not allowed for your role")
     engine = runtime_engine(request)
+    if not identity.platform_admin:
+        # The same refusal record the shared project route writes, so a denied wizard create is audited too.
+        with engine.begin() as conn:
+            record(
+                conn,
+                project_id=None,
+                actor_type="user",
+                actor_id=identity.login,
+                action="access.denied",
+                outcome="denied",
+                target_type="project",
+                target_id=None,
+                detail={"permission": "create_project", "via": "wizard", "draft_id": str(draft_id)},
+            )
+        raise HTTPException(status_code=403, detail="not allowed for your role")
     with engine.connect() as conn:
         row = _owned(conn, draft_id, identity)
     if row.status == "created":

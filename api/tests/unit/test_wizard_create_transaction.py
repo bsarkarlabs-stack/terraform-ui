@@ -128,7 +128,7 @@ def wiring(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         return project_id
 
     monkeypatch.setattr(api, "insert_project", _insert)
-    monkeypatch.setattr(api, "record", lambda conn, **kwargs: None)
+    monkeypatch.setattr(api, "record", lambda conn, **kwargs: state["recorded"].append(kwargs))
     return state
 
 
@@ -223,6 +223,12 @@ def test_create_is_refused_without_platform_admin(wiring: dict[str, Any]) -> Non
         _create(Identity(user_id=uuid.uuid4(), login="owner", platform_admin=False))
     assert refused.value.status_code == 403
     assert wiring["inserted"] == []
+    # The refusal is audited the way the shared project route audits it, and the refused attempt commits.
+    denied = [row for row in wiring["recorded"] if row["action"] == "access.denied"]
+    assert len(denied) == 1
+    assert denied[0]["outcome"] == "denied"
+    assert denied[0]["detail"]["permission"] == "create_project"
+    assert wiring["engine"].committed is True
 
 
 # Suggested targets (task 3): pure helper, nothing created.
