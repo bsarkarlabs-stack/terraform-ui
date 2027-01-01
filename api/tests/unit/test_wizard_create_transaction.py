@@ -65,6 +65,7 @@ class _Conn:
     def __init__(self, draft_status: str | None, payload_source: Any) -> None:
         self.draft_status = draft_status
         self.payload_source = payload_source
+        self.slug_taken = False
         self.statements: list[str] = []
 
     def execute(self, statement: Any) -> _Result:
@@ -72,6 +73,8 @@ class _Conn:
         self.statements.append(text)
         if "FOR UPDATE" in text:
             return _Result(SimpleNamespace(status=self.draft_status, payload=self.payload_source()))
+        if "FROM projects" in text:
+            return _Result(SimpleNamespace(id=1) if self.slug_taken else None)
         return _Result(None)
 
 
@@ -201,11 +204,31 @@ def test_a_draft_created_by_a_concurrent_request_is_refused_inside_the_transacti
     assert wiring["inserted"] == []
 
 
-def test_a_taken_slug_rolls_back_and_is_worded_for_the_draft(
+class _PgError(Exception):
+    """Stands in for the driver's error: PostgreSQL names the violated constraint in diag.constraint_name."""
+
+    def __init__(self, constraint: str) -> None:
+        super().__init__("violates constraint")
+        self.diag = SimpleNamespace(constraint_name=constraint)
+
+
+def test_a_slug_already_in_the_projects_table_is_refused_before_any_write(
+    wiring: dict[str, Any], admin: Identity
+) -> None:
+    wiring["engine"].conn.slug_taken = True
+    with pytest.raises(HTTPException) as refused:
+        _create(admin)
+    assert refused.value.status_code == 409
+    assert refused.value.detail == api.PROJECT_SLUG_TAKEN_DETAIL
+    assert wiring["inserted"] == []
+    assert wiring["engine"].committed is False
+
+
+def test_a_slug_unique_violation_rolls_back_and_is_worded_for_the_draft(
     wiring: dict[str, Any], admin: Identity, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def _taken(conn: Any, identity: Identity, body: Any) -> None:
-        raise IntegrityError("insert", {}, Exception("duplicate key"))
+        raise IntegrityError("insert", {}, _PgError(api.PROJECTS_SLUG_CONSTRAINT))
 
     monkeypatch.setattr(api, "insert_project", _taken)
     with pytest.raises(HTTPException) as refused:
@@ -213,6 +236,35 @@ def test_a_taken_slug_rolls_back_and_is_worded_for_the_draft(
     assert refused.value.status_code == 409
     assert refused.value.detail == api.PROJECT_SLUG_TAKEN_DETAIL
     assert wiring["engine"].rolled_back is True
+
+
+def test_any_other_integrity_failure_is_not_reported_as_a_taken_slug(
+    wiring: dict[str, Any], admin: Identity, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _other(*args: Any, **kwargs: Any) -> None:
+        raise IntegrityError("insert", {}, _PgError("uq_repository_connections_project_label"))
+
+    monkeypatch.setattr(api, "_record_repository", _other)
+    with pytest.raises(HTTPException) as refused:
+        _create(admin)
+    assert refused.value.status_code == 500
+    assert refused.value.detail == api.PROJECT_NOT_CREATED_DETAIL
+    assert refused.value.detail != api.PROJECT_SLUG_TAKEN_DETAIL
+    assert wiring["engine"].rolled_back is True
+    assert wiring["engine"].committed is False
+
+
+def test_an_integrity_error_without_a_constraint_name_is_not_reported_as_a_taken_slug(
+    wiring: dict[str, Any], admin: Identity, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _unnamed(conn: Any, identity: Identity, body: Any) -> None:
+        raise IntegrityError("insert", {}, Exception("duplicate key"))
+
+    monkeypatch.setattr(api, "insert_project", _unnamed)
+    with pytest.raises(HTTPException) as refused:
+        _create(admin)
+    assert refused.value.status_code == 500
+    assert refused.value.detail == api.PROJECT_NOT_CREATED_DETAIL
 
 
 def test_non_github_repository_is_reported_with_a_reason_and_a_warning(wiring: dict[str, Any], admin: Identity) -> None:

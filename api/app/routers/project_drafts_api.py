@@ -53,6 +53,15 @@ MAX_PAYLOAD_BYTES = 64 * 1024
 # Fixed 409 texts. The web action matches them to its own wording; the text is never shown as it is.
 DRAFT_CREATED_DETAIL = "This draft already created its project."
 PROJECT_SLUG_TAKEN_DETAIL = "A project with this slug already exists."
+PROJECT_NOT_CREATED_DETAIL = "The project could not be created. Nothing was saved; try again."
+# PostgreSQL's default name for the unnamed UNIQUE(slug) on projects (migration 0002_stage_b_schema).
+PROJECTS_SLUG_CONSTRAINT = "projects_slug_key"
+
+
+def _is_slug_conflict(exc: IntegrityError) -> bool:
+    """True only when the database named the projects slug constraint as the violated one."""
+    diag = getattr(exc.orig, "diag", None)
+    return getattr(diag, "constraint_name", None) == PROJECTS_SLUG_CONSTRAINT
 
 
 class _Strict(BaseModel):
@@ -444,6 +453,8 @@ def create(
                     "description": str(project.get("description", "")).strip(),
                 }
             )
+            if conn.execute(select(projects.c.id).where(projects.c.slug == body.slug)).first() is not None:
+                raise HTTPException(status_code=409, detail=PROJECT_SLUG_TAKEN_DETAIL)
             project_id = insert_project(conn, identity, body)
             repository, warning = _record_repository(conn, project_id, identity, payload)
             conn.execute(
@@ -452,8 +463,11 @@ def create(
                 .values(status="created", project_slug=body.slug, updated_at=datetime.now().astimezone())
             )
     except IntegrityError as exc:
-        # The shared project rule answers 409 for a taken slug. Only the draft's own refusal is worded for the draft.
-        raise HTTPException(status_code=409, detail=PROJECT_SLUG_TAKEN_DETAIL) from exc
+        # Only the unique slug constraint on projects means "taken". Any other integrity failure in this transaction
+        # (the repository or audit rows) is a failed create, with nothing saved, and is not worded as a taken slug.
+        if _is_slug_conflict(exc):
+            raise HTTPException(status_code=409, detail=PROJECT_SLUG_TAKEN_DETAIL) from exc
+        raise HTTPException(status_code=500, detail=PROJECT_NOT_CREATED_DETAIL) from exc
     targets, unmapped = suggest_targets(payload)
     return {
         "slug": body.slug,
