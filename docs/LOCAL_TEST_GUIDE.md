@@ -36,14 +36,18 @@ Status key: **Browser checked** = a desktop browser run passed. **API checked** 
 | Area | What to test | Expected | Status |
 |---|---|---|---|
 | Dashboard and requests (A01–A03) | Open a request, move through its steps, check live status updates | Page updates without reload | Browser checked on an older disposable stack; re-check on localhost open |
+| Withdraw a request (D-043) | Request page, Withdraw section, then Withdraw request, Yes, withdraw | Request ends Rejected; history kept | **Browser checked** on localhost (2 of 2, ce7722a). Only the creator or a project admin sees the button; others see why |
 | Connected dashboard (C02) | Open the dashboard, modify a request | Review, then submit | Open. Last run failed; fix committed, rerun pending |
 | Inventory and discovery (D01–D04) | Open inventory, filter, open a resource | Lists resources, shows details | QA PASS on an older revision; localhost check open |
 | Connection references (K03) | Onboarding Connect step, as admin | Save form, saved list, Test and Retry | Code only. Needs `onboarding_connections` and `connection_tests` (both on) |
-| Disconnect a reference (K05) | Onboarding Connect step, as admin, click Disconnect twice | Second click removes it and the list refreshes | Code only. Needs `onboarding_edit` (on) |
+| Disconnect a reference (K05) | Onboarding Connect step, as admin, click Disconnect twice | Second click removes it and the list refreshes | Code only. Runs only with the QA marker on a disposable stack; refused on your laptop |
 | Cursor context (E02) | Request page, cursor context section | Read-only context of the request | API checked (200). UI open |
+| MCP token rotation (I03) | /platform/mcp-token (page only, do not rotate on your own laptop) | Rotate form visible, no new token before rotating | **Browser checked** (read only) |
+| Background run page (J01) | Request page, background run | Page loads with no error; no job is queued by viewing it | **Browser checked** (read only) |
+| Client lifecycle (J02) | /clients (view only; do not provision or archive on your laptop) | Client list loads; invalid slug refused in the form | **Browser checked** (read only) |
 | Recovery timeline (E04) | Request page, recovery timeline section | Timeline after simulated agent loss, read only | API checked (200). UI open |
-| Validation feedback (F06) | A request with a failed validation | "Correction feedback" panel with the Cursor sentence | Code only. No failed-validation request exists on localhost yet |
-| Plan and approval (G02/G04) | Request plan page, approval steps | Approve through the API, then apply uses the approval | Code only. Database run not done |
+| Validation feedback (F06) | A request with a failed validation | "Correction feedback" panel with the Cursor sentence | Real validator result seen on a dummy request (provider_block, path_outside_stack). Correction and resubmit not run yet |
+| Plan and approval (G02/G04) | Request plan page, approval steps | Approve through the API, then apply uses the approval | Plan page "no plan yet" **browser checked**. Simulate, approve, reject not run on localhost. Host tests pass; database run pending |
 | Simulated apply (G03) | Run apply after an approval | Simulated result only | Code only. Database run not done |
 | Background runs (J01) | Background runs page or API | Job state changes | Code only. Database run not done |
 | Sign-in (J02) | /sign-in with a local login | Session cookie set; disabled user refused | Code only. Database lookup not run |
@@ -56,7 +60,9 @@ Status key: **Browser checked** = a desktop browser run passed. **API checked** 
 ## 4. Known gaps
 
 - No failed-validation request on localhost, so F06 cannot be checked yet.
-- Database-backed checks (sign-in lookup, approvals, background runs, several tenant tests) have not run in a container.
+- Tenant isolation (GAP-20): 38 database tests passed on PostgreSQL 16 with a restricted role. The tenant model is two projects under one user; there is no tenant table yet (a schema decision).
+- Submitted-by: the request history shows the agent name that submitted a change, not the client type (for example Cursor). Recording the client type is not built yet.
+- Database-backed checks (sign-in lookup, approvals, background runs) have not run in a container.
 - Several pages were built behind flags and have not had a browser run.
 - The shared security-group pilot has no page yet.
 
