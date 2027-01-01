@@ -142,7 +142,7 @@ def list_targets(
     ]
 
 
-@router.get("/{slug}/stacks")
+@router.get("/{slug}/stacks", response_model=list[StackOut])
 def list_stacks(
     request: Request,
     ctx: ProjectContext = Depends(require_project("read")),
