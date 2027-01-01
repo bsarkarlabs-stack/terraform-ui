@@ -49,8 +49,8 @@ def test_complete_draft_passes_every_validated_step() -> None:
     payload = _valid()
     assert wiz.blocking_issues(payload) == []
     report = wiz.validate_draft(payload)
-    assert [report[s]["status"] for s in (1, 2, 5)] == ["valid", "valid", "valid"]
-    assert all(report[s]["status"] == "not_validated" for s in (3, 4, 6, 7, 8, 9))
+    assert [report[s]["status"] for s in (1, 2, 5, 7)] == ["valid", "valid", "valid", "valid"]
+    assert all(report[s]["status"] == "not_validated" for s in (3, 4, 6, 8, 9))
 
 
 def test_each_mandatory_tag_is_required() -> None:
@@ -179,7 +179,7 @@ def test_wizard_meta_follows_the_configured_mandatory_tags(monkeypatch):
     assert meta["mandatory_tags"] == ["Project", "Owner", "CostCenter"]
     assert meta["fixed_values"]["Environment"] == ["dev", "uat", "staging", "production"]
     assert [s["step"] for s in meta["steps"]] == list(range(1, 10))
-    assert {s["step"] for s in meta["steps"] if s["validated"]} == {1, 2, 5}
+    assert {s["step"] for s in meta["steps"] if s["validated"]} == {1, 2, 5, 7}
 
 
 def test_secret_shaped_text_is_found_in_any_saved_step_and_never_echoed() -> None:
@@ -226,3 +226,44 @@ def test_each_wizard_route_is_bound_to_its_own_handler() -> None:
     assert bound[("POST", "/api/v1/project-drafts/{draft_id}/create")] == "create"
     assert bound[("POST", "/api/v1/project-drafts/{draft_id}/validate")] == "validate"
     assert bound[("GET", "/api/v1/project-drafts/source-names")] == "wizard_source_names"
+
+
+def test_team_admins_accept_logins_and_email_addresses() -> None:
+    payload = _valid()
+    payload["team"] = {"admins": ["platform-lead", "ledger.owner@example.com"]}
+    assert wiz.validate_team(payload) == []
+    assert wiz.validate_draft(payload)[7]["status"] == "valid"
+
+
+def test_team_admin_entry_must_be_a_login_or_an_email() -> None:
+    for bad in ["has space", "a@b", "x" * 65, "alice!", "@example.com"]:
+        payload = _valid()
+        payload["team"] = {"admins": [bad]}
+        assert "team.admins.0" in _fields(wiz.validate_team(payload)), bad
+
+
+def test_team_admins_refuse_a_secret_or_an_account_number_without_echoing_it() -> None:
+    payload = _valid()
+    payload["team"] = {"admins": ["ghp_" + "a" * 24]}
+    issues = wiz.validate_team(payload)
+    assert "team.admins.0" in _fields(issues)
+    assert "ghp_" not in str(issues[0].as_dict())
+    payload["team"] = {"admins": ["123456789012"]}
+    assert "team.admins.0" in _fields(wiz.validate_team(payload))
+
+
+def test_team_admins_are_limited_in_number_and_unique() -> None:
+    payload = _valid()
+    payload["team"] = {"admins": [f"user{i}" for i in range(wiz.MAX_ADMINS + 1)]}
+    assert "team.admins" in _fields(wiz.validate_team(payload))
+    payload["team"] = {"admins": ["alice", "Alice"]}
+    assert "team.admins.1" in _fields(wiz.validate_team(payload))
+
+
+def test_a_bad_team_admin_blocks_creation_and_an_absent_team_does_not() -> None:
+    payload = _valid()
+    payload["team"] = {"admins": ["bad entry"]}
+    assert "team.admins.0" in _fields(wiz.blocking_issues(payload))
+    assert wiz.blocking_issues(_valid()) == []
+    payload["team"] = {"admins": []}
+    assert wiz.blocking_issues(payload) == []

@@ -3,8 +3,9 @@
 Pure functions only: no network, no Git provider call, no credential, and no Terraform text. Cursor writes Terraform.
 The wizard stores the tag policy as data; it never renders HCL (locals, default_tags) itself.
 
-Steps that are not validated yet (accounts, environments, team, governance) are stored with the draft and reported as
-"not validated", so nobody mistakes stored answers for checked ones.
+Steps that are not validated yet (accounts, environments, governance) are stored with the draft and reported as
+"not validated", so nobody mistakes stored answers for checked ones. Step 7 (team) checks the format of the admin
+entries only: they are not checked against users and not granted (access is set after creation).
 """
 
 from __future__ import annotations
@@ -68,7 +69,7 @@ STEP_TITLES: dict[int, str] = {
     9: "Review and validation",
 }
 # Steps with rules in this release. The others store answers only.
-VALIDATED_STEPS: tuple[int, ...] = (1, 2, 5)
+VALIDATED_STEPS: tuple[int, ...] = (1, 2, 5, 7)
 # Shown at check time when another project already uses the short name (the router looks the slug up).
 SLUG_TAKEN_MESSAGE = "Another project already uses this short name. Choose a different one."
 
@@ -226,9 +227,42 @@ def validate_terraform(payload: dict[str, Any]) -> list[Issue]:
     return issues
 
 
+MAX_ADMINS = 20
+ADMIN_LOGIN_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
+ADMIN_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})*\.[A-Za-z]{2,24}")
+ADMIN_MAX_LENGTH = 254
+
+
+def validate_team(payload: dict[str, Any]) -> list[Issue]:
+    """Step 7: the project admins, as user logins or email addresses.
+
+    Format only: not checked against users, not granted.
+    """
+    team = payload.get("team") if isinstance(payload.get("team"), dict) else {}
+    admins = team.get("admins") or []
+    if not isinstance(admins, list) or len(admins) > MAX_ADMINS:
+        return [Issue("team.admins", f"Use a list of up to {MAX_ADMINS} admins.")]
+    issues: list[Issue] = []
+    seen: set[str] = set()
+    for index, entry in enumerate(admins):
+        field = f"team.admins.{index}"
+        value = _text(entry)
+        if value == "":
+            issues.append(Issue(field, "An admin entry is empty."))
+        elif contains_secret(value) or has_account_id(value):
+            issues.append(Issue(field, "This admin entry looks like a secret or an AWS account ID and is not stored."))
+        elif len(value) > ADMIN_MAX_LENGTH or not (ADMIN_LOGIN_RE.fullmatch(value) or ADMIN_EMAIL_RE.fullmatch(value)):
+            issues.append(Issue(field, "Use a user login or an email address, such as alice or alice@example.com."))
+        elif value.lower() in seen:
+            issues.append(Issue(field, "This admin is listed more than once."))
+        else:
+            seen.add(value.lower())
+    return issues
+
+
 def validate_draft(payload: dict[str, Any]) -> dict[int, dict[str, Any]]:
     """Each step's status: valid, invalid with its issues, or not_validated (stored only)."""
-    checks = {1: validate_project, 2: validate_git, 5: validate_terraform}
+    checks = {1: validate_project, 2: validate_git, 5: validate_terraform, 7: validate_team}
     report: dict[int, dict[str, Any]] = {}
     for step in range(1, 10):
         if step in checks:
@@ -245,7 +279,7 @@ def validate_draft(payload: dict[str, Any]) -> dict[int, dict[str, Any]]:
 
 def blocking_issues(payload: dict[str, Any]) -> list[Issue]:
     """The issues that stop project creation: every validated step, not the stored-only ones."""
-    return validate_project(payload) + validate_git(payload) + validate_terraform(payload)
+    return validate_project(payload) + validate_git(payload) + validate_terraform(payload) + validate_team(payload)
 
 
 def refused_text_path(value: Any, path: str = "") -> str | None:
