@@ -177,7 +177,7 @@ if run init terraform init -backend=false -input=false -no-color -lockfile=reado
   run validate terraform validate -no-color
 else
   # A constraint in the configuration that the approved pinned version does not satisfy is a policy status.
-  if grep -Eq 'Incompatible provider version|no available releases match' /tmp/out; then
+  if grep -Eq 'configured version constraint|Incompatible provider version|no available releases match' /tmp/out; then
     die 3 "PROVIDER_VERSION_NOT_APPROVED: the configuration's version constraint is not satisfied by the approved pinned version"
   fi
   # All five phases are always reported; a phase that did not run is a failure.
