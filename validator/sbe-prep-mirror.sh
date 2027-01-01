@@ -24,6 +24,22 @@ FORCE=0
 
 die() { echo "PREP FAILED: $*" >&2; exit 1; }
 
+# swap_in begin
+# swap_in <new-dir> <target>: the new package directory is staged next to the old one (same volume, so mv is a rename).
+# The old copy is moved aside, the new one is renamed into place, then the old copy is deleted. The old copy is never
+# deleted before the new one is in place. If the rename fails, the old copy is restored and the function returns 1.
+# The only window is between the two renames (no download, no unzip, no checksum work in it).
+swap_in() {
+  _old="$2.old"
+  mkdir -p "$(dirname "$2")" || return 1
+  rm -rf "$_old"
+  if [ -e "$2" ]; then mv "$2" "$_old" || return 1; fi
+  if mv "$1" "$2"; then rm -rf "$_old"; return 0; fi
+  [ -e "$_old" ] && mv "$_old" "$2"
+  return 1
+}
+# swap_in end
+
 [ -s "$MAN" ] || die "approved manifest $MAN is missing"
 [ -d "$OUT" ] && [ -w "$OUT" ] || die "mirror folder $OUT is not writable"
 # A run killed before its cleanup (SIGKILL) leaves a staging folder behind. Nothing in it is published; remove it.
@@ -128,9 +144,8 @@ while read -r src ver arch sha extra; do
   # A packed zip inside the mirror tree would be a second copy of the same package; remove any left by older runs.
   rm -f "$OUT/$(zip_rel "$src" "$ver" "$arch")"
   # The whole unpacked package goes in, not just the binary: terraform's lock check hashes every file of the package.
-  rm -rf "$(dirname "$dest")"
   mkdir -p "$(dirname "$(dirname "$dest")")"
-  mv "$u" "$(dirname "$dest")"
+  swap_in "$u" "$(dirname "$dest")" || die "could not publish $src $ver $arch; the previous copy was restored"
   mkdir -p "$OUT/.archive"
   mv -f "$z" "$OUT/$(archive_rel "$src" "$ver" "$arch")"
 done < "$clean"
