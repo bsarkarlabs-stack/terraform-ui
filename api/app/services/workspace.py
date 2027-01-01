@@ -177,7 +177,12 @@ class Workspaces:
             source = local_source_path(configured) if configured and not configured.startswith("-") else None
         except (ConnectionDetailError, WorkspaceError):
             return ()
-        return () if source is None else ("-c", f"safe.directory={source}")
+        if source is None:
+            return ()
+        # git checks both the work tree and its .git directory, so both are trusted for this claim only.
+        root = str(source).rstrip("/\\")
+        trusted = (root, root + "/.git")
+        return tuple(item for path in trusted for item in ("-c", f"safe.directory={path}"))
 
     def _create(self, request_id: str, feature_branch: str | None = None) -> str:
         """Clone the source into a fresh folder and, when given, check out the request's feature branch there.
