@@ -201,6 +201,7 @@ def test_gap1_admin_creates_a_stack_for_a_root_stack_of_the_source(ctx: _Ctx) ->
         "source_dir": "stacks/network",
         "state_key_ref": "state-network",
         "status": "active",
+        "depends_on": None,
     }
     assert _count(ctx.engine, stacks, ctx.project["id"]) == 1
 
@@ -374,6 +375,7 @@ def test_t_k_05_a_project_member_can_list_stacks_of_that_project(ctx: _Ctx) -> N
             "source_dir": "stacks/network",
             "state_key_ref": "state-network",
             "status": "active",
+            "depends_on": None,
         }
     ]
 
