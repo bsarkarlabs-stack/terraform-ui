@@ -896,6 +896,8 @@ project_drafts = Table(
     CheckConstraint("status IN ('draft', 'created')", name="ck_project_drafts_status"),
     CheckConstraint("step BETWEEN 1 AND 9", name="ck_project_drafts_step"),
 )
+# Migration 0032 creates this index; the model must declare it or the migrated-schema comparison reports it as removed.
+Index("ix_project_drafts_owner", project_drafts.c.owner_user_id, project_drafts.c.updated_at)
 # The runtime UPDATEs drafts (save, rename, step). Listed here because this table is defined after MUTABLE_TABLES above.
 MUTABLE_TABLES = MUTABLE_TABLES + ("project_drafts",)
 
