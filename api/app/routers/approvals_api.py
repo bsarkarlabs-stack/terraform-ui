@@ -3,7 +3,7 @@
 Routes (the contract the plan review page uses, web/lib/api/plan-review.ts):
 - GET  /api/v1/projects/{slug}/requests/{code}/plan            the newest plan, its state and any stale reason
 - POST /api/v1/projects/{slug}/requests/{code}/plan/simulate   run the SIMULATED plan for the newest commit, once per
-       commit and inputs (also needs simulated_apply). The real planning interface stays off (real_terraform_plan).
+       commit and inputs (also needs simulated_apply). Needs create_request. The real planning interface stays off.
 - POST /api/v1/projects/{slug}/requests/{code}/plan/approve    approve one plan, body {plan_id}
 - POST /api/v1/projects/{slug}/requests/{code}/plan/reject     reject one plan, body {plan_id, reason}
 
@@ -184,7 +184,7 @@ def simulate_plan(
     request: Request,
     response: Response,
     code: str = Path(..., max_length=32),
-    ctx: ProjectContext = Depends(require_project("read")),
+    ctx: ProjectContext = Depends(require_project("create_request")),
 ) -> PlanOut:
     now = datetime.now(UTC)
     executor = select_executor(feature_enabled(request, "real_terraform_plan"))
@@ -226,7 +226,7 @@ def approve_plan(
     body: DecisionIn,
     request: Request,
     code: str = Path(..., max_length=32),
-    ctx: ProjectContext = Depends(require_project("read")),
+    ctx: ProjectContext = Depends(require_project("create_request")),
     _idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", max_length=128),
 ) -> DecisionOut:
     # The decision is unique per plan in the database, so a repeated call is answered already_decided (409).
@@ -239,7 +239,7 @@ def reject_plan(
     body: RejectIn,
     request: Request,
     code: str = Path(..., max_length=32),
-    ctx: ProjectContext = Depends(require_project("read")),
+    ctx: ProjectContext = Depends(require_project("create_request")),
 ) -> DecisionOut:
     return _decide(request, ctx, code, body.plan_id, "rejected", body.reason)
 

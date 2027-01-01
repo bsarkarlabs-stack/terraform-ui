@@ -181,3 +181,65 @@ def test_every_plan_route_answers_404_with_plan_and_approval_off() -> None:
 def test_simulate_also_answers_404_when_simulated_apply_is_off() -> None:
     client = _client("plan_and_approval")
     assert client.post(SIMULATE_PATH).status_code == 404
+
+
+class _Result:
+    def __init__(self, value: object) -> None:
+        self._value = value
+
+    def scalar_one_or_none(self) -> object:
+        return self._value
+
+    def scalar_one(self) -> object:
+        return self._value
+
+    def first(self) -> object:
+        return self._value
+
+    def all(self) -> list[object]:
+        return []
+
+
+class _Conn:
+    """Answers the membership lookups of require_project in order. Any other statement gets None."""
+
+    def __init__(self, answers: list[object]) -> None:
+        self._answers = list(answers)
+
+    def execute(self, *_args: object, **_kwargs: object) -> _Result:
+        return _Result(self._answers.pop(0) if self._answers else None)
+
+
+class _Engine:
+    def __init__(self, conn: _Conn) -> None:
+        self._conn = conn
+
+    def begin(self):  # noqa: ANN201 - a context manager, like SQLAlchemy's engine.begin()
+        from contextlib import contextmanager
+
+        @contextmanager
+        def _ctx():  # type: ignore[no-untyped-def]
+            yield self._conn
+
+        return _ctx()
+
+    def connect(self):  # noqa: ANN201
+        return self.begin()
+
+
+def test_a_read_only_member_gets_403_on_simulate_approve_and_reject(monkeypatch: pytest.MonkeyPatch) -> None:
+    project_id = uuid.UUID(int=99)
+    monkeypatch.setattr("app.auth.rbac.runtime_engine", lambda _request: _Engine(_Conn([project_id, "viewer"])))
+    client = _client("plan_and_approval", "simulated_apply")
+    plan = str(uuid.UUID(int=5))
+    assert client.post(SIMULATE_PATH).status_code == 403
+    assert client.post(PLAN_PATH + "/approve", json={"plan_id": plan}).status_code == 403
+    assert client.post(PLAN_PATH + "/reject", json={"plan_id": plan, "reason": "not fit"}).status_code == 403
+
+
+def test_the_write_routes_need_create_request_and_the_read_needs_read() -> None:
+    from app.auth.rbac import PERMISSIONS
+
+    assert "viewer" not in PERMISSIONS["create_request"]
+    assert "requester" in PERMISSIONS["create_request"]
+    assert "viewer" in PERMISSIONS["read"]
