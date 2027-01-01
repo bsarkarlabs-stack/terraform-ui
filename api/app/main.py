@@ -20,6 +20,7 @@ from app.mcp_server import build_mcp, mcp_lifespan, mount_mcp
 from app.routers import (
     agent_enrollments_api,
     agents_api,
+    approvals_api,
     aws_profile_api,
     background_runs_api,
     catalog,
@@ -218,6 +219,8 @@ def create_app(
     app.include_router(mcp_context_api.router, dependencies=[Depends(require_feature("cursor_context_panel"))])
     # EC2 pilot eligibility (H02). Each route checks the ec2_pilot flag itself.
     app.include_router(projects_ec2_pilot_api.router)
+    # Saved-plan review and approval (G02). Each route checks the plan_and_approval flag itself (off answers 404).
+    app.include_router(approvals_api.router)
     for router in extensions.ROUTERS:
         app.include_router(router)
     mount_mcp(app, mcp, cfg.token)
