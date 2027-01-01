@@ -8,6 +8,7 @@ import {
   createProjectFromDraft,
   saveDraft,
   validateDraft,
+  type CreatedProject,
   type DraftPayload,
   type DraftValidation,
 } from "@/lib/api/project-drafts";
@@ -42,7 +43,7 @@ export async function validateDraftAction(id: string): Promise<WizardResult<{ re
   return { ok: true, result: checked.data };
 }
 
-export async function createProjectAction(id: string): Promise<WizardResult<{ href: string }>> {
+export async function createProjectAction(id: string): Promise<WizardResult<{ href: string; created: CreatedProject }>> {
   const created = await createProjectFromDraft(id);
   if (!created.ok) {
     if (created.kind === "forbidden") return fail("Only a platform admin can create a project.");
@@ -51,5 +52,9 @@ export async function createProjectAction(id: string): Promise<WizardResult<{ hr
     if (created.kind === "not_found") return fail("This draft was not found.");
     return fail("The project could not be created. Try again in a moment.");
   }
-  return { ok: true, href: `/projects/${encodeURIComponent(created.data.slug)}?${projectQuery(created.data.slug)}` };
+  return {
+    ok: true,
+    href: `/projects/${encodeURIComponent(created.data.slug)}?${projectQuery(created.data.slug)}`,
+    created: created.data,
+  };
 }

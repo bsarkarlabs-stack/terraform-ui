@@ -1,5 +1,5 @@
 // Pure helpers for the wizard form. No I/O, so they are unit-tested directly. The API validates; these only shape input.
-import type { CustomTag, DraftPayload } from "@/lib/api/project-drafts";
+import type { CreatedProject, CustomTag, DraftPayload } from "@/lib/api/project-drafts";
 
 // The message for a 409 from creating a project. The API's slug text is matched here and never shown as it is.
 export const DRAFT_CREATED_MESSAGE = "This draft already created its project.";
@@ -61,4 +61,17 @@ export function normalisePayload(payload: DraftPayload): DraftPayload {
     team: { admins: payload.team?.admins ?? [] },
     automation: { approval_required: payload.automation?.approval_required ?? true },
   };
+}
+
+// What the created-project panel says about the repository and the suggested targets. Pure, so it is unit-tested.
+// Suggested targets are named here as proposals: the user adds each one on the project page.
+export function createdNotice(created: CreatedProject): { warning: string | null; targetLines: string[]; unmappedNote: string | null } {
+  const targetLines = created.suggested_targets.map(
+    (target) => `${target.key} (${target.environment}, ${target.region_label})`,
+  );
+  const unmappedNote =
+    created.unmapped_environments.length > 0
+      ? `No target suggestion for: ${created.unmapped_environments.join(", ")}. Targets accept uat, staging and production.`
+      : null;
+  return { warning: created.warning, targetLines, unmappedNote };
 }

@@ -77,6 +77,19 @@ export function validateDraft(id: string): Promise<ApiResult<DraftValidation>> {
   return apiPost<DraftValidation>(`/api/v1/project-drafts/${segment(id)}/validate`, {});
 }
 
-export function createProjectFromDraft(id: string): Promise<ApiResult<{ slug: string }>> {
-  return apiPost<{ slug: string }>(`/api/v1/project-drafts/${segment(id)}/create`, {});
+// What the create route answers. The repository is recorded only for GitHub; any other provider is reported here with
+// a reason and a warning the wizard shows. Suggested targets are proposals only: nothing is created for them.
+export type SuggestedTarget = { key: string; label: string; environment: string; region_label: string };
+
+export type CreatedProject = {
+  slug: string;
+  draft_id: string;
+  repository: { status: "recorded" } | { status: "not_recorded"; reason: string };
+  warning: string | null;
+  suggested_targets: SuggestedTarget[];
+  unmapped_environments: string[];
+};
+
+export function createProjectFromDraft(id: string): Promise<ApiResult<CreatedProject>> {
+  return apiPost<CreatedProject>(`/api/v1/project-drafts/${segment(id)}/create`, {});
 }

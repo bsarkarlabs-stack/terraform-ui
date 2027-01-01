@@ -9,7 +9,7 @@ import uuid
 import pytest
 from sqlalchemy import Engine, select
 
-from app.db.schema import repository_connections
+from app.db.schema import project_drafts, repository_connections
 from app.routers import project_drafts_api as api
 from tests.db.test_project_drafts import TAGS, _identity, _request, _slug
 
@@ -57,7 +57,8 @@ def _create(engine: Engine, payload: dict) -> dict:
 def test_github_repository_is_recorded_as_primary_on_create(app_engine: Engine) -> None:
     slug = _slug()
     result = _create(app_engine, _payload(slug))
-    assert result["repository"] == "recorded"
+    assert result["repository"] == {"status": "recorded"}
+    assert result["warning"] is None
     assert _connections(app_engine, slug) == [("primary", "github", "example-org/payments-terraform", "main", None)]
 
 
@@ -86,5 +87,63 @@ def test_non_github_provider_is_reported_and_no_connection_is_written(app_engine
     payload = _payload(slug, provider="gitlab")
     payload["git"]["repository_url"] = "https://gitlab.com/example-org/payments-terraform"
     result = _create(app_engine, payload)
-    assert result["repository"].startswith("not_recorded")
+    assert result["repository"] == {"status": "not_recorded", "reason": "provider_not_supported_yet"}
+    assert "only GitHub" in result["warning"]
     assert _connections(app_engine, slug) == []
+    assert _project_rows(app_engine, slug) == 1
+
+
+def test_repository_failure_rolls_back_the_project_and_the_draft_can_be_retried(
+    app_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One transaction: when the repository step fails, no project row, no audit row and no 'created' draft remain,
+    so the retry creates the project instead of answering 409."""
+    req = _request(app_engine)
+    admin = _identity(app_engine, admin=True)
+    slug = _slug()
+    draft = api.create_draft(api.DraftCreateIn(payload=_payload(slug)), req, admin)
+    draft_id = uuid.UUID(draft.id)
+
+    def _fail(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("simulated repository failure")
+
+    monkeypatch.setattr(api, "_record_repository", _fail)
+    with pytest.raises(RuntimeError):
+        api.create(draft_id, req, admin)
+    assert _project_rows(app_engine, slug) == 0
+    with app_engine.connect() as conn:
+        status = conn.execute(select(project_drafts.c.status).where(project_drafts.c.id == draft_id)).scalar_one()
+    assert status == "draft"
+
+    monkeypatch.undo()
+    result = api.create(draft_id, req, admin)
+    assert result["slug"] == slug
+    assert result["repository"] == {"status": "recorded"}
+    assert _project_rows(app_engine, slug) == 1
+    assert _connections(app_engine, slug) == [("primary", "github", "example-org/payments-terraform", "main", None)]
+
+
+def test_suggested_targets_are_returned_and_none_is_created(app_engine: Engine) -> None:
+    slug = _slug()
+    payload = _payload(slug)
+    payload["cloud"] = {"region": "ap-south-1"}
+    payload["environments"] = ["uat", "production", "dev"]
+    result = _create(app_engine, payload)
+    assert [item["key"] for item in result["suggested_targets"]] == ["uat", "production"]
+    assert result["unmapped_environments"] == ["dev"]
+    assert _project_targets(app_engine, slug) == 0
+
+
+def _project_rows(engine: Engine, slug: str) -> int:
+    from app.db.schema import projects
+
+    with engine.connect() as conn:
+        return len(conn.execute(select(projects.c.id).where(projects.c.slug == slug)).all())
+
+
+def _project_targets(engine: Engine, slug: str) -> int:
+    from app.db.schema import projects, targets
+
+    with engine.connect() as conn:
+        project_id = conn.execute(select(projects.c.id).where(projects.c.slug == slug)).scalar_one()
+        return len(conn.execute(select(targets.c.id).where(targets.c.project_id == project_id)).all())

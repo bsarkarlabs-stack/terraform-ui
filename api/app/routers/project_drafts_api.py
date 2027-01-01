@@ -17,13 +17,14 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 
 from app.auth.identity import Identity, current_identity, runtime_engine
 from app.db.schema import project_drafts, projects, repository_connections
 from app.discovery.config import ConnectionDetailError, check_default_branch, check_repo_ref
 from app.discovery.source_registry import RegistryError, load_registry
 from app.feature_flags import require_feature
-from app.routers.project_admin_api import _refuse_account_ids, create_project
+from app.routers.project_admin_api import _refuse_account_ids, check_project_create, insert_project
 from app.services.audit import record
 from app.services.project_wizard import (
     FIXED_VALUES,
@@ -36,6 +37,7 @@ from app.services.project_wizard import (
     blocking_issues,
     mandatory_tags,
     refused_text_path,
+    suggest_targets,
     validate_draft,
 )
 from app.services.source_overview import OverviewError, overview
@@ -315,20 +317,36 @@ def _repo_ref_from_url(url: str) -> str | None:
     return ref
 
 
-def _record_repository(request: Request, project_slug: str, identity: Identity, payload: dict[str, Any]) -> str:
-    """Step 2 on create: the project's repository connection, with its local source link when one was chosen.
-    GitHub only, because the database accepts no other provider yet. Returns a short note for the caller."""
+def _not_recorded(reason: str, warning: str) -> tuple[dict[str, str], str]:
+    return {"status": "not_recorded", "reason": reason}, warning
+
+
+def _record_repository(
+    conn: Any, project_id: uuid.UUID, identity: Identity, payload: dict[str, Any]
+) -> tuple[dict[str, str], str | None]:
+    """Step 2 on create, on the same connection as the project: the `primary` GitHub connection, with its local source
+    link when one was chosen. Returns (repository status, warning). A refused repository is reported, never stored
+    partly: the project is still created, and the warning tells the user the repository was not saved."""
     git = payload.get("git") if isinstance(payload.get("git"), dict) else {}
     if git.get("provider") != "github":
-        return "not_recorded: only GitHub repositories are stored in this version"
+        return _not_recorded(
+            "provider_not_supported_yet",
+            "The repository was not saved. This version stores only GitHub repositories; record this "
+            "repository on the project once its provider is supported.",
+        )
     ref = _repo_ref_from_url(str(git.get("repository_url") or ""))
     if ref is None:
-        return "not_recorded: the repository URL does not name owner/repository"
+        return _not_recorded(
+            "invalid_repository_url",
+            "The repository was not saved because its URL does not name owner/repository.",
+        )
     branch = str(git.get("default_branch") or "main")
     try:
         check_default_branch(branch)
     except ConnectionDetailError:
-        return "not_recorded: the default branch name is not valid"
+        return _not_recorded(
+            "invalid_default_branch", "The repository was not saved because its branch name is not valid."
+        )
     source = str(git.get("source_name") or "") or None
     if source is not None:
         try:
@@ -337,33 +355,30 @@ def _record_repository(request: Request, project_slug: str, identity: Identity, 
             known = {}
         if source not in known:
             source = None  # a name removed from the registry since the draft was saved is not linked
-    engine = runtime_engine(request)
-    with engine.begin() as conn:
-        project_id = conn.execute(select(projects.c.id).where(projects.c.slug == project_slug)).scalar_one()
-        conn.execute(
-            repository_connections.insert().values(
-                project_id=project_id,
-                label="primary",
-                provider="github",
-                repo_ref=ref,
-                default_branch=branch,
-                credential_ref=None,
-                source_name=source,
-                status="unverified",
-            )
-        )
-        record(
-            conn,
+    conn.execute(
+        repository_connections.insert().values(
             project_id=project_id,
-            actor_type="user",
-            actor_id=identity.login,
-            action="repository.add",
-            outcome="allowed",
-            target_type="repository",
-            target_id="primary",
-            detail={"default_branch": branch, "via": "wizard", "source_linked": source is not None},
+            label="primary",
+            provider="github",
+            repo_ref=ref,
+            default_branch=branch,
+            credential_ref=None,
+            source_name=source,
+            status="unverified",
         )
-    return "recorded"
+    )
+    record(
+        conn,
+        project_id=project_id,
+        actor_type="user",
+        actor_id=identity.login,
+        action="repository.add",
+        outcome="allowed",
+        target_type="repository",
+        target_id="primary",
+        detail={"default_branch": branch, "via": "wizard", "source_linked": source is not None},
+    )
+    return {"status": "recorded"}, None
 
 
 @router.post("/{draft_id}/create", response_model=dict[str, Any], status_code=201)
@@ -372,39 +387,55 @@ def create(
     request: Request,
     identity: Identity = Depends(current_identity),
 ) -> dict[str, Any]:
+    """One transaction: the project, its admin membership, its audit rows, the repository connection and the draft's
+    status either all commit or none does. A failure leaves the draft as it was, so a retry is not answered 409."""
     if not identity.platform_admin:
         raise HTTPException(status_code=403, detail="not allowed for your role")
-    with runtime_engine(request).connect() as conn:
+    engine = runtime_engine(request)
+    with engine.connect() as conn:
         row = _owned(conn, draft_id, identity)
     if row.status == "created":
         raise HTTPException(status_code=409, detail=DRAFT_CREATED_DETAIL)
-    issues = blocking_issues(row.payload or {})
+    payload = row.payload or {}
+    issues = blocking_issues(payload)
     if issues:
         raise HTTPException(
             status_code=422,
             detail={"ready": False, "issues": [issue.as_dict() for issue in issues]},
         )
-    project = (row.payload or {}).get("project") or {}
+    project = payload.get("project") or {}
+    body = check_project_create(
+        {
+            "slug": str(project.get("slug", "")).strip(),
+            "name": str(project.get("name", "")).strip(),
+            "description": str(project.get("description", "")).strip(),
+        }
+    )
     try:
-        created = create_project(
-            request=request,
-            raw={
-                "slug": str(project.get("slug", "")).strip(),
-                "name": str(project.get("name", "")).strip(),
-                "description": str(project.get("description", "")).strip(),
-            },
-            identity=identity,
-        )
-    except HTTPException as exc:
-        # The shared route answers 409 for a taken slug. Only the draft's own refusal is worded for the draft.
-        if exc.status_code == 409:
-            raise HTTPException(status_code=409, detail=PROJECT_SLUG_TAKEN_DETAIL) from exc
-        raise
-    repository = _record_repository(request, created.slug, identity, row.payload or {})
-    with runtime_engine(request).begin() as conn:
-        conn.execute(
-            update(project_drafts)
-            .where(project_drafts.c.id == draft_id)
-            .values(status="created", project_slug=created.slug, updated_at=datetime.now().astimezone())
-        )
-    return {"slug": created.slug, "draft_id": str(draft_id), "steps": STEP_TITLES, "repository": repository}
+        with engine.begin() as conn:
+            # Locking the draft row makes two concurrent creates queue: the second sees "created" and gets the 409.
+            locked = conn.execute(
+                select(project_drafts.c.status).where(project_drafts.c.id == draft_id).with_for_update()
+            ).first()
+            if locked is None or locked.status == "created":
+                raise HTTPException(status_code=409, detail=DRAFT_CREATED_DETAIL)
+            project_id = insert_project(conn, identity, body)
+            repository, warning = _record_repository(conn, project_id, identity, payload)
+            conn.execute(
+                update(project_drafts)
+                .where(project_drafts.c.id == draft_id)
+                .values(status="created", project_slug=body.slug, updated_at=datetime.now().astimezone())
+            )
+    except IntegrityError as exc:
+        # The shared project rule answers 409 for a taken slug. Only the draft's own refusal is worded for the draft.
+        raise HTTPException(status_code=409, detail=PROJECT_SLUG_TAKEN_DETAIL) from exc
+    targets, unmapped = suggest_targets(payload)
+    return {
+        "slug": body.slug,
+        "draft_id": str(draft_id),
+        "steps": STEP_TITLES,
+        "repository": repository,
+        "warning": warning,
+        "suggested_targets": targets,
+        "unmapped_environments": unmapped,
+    }

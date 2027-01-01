@@ -4,6 +4,7 @@ import {
   DRAFT_CREATED_MESSAGE,
   SLUG_TAKEN_MESSAGE,
   createConflictMessage,
+  createdNotice,
   normalisePayload,
   parseList,
   withCustomTags,
@@ -65,5 +66,39 @@ describe("createConflictMessage", () => {
   it("says the draft already created its project for any other 409", () => {
     expect(createConflictMessage("This draft already created its project.")).toBe(DRAFT_CREATED_MESSAGE);
     expect(createConflictMessage(undefined)).toBe(DRAFT_CREATED_MESSAGE);
+  });
+});
+
+describe("createdNotice", () => {
+  const base = {
+    slug: "payments-uat",
+    draft_id: "d1",
+    repository: { status: "recorded" as const },
+    warning: null,
+    suggested_targets: [],
+    unmapped_environments: [],
+  };
+
+  it("has no warning when the repository was recorded", () => {
+    expect(createdNotice(base)).toEqual({ warning: null, targetLines: [], unmappedNote: null });
+  });
+
+  it("passes the warning of a repository that was not recorded", () => {
+    const notice = createdNotice({
+      ...base,
+      repository: { status: "not_recorded", reason: "provider_not_supported_yet" },
+      warning: "The repository was not saved. This version stores only GitHub repositories.",
+    });
+    expect(notice.warning).toContain("only GitHub");
+  });
+
+  it("lists suggested targets as proposals and names the environments with no suggestion", () => {
+    const notice = createdNotice({
+      ...base,
+      suggested_targets: [{ key: "uat", label: "Payments uat", environment: "uat", region_label: "ap-south-1" }],
+      unmapped_environments: ["dev"],
+    });
+    expect(notice.targetLines).toEqual(["uat (uat, ap-south-1)"]);
+    expect(notice.unmappedNote).toContain("dev");
   });
 });

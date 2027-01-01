@@ -267,3 +267,40 @@ def refused_text_path(value: Any, path: str = "") -> str | None:
     if isinstance(value, str) and contains_secret(value):
         return path or "payload"
     return None
+
+
+# Environments the targets API accepts (TargetIn.environment in app/routers/project_admin_api.py, which also has
+# "other"). A wizard environment outside this list is reported as unmapped, never guessed into a target.
+TARGET_ENVIRONMENTS: tuple[str, ...] = ("uat", "staging", "production")
+# Same shape as the region label the targets API accepts (app/integrations/aws_discovery.py _REGION_RE).
+REGION_LABEL_RE = re.compile(r"[a-z]{2}(?:-[a-z]+)+-\d{1,2}")
+TARGET_LABEL_MAX = 120
+
+
+def suggest_targets(payload: dict[str, Any]) -> tuple[list[dict[str, str]], list[str]]:
+    """Proposed targets from the wizard's environments and region: (suggestions, unmapped environment names).
+
+    A suggestion is {key, label, environment, region_label}. Nothing is created: the user adds each target on the
+    project page. No region, or a region that is not a valid label, gives no suggestions at all.
+    """
+    project = payload.get("project") if isinstance(payload.get("project"), dict) else {}
+    cloud = payload.get("cloud") if isinstance(payload.get("cloud"), dict) else {}
+    region = _text(cloud.get("region"))
+    names = payload.get("environments") if isinstance(payload.get("environments"), list) else []
+    project_name = _text(project.get("name"))
+    suggestions: list[dict[str, str]] = []
+    unmapped: list[str] = []
+    seen: set[str] = set()
+    for raw in names:
+        env = _text(raw).lower()
+        if not env or env in seen:
+            continue
+        seen.add(env)
+        if env not in TARGET_ENVIRONMENTS:
+            unmapped.append(env)
+            continue
+        if REGION_LABEL_RE.fullmatch(region) is None:
+            continue
+        label = f"{project_name} {env}".strip()[:TARGET_LABEL_MAX]
+        suggestions.append({"key": env, "label": label, "environment": env, "region_label": region})
+    return suggestions, unmapped

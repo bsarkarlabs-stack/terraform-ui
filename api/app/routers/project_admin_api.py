@@ -253,6 +253,18 @@ def create_project(
                 detail={"permission": "create_project"},
             )
         raise HTTPException(status_code=403, detail="not allowed for your role")
+    body = check_project_create(raw)
+    try:
+        with engine.begin() as conn:
+            insert_project(conn, identity, body)
+    except IntegrityError as exc:
+        raise HTTPException(status_code=409, detail="A project with this slug already exists.") from exc
+    return project_out(body)
+
+
+def check_project_create(raw: Any) -> ProjectCreateIn:
+    """The project-create body rules: shape, no account ID, no secret-shaped name or description. Shared by the
+    project route and the Create Project wizard, so both refuse the same input."""
     try:
         body = ProjectCreateIn.model_validate(raw)
     except ValidationError as exc:
@@ -260,33 +272,37 @@ def create_project(
     _refuse_account_ids(body)
     _refuse_secret(body.name, "name")
     _refuse_secret(body.description, "description")
-    try:
-        with engine.begin() as conn:
-            project_id = conn.execute(
-                projects.insert()
-                .values(slug=body.slug, name=body.name, description=body.description)
-                .returning(projects.c.id)
-            ).scalar_one()
-            conn.execute(
-                project_memberships.insert().values(
-                    project_id=project_id,
-                    user_id=identity.user_id,
-                    role="admin",
-                )
-            )
-            record(
-                conn,
-                project_id=project_id,
-                actor_type="user",
-                actor_id=identity.login,
-                action="project.create",
-                outcome="allowed",
-                target_type="project",
-                target_id=body.slug,
-                detail={"creator_role": "admin"},
-            )
-    except IntegrityError as exc:
-        raise HTTPException(status_code=409, detail="A project with this slug already exists.") from exc
+    return body
+
+
+def insert_project(conn: Connection, identity: Identity, body: ProjectCreateIn) -> uuid.UUID:
+    """Writes the project, the creator's admin membership and the audit row on the caller's connection. The caller owns
+    the transaction, so it can add more rows (the wizard adds its repository) in the same commit."""
+    project_id = conn.execute(
+        projects.insert().values(slug=body.slug, name=body.name, description=body.description).returning(projects.c.id)
+    ).scalar_one()
+    conn.execute(
+        project_memberships.insert().values(
+            project_id=project_id,
+            user_id=identity.user_id,
+            role="admin",
+        )
+    )
+    record(
+        conn,
+        project_id=project_id,
+        actor_type="user",
+        actor_id=identity.login,
+        action="project.create",
+        outcome="allowed",
+        target_type="project",
+        target_id=body.slug,
+        detail={"creator_role": "admin"},
+    )
+    return project_id
+
+
+def project_out(body: ProjectCreateIn) -> ProjectOut:
     return ProjectOut(
         slug=body.slug, name=body.name, role="admin", description=body.description, policy_label="standard"
     )

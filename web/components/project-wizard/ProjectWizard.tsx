@@ -10,7 +10,7 @@ import {
   validateDraftAction,
 } from "@/app/projects/wizard/actions";
 import type { Draft, DraftPayload, DraftValidation, WizardMeta } from "@/lib/api/project-drafts";
-import { normalisePayload, parseList, withCustomTags, withSection, withTag } from "./payload";
+import { createdNotice, normalisePayload, parseList, withCustomTags, withSection, withTag } from "./payload";
 import { SourceOverview, SourcePicker, useSourceNames } from "./SourceOverview";
 
 type Props = {
@@ -29,7 +29,7 @@ export function ProjectWizard({ draft, meta, canCreate }: Props) {
   const [validation, setValidation] = useState<DraftValidation | null>(null);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [created, setCreated] = useState<string | null>(null);
+  const [created, setCreated] = useState<{ href: string; notice: ReturnType<typeof createdNotice> } | null>(null);
 
   const update = (next: DraftPayload) => {
     setPayload(next);
@@ -78,15 +78,22 @@ export function ProjectWizard({ draft, meta, canCreate }: Props) {
       setMessage({ kind: "error", text: result.message });
       return;
     }
-    setCreated(result.href);
+    setCreated({ href: result.href, notice: createdNotice(result.created) });
   }
 
   if (created) {
     return (
       <div className="panel">
         <p>The project was created. Continue on its page.</p>
+        {created.notice.warning ? <p className="alert warn">{created.notice.warning}</p> : null}
+        {created.notice.targetLines.length > 0 ? (
+          <p className="hint">
+            Suggested targets, not created yet. Add each one on the project page: {created.notice.targetLines.join("; ")}.
+          </p>
+        ) : null}
+        {created.notice.unmappedNote ? <p className="hint">{created.notice.unmappedNote}</p> : null}
         <p>
-          <Link href={created}>Open the project</Link>
+          <Link href={created.href}>Open the project</Link>
         </p>
       </div>
     );
