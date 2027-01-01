@@ -681,13 +681,13 @@ def add_stack(
         state_key = check_state_key_ref(body.state_key_ref) if body.state_key_ref is not None else None
         depends_on = check_depends_on(body.depends_on) if body.depends_on is not None else None
         with engine.connect() as source_conn:
-            stacks = stack_dirs_in_source(
+            known_stacks = stack_dirs_in_source(
                 configured_source_root,
                 conn=source_conn,
                 project_id=ctx.project_id,
                 repository_label=body.repository_label,
             )
-        require_stack_in_source(source_dir, stacks)
+        require_stack_in_source(source_dir, known_stacks)
     except ConnectionDetailError as exc:
         raise HTTPException(status_code=400, detail={"field": exc.field, "reason": exc.reason}) from exc
     try:
