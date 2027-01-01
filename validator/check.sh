@@ -157,7 +157,8 @@ awk '/^[[:space:]]*module[[:space:]]/{m=1} /^}/{m=0} m && /^[[:space:]]*source[[
 while read -r msrc; do
   missing "module $msrc" "MODULE_REMOTE_UNAVAILABLE: a module with a remote or private source cannot be fetched offline; modules are report-only in this build"
 done < /tmp/sbe-modules
-deny '^[[:space:]]*module([[:space:]]|"|$)' "module block (no modules are approved)"
+# Remote modules were already collected as missing (exit 6 below). A local module block is a policy refusal (exit 5).
+[ -s /tmp/sbe-modules ] || deny '^[[:space:]]*module([[:space:]]|"|$)' "module block (no modules are approved)"
 # Every provider the configuration names must be on the locked, approved list (policy, exit 5). Nothing is fetched.
 for s in $(grep -hoE 'source[[:space:]]*=[[:space:]]*"[^"]+"' ./*.tf | sed 's/.*"\([^"]*\)"$/\1/' | sort -u \
   | grep -vxF -f /tmp/sbe-modules || true); do

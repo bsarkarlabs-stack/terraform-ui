@@ -11,10 +11,10 @@
 set -eu
 IMG=${1:?validator image}
 SRCVOL=${2:?prepared mirror volume}
-ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+ROOT=$(cd "$(dirname "$0")/../.." && { pwd -W 2>/dev/null || pwd; })
 FIX="$ROOT/tests/fixtures/hcl/valid-subnet"
 TMPVOL="sbe-fixture-dep-$$"
-WORK=$(mktemp -d)
+WORK=$(mktemp -d); WORK=$(cd "$WORK" && { pwd -W 2>/dev/null || pwd; })
 cleanup() { docker volume rm -f "$TMPVOL" >/dev/null 2>&1 || true; rm -rf "$WORK"; }
 trap cleanup EXIT
 
