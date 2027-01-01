@@ -89,8 +89,9 @@ services:
       # Named local sources (D6). Paths here are container paths; the folder is mounted below, read only.
       SBE_SOURCE_REGISTRY_FILE: /run/sbe/sources.json
     volumes:
-      # Disposable clones appear in ./work/<request-id> on the laptop, so Cursor can open them.
-      - ./work:/var/lib/sbe/work
+      # Disposable clones appear in <SBE_WORK_HOST_DIR>/<request-id> on the laptop, so Cursor can open them. One stable
+      # folder for every build (set SBE_WORK_HOST_DIR in .env): a staged build folder must never own the workspace.
+      - ${SBE_WORK_HOST_DIR:-./work}:/var/lib/sbe/work
       # Your AWS profile mapping file (names only), read-only. Set SBE_AWS_PROFILES_HOST_FILE in .env; default is empty.
       - ${SBE_AWS_PROFILES_HOST_FILE:-./scripts/aws-profiles.empty.json}:/run/sbe/aws-profiles.json:ro
       # The source registry file (names to container paths), and the folder that holds those repositories. Read only.
@@ -128,7 +129,8 @@ services:
       - /work:rw,size=32m,mode=1777
       - /tmp:rw,size=64m,mode=1777
     volumes:
-      - ./work/_validation:/jobs
+      # Same stable folder as the api (SBE_WORK_HOST_DIR). A validator bound to another folder never sees the jobs.
+      - ${SBE_WORK_HOST_DIR:-./work}/_validation:/jobs
 
   web:
     build:
