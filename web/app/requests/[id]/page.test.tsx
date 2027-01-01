@@ -9,6 +9,7 @@ vi.mock("next/navigation", () => ({
   notFound: () => {
     throw new Error("notFound");
   },
+  useRouter: () => ({ refresh: () => undefined }),
 }));
 
 vi.mock("next/link", () => ({

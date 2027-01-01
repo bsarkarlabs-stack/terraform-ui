@@ -21,6 +21,8 @@ import { featureEnabled } from "@/lib/features";
 import { validationFeedbackEnabled } from "@/lib/validation-feedback-flag";
 import { resolveProject } from "@/lib/project-session";
 import { PROGRESS_PATH, stateLabel, stateNote } from "@/lib/request-view";
+import { WithdrawRequest } from "@/components/withdraw-request";
+import { canWithdraw } from "@/lib/withdraw";
 import { shortTime } from "@/lib/inventory-view";
 import { validationSource } from "@/lib/validation-report";
 
@@ -87,6 +89,13 @@ export default async function RequestDetailPage({ params, searchParams }: { para
         actions={<StateBadge state={request.state} />}
       />
       <RequestSubnav requestId={request.code} projectSlug={slug} current="overview" planEnabled={planOn} />
+
+      {canWithdraw(request.state) && (
+        <section aria-labelledby="withdraw-heading">
+          <h2 id="withdraw-heading">Withdraw</h2>
+          <WithdrawRequest slug={slug} code={request.code} />
+        </section>
+      )}
 
       <h2>Progress</h2>
       <ol className="timeline" aria-label="Request progress">
