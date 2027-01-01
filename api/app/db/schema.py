@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Any, cast
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     CheckConstraint,
@@ -897,3 +898,44 @@ project_drafts = Table(
 )
 # The runtime UPDATEs drafts (save, rename, step). Listed here because this table is defined after MUTABLE_TABLES above.
 MUTABLE_TABLES = MUTABLE_TABLES + ("project_drafts",)
+
+
+# --- simulated apply runs (G03, migration 0030). app/services/simulated_apply_store.py runs its SQL adapter on these.
+# They live in this metadata so the migrated-schema comparison sees them. Simulated only: no plan content, state value
+# or secret is stored.
+apply_operations = Table(
+    "apply_operations",
+    metadata,
+    Column("operation_id", String(32), primary_key=True),
+    Column("project_slug", String(64), nullable=False),
+    Column("request_id", String(64), nullable=False),
+    Column("state_key", String(128), nullable=False),
+    Column("status", String(32), nullable=False),
+    Column("plan_digest", String(64), nullable=False),
+    Column("source_sha", String(40), nullable=False),
+    Column("backend", String(128), nullable=False),
+    Column("run_id", Integer, nullable=True),
+    Column("summary", JSON, nullable=True),
+    Column("approval_id", String(64), nullable=True),
+    Column("last_event_seq", Integer, nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+apply_events = Table(
+    "apply_events",
+    metadata,
+    Column("seq", Integer, primary_key=True, autoincrement=True),
+    Column("operation_id", String(32), ForeignKey("apply_operations.operation_id"), nullable=True),
+    Column("state_key", String(128), nullable=True),
+    Column("event", String(40), nullable=False),
+    Column("status", String(32), nullable=False),
+    Column("reason", String(64), nullable=True),
+    Column("run_id", Integer, nullable=True),
+    Column("summary", JSON, nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
+Index("ix_apply_operations_project", apply_operations.c.project_slug, apply_operations.c.operation_id)
+Index("ix_apply_operations_state", apply_operations.c.state_key, apply_operations.c.status)
+Index("ix_apply_events_operation", apply_events.c.operation_id, apply_events.c.seq)

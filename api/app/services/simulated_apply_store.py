@@ -18,49 +18,11 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from app.db.schema import apply_events, apply_operations
 from app.services.simulated_apply import Operation, Recovered, TimelineEvent
 
 RECOVERABLE_STATUSES = ("dispatched", "queued", "failed_partial")
 DISPATCHED_STATUSES = ("dispatched", "succeeded", "failed_partial", "interrupted")
-
-metadata = sa.MetaData()
-
-apply_operations = sa.Table(
-    "apply_operations",
-    metadata,
-    sa.Column("operation_id", sa.String(32), primary_key=True),
-    sa.Column("project_slug", sa.String(64), nullable=False),
-    sa.Column("request_id", sa.String(64), nullable=False),
-    sa.Column("state_key", sa.String(128), nullable=False),
-    sa.Column("status", sa.String(32), nullable=False),
-    sa.Column("plan_digest", sa.String(64), nullable=False),
-    sa.Column("source_sha", sa.String(40), nullable=False),
-    sa.Column("backend", sa.String(128), nullable=False),
-    sa.Column("run_id", sa.Integer, nullable=True),
-    sa.Column("summary", sa.JSON, nullable=True),
-    sa.Column("approval_id", sa.String(64), nullable=True),
-    sa.Column("last_event_seq", sa.Integer, nullable=True),
-    sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-    sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
-)
-
-apply_events = sa.Table(
-    "apply_events",
-    metadata,
-    sa.Column("seq", sa.Integer, primary_key=True, autoincrement=True),
-    sa.Column("operation_id", sa.String(32), sa.ForeignKey("apply_operations.operation_id"), nullable=True),
-    sa.Column("state_key", sa.String(128), nullable=True),
-    sa.Column("event", sa.String(40), nullable=False),
-    sa.Column("status", sa.String(32), nullable=False),
-    sa.Column("reason", sa.String(64), nullable=True),
-    sa.Column("run_id", sa.Integer, nullable=True),
-    sa.Column("summary", sa.JSON, nullable=True),
-    sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-)
-
-sa.Index("ix_apply_operations_project", apply_operations.c.project_slug, apply_operations.c.operation_id)
-sa.Index("ix_apply_operations_state", apply_operations.c.state_key, apply_operations.c.status)
-sa.Index("ix_apply_events_operation", apply_events.c.operation_id, apply_events.c.seq)
 
 
 def _summary_or_none(summary: Mapping[str, int] | None) -> dict[str, int] | None:
