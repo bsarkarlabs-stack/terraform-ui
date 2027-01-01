@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import os
 import posixpath
 import re
@@ -79,6 +80,8 @@ _REQUEST_ID = re.compile(r"req-[a-z0-9][a-z0-9-]{0,58}")
 _PHASE = re.compile(r"^== (fmt|tflint|trivy|init|validate): exit (\d+)\s*$", re.MULTILINE)
 _REQUIRED_PHASES = ("fmt", "tflint", "trivy", "init", "validate")
 _BLOCK = re.compile(r'^\s*(resource|data)\s+"([^"]+)"\s+"([^"]+)"')
+
+_log = logging.getLogger(__name__)
 
 
 class ValidationStore(Protocol):
@@ -460,7 +463,12 @@ class ValidationService:
                     else:
                         status, findings, mode = self._run(request, sides)
                         outcome = self._outcome(request, status, "checks", findings, attempt, mode)
-        except (GitError, OSError):
+        except (GitError, OSError) as exc:
+            # The finding stays the same for the user. The log records the cause (type and a short message, no paths
+            # of customer content), so an unavailable result can be traced without guessing.
+            _log.warning(
+                "validation unavailable for %s: %s: %s", request.request_id, type(exc).__name__, str(exc)[:200]
+            )
             error = _finding("validation_unavailable", "validator-unavailable", request.stack_dir)
             outcome = self._outcome(request, UNAVAILABLE, "checks", [error], attempt)
         if self._store.record(request.request_id, outcome) is False:
