@@ -43,3 +43,6 @@ Task decisions, local and live gate states, QA verdict, published SHA or honest 
 6. Every route or data-path audit gap becomes a test request in the same turn, with an owner and a SHA. Never leave "not traced" in a report without a next action.
 7. Copy QA evidence from scratch folders into docs/evidence and cite it in docs/EVIDENCE.md. Scratch is not durable.
 8. Commit only explicit paths. Never push without the owner's explicit instruction for that push, and never force.
+9. Release gates are checked on the exact layout under test. A green run on an old layout (for example matrix v4 on the in-place mirror) never
+   closes a gate for a new layout (versioned mirror). Before integrating any branch, read the MATRIX_EXIT line of the run on the target layout
+   and confirm it is 0 before and after the rebuild. If the run is not finished, the integration waits.
