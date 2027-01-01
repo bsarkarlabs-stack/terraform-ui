@@ -12,7 +12,8 @@ Written 2026-12-31 (IST) for Laptop 1 under D-042 (approved). Update it in the s
 - Withdrawal (D-043): API verified (several requests, history kept). UI: the "keep" browser test passed; the "withdraw" test is re-running on a new request after the test-id fix in `c3dbb97`.
 - Done on dev by M in this session, reviewed by no one yet: withdraw UI (`6aa9dde`, author M, reviewer pending D1), exit-6 judge (`956ec5e`, pending D2 review).
 - Cursor IDE E2E: pending (quota). Not verified.
-- Not verified: G04 simulate, approve, reject, stale (D1 fixtures). GAP-20 tenant isolation (D2, first). Offline mirror before and after rebuild (D2).
+- G04 DB tests and GAP-20 tenant isolation (PostgreSQL, clean `2aa2fa8` archive): 22 passed, exit 0 (`docs/EVIDENCE.md`, 2027-01-01 entry). Host-level G04 and rejection-audit tests are also on dev.
+- Not verified: G04 simulate, approve, reject on localhost (D1, needs a seeded request). Offline mirror before and after rebuild (D2, matrix3 running; `22a6056`, `5e227f8`, `da548ba` not integrated until `MATRIX_EXIT=0`).
 
 ## 1. Repo state
 

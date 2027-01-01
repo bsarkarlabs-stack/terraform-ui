@@ -1470,3 +1470,10 @@ Observed results only. Every entry names the command or route it came from.
 - Deploys to localhost, each with exit 0 and a post-deploy HTTP check: `dd4dd72` (api, validator, migrate, web), `f5d9a97` (api, web), `3df6d0c` (web), `6aa9dde` (web), `c3dbb97` (web, in progress at the time of writing). `check-deploy-sync.sh` reported OK at `dd4dd72`.
 - Read-only localhost checks from the Full-Stack 1 session (I03, J01, G04 "no plan", J02 slug refusal, H01 x3, H02 x3, K04 x2, K05 x2): reported passes; K05 created `e2e-k05-mycrht6r` on the user's localhost (not archived, user decision). Split into its own spec in 81adde2.
 - Not yet verified: G04 simulate, approve, reject and stale (D1, fixtures), GAP-20 tenant isolation (D2), offline mirror before and after a rebuild (D2), Cursor IDE E2E (quota).
+
+## 2027-01-01, dev 2aa2fa8 (Laptop 1, main developer session): G04 and GAP-20 database tests
+
+Observed results only.
+
+- Command: disposable `postgres:16-alpine` container (`sbe-aarav-g04-pg`, repo `db/init` scripts, removed afterwards) plus a `Dockerfile.test` image run on that container's network, with `TEST_OWNER_DATABASE_URL` and `TEST_APP_DATABASE_URL` from `.env`. Tests: `tests/db/test_g04_simulated_plan_db.py` and `tests/db/test_gap20_tenant_isolation_pg.py`. Source: clean `git archive` of `2aa2fa8`. Result: `22 passed, 1 warning`, exit 0. Output: `scratchpad/g04db_2aa2fa8.txt`.
+- Not in this entry: the mirror matrix, the Cursor IDE E2E, and the G04 localhost simulate, approve and reject path.
