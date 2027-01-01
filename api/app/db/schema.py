@@ -939,3 +939,6 @@ apply_events = Table(
 Index("ix_apply_operations_project", apply_operations.c.project_slug, apply_operations.c.operation_id)
 Index("ix_apply_operations_state", apply_operations.c.state_key, apply_operations.c.status)
 Index("ix_apply_events_operation", apply_events.c.operation_id, apply_events.c.seq)
+# The simulated apply adapter UPDATEs apply_operations as a run moves on. Listed here because the table is defined after
+# MUTABLE_TABLES above (same pattern as project_drafts). apply_events is insert-only.
+MUTABLE_TABLES = MUTABLE_TABLES + ("apply_operations",)
