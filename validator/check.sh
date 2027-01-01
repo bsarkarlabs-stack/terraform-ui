@@ -160,8 +160,9 @@ done < /tmp/sbe-modules
 # Remote modules were already collected as missing (exit 6 below). A local module block is a policy refusal (exit 5).
 [ -s /tmp/sbe-modules ] || deny '^[[:space:]]*module([[:space:]]|"|$)' "module block (no modules are approved)"
 # Every provider the configuration names must be on the locked, approved list (policy, exit 5). Nothing is fetched.
-for s in $(grep -hoE 'source[[:space:]]*=[[:space:]]*"[^"]+"' ./*.tf | sed 's/.*"\([^"]*\)"$/\1/' | sort -u \
-  | grep -vxF -f /tmp/sbe-modules || true); do
+# (Not "grep -f": busybox grep with an empty pattern file drops every line, which hid unapproved providers.)
+for s in $(grep -hoE 'source[[:space:]]*=[[:space:]]*"[^"]+"' ./*.tf | sed 's/.*"\([^"]*\)"$/\1/' | sort -u); do
+  if [ -s /tmp/sbe-modules ] && grep -qxF -- "$s" /tmp/sbe-modules; then continue; fi
   printf '%s\n' "$LOCKED" | awk -v s="$s" '$1==s {f=1} END {exit !f}' \
     || die 5 "PROVIDER_NOT_APPROVED: provider $s is not on the approved provider list"
 done
