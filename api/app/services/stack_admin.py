@@ -12,12 +12,17 @@ Errors are ConnectionDetailError (field and reason). The value is never echoed, 
 
 from __future__ import annotations
 
+import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
+from sqlalchemy import Connection, select
+
+from app.db.schema import repository_connections
 from app.discovery.config import ConnectionDetailError, has_account_id
+from app.discovery.source_registry import linked_path
 from app.discovery.terraform_source import discover_terraform_source
 
 SOURCE_DIR_RE: Final = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_./-]{0,199}")
@@ -48,9 +53,37 @@ def check_state_key_ref(state_key_ref: str) -> str:
     return state_key_ref
 
 
-def stack_dirs_in_source(read_source: Callable[[], Path | None]) -> frozenset[str]:
-    """The root stacks of the verified source. No configured source, or an unreadable one, gives a refusal."""
-    root = read_source()
+def linked_source_name(conn: Connection, project_id: Any, repository_label: str) -> str | None:
+    """The local source a repository of this project is linked to (D6), by name. None when it is not linked."""
+    return conn.execute(
+        select(repository_connections.c.source_name).where(
+            repository_connections.c.project_id == project_id,
+            repository_connections.c.label == repository_label,
+        )
+    ).scalar_one_or_none()
+
+
+def stack_dirs_in_source(
+    read_source: Callable[[], Path | None],
+    *,
+    conn: Connection | None = None,
+    project_id: Any = None,
+    repository_label: str | None = None,
+    environ: Mapping[str, str] = os.environ,
+) -> frozenset[str]:
+    """The root stacks of the source a stack is created from: the repository's linked local source when the stack
+    names a linked repository (D6), otherwise the configured verified source. The path comes from the server's
+    registry, never from the request. No source, or an unreadable one, gives a refusal."""
+    root: Path | None = None
+    if conn is not None and repository_label:
+        name = linked_source_name(conn, project_id, repository_label)
+        if name:
+            path = linked_path(name, environ)
+            if path is None:
+                raise ConnectionDetailError("repository_label", "the linked source is not in the source registry")
+            root = Path(path)
+    if root is None:
+        root = read_source()
     if root is None:
         raise ConnectionDetailError("source_dir", "no verified Terraform source is configured")
     try:
