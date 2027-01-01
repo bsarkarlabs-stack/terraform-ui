@@ -1477,3 +1477,10 @@ Observed results only.
 
 - Command: disposable `postgres:16-alpine` container (`sbe-aarav-g04-pg`, repo `db/init` scripts, removed afterwards) plus a `Dockerfile.test` image run on that container's network, with `TEST_OWNER_DATABASE_URL` and `TEST_APP_DATABASE_URL` from `.env`. Tests: `tests/db/test_g04_simulated_plan_db.py` and `tests/db/test_gap20_tenant_isolation_pg.py`. Source: clean `git archive` of `2aa2fa8`. Result: `22 passed, 1 warning`, exit 0. Output: `scratchpad/g04db_2aa2fa8.txt`.
 - Not in this entry: the mirror matrix, the Cursor IDE E2E, and the G04 localhost simulate, approve and reject path.
+
+## 2027-01-01, dev 3226e1e to d4ef172 (main developer): benign fixture, commit recovery
+
+- Benign dummy fixture on the dummy repo `dev` branch: `1d9af0c` (root via required_providers, no provider block, no module). Validation of `req-685b63c2` (API, dummy-payments, dev): status `passed`, all phases passed, no findings.
+- Cause of the refused commit: API container `dubious ownership` when cloning the root-owned source mount; audit `request.commit` denied with reason `fixture_repository_unavailable`. Fixed in `3226e1e` (scoped trust, same as a claim).
+- Startup recovery for the stuck `Validated` request: `d4ef172` (`retry_validated_promotions`, called on API start). After the API restart, `req-685b63c2` is `CodeCommitted`, branch `feature/2027-01-01-req-685b63c2-dummy-dev-subnet-check`, base `1d9af0c`. Host: `test_f05_startup_promotion_retry.py` and `test_local_promotion.py` 12 passed.
+- Not in this entry: G04 simulate, approve and reject on localhost (D1 is running it now).
