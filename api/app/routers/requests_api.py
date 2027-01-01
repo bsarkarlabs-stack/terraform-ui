@@ -14,8 +14,11 @@ from sqlalchemy import select
 from app.auth.identity import runtime_engine
 from app.auth.rbac import ProjectContext, require_project, target_allowed, visible_target_ids
 from app.db.schema import code_revisions, requests
+from app.domain.leases import LeaseError
+from app.domain.request_state import TransitionError
 from app.domain.secret_check import contains_secret
 from app.services.inventory import ModifyReferenceError, refuse_hidden_target, visible_active_target_id
+from app.services.request_queue import ScopeError
 from app.services.requests_db import (
     check_account_ids,
     create_request,
@@ -204,6 +207,46 @@ def create(
         response.status_code = 200  # idempotent replay: the same request, not a new one
     detail.pop("history", None)
     return detail
+
+
+class WithdrawIn(BaseModel):
+    reason: str = Field(default="", max_length=500)
+
+
+class WithdrawOut(BaseModel):
+    code: str
+    state: str
+
+
+@router.post("/{code}/withdraw", response_model=WithdrawOut)
+def withdraw(
+    request: Request,
+    code: str,
+    body: WithdrawIn,
+    ctx: ProjectContext = Depends(require_project("create_request")),
+) -> WithdrawOut:
+    """D-043: the creator of a request, or a project admin, withdraws it while it is still eligible.
+
+    The queue closes any open claim in the same write, so the agent's later heartbeat or submit is refused as stale.
+    A request that is not eligible (for example Validated, or already Rejected) is refused with its state named."""
+    with runtime_engine(request).connect() as conn:
+        creator = conn.execute(
+            select(requests.c.created_by_user_id).where(
+                requests.c.code == code, requests.c.project_id == ctx.project_id
+            )
+        ).first()
+    if creator is None:
+        raise HTTPException(status_code=404, detail="Request not found.")
+    if ctx.role != "admin" and creator.created_by_user_id != ctx.identity.user_id:
+        raise HTTPException(status_code=403, detail="Only the request creator or a project admin can withdraw it.")
+    queue = request.app.state.queue
+    try:
+        saved = queue.withdraw(code, str(ctx.project_id))
+    except ScopeError as exc:
+        raise HTTPException(status_code=404, detail="Request not found.") from exc
+    except (TransitionError, LeaseError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return WithdrawOut(code=code, state=saved.state.value)
 
 
 @router.get("/{code}", response_model=RequestDetailOut)

@@ -28,8 +28,10 @@ class TransitionError(ValueError):
 # Master section 10. Independent approval is the only way into Applying, and verification the only way into Completed.
 _ALLOWED: dict[RequestState, frozenset[RequestState]] = {
     RequestState.PENDING: frozenset({RequestState.CLAIMED, RequestState.REJECTED}),
-    RequestState.CLAIMED: frozenset({RequestState.CODE_READY, RequestState.PENDING, RequestState.FAILED}),
-    RequestState.CODE_READY: frozenset({RequestState.VALIDATED, RequestState.NEEDS_CORRECTION}),
+    RequestState.CLAIMED: frozenset(
+        {RequestState.CODE_READY, RequestState.PENDING, RequestState.FAILED, RequestState.REJECTED}
+    ),
+    RequestState.CODE_READY: frozenset({RequestState.VALIDATED, RequestState.NEEDS_CORRECTION, RequestState.REJECTED}),
     RequestState.NEEDS_CORRECTION: frozenset({RequestState.CLAIMED, RequestState.REJECTED}),
     RequestState.VALIDATED: frozenset({RequestState.CODE_COMMITTED}),
     RequestState.CODE_COMMITTED: frozenset({RequestState.PLANNING}),
@@ -44,6 +46,12 @@ _ALLOWED: dict[RequestState, frozenset[RequestState]] = {
 
 # States in which a lease may be taken (a claim). NeedsCorrection is an authorised retry.
 CLAIMABLE: frozenset[RequestState] = frozenset({RequestState.PENDING, RequestState.NEEDS_CORRECTION})
+
+# D-043: states a creator or project admin may withdraw. Withdrawal is a platform write (no agent lease is needed). It
+# closes any open lease, so a late agent write is refused, and it never touches Terraform state or infrastructure.
+WITHDRAWABLE: frozenset[RequestState] = frozenset(
+    {RequestState.PENDING, RequestState.CLAIMED, RequestState.NEEDS_CORRECTION, RequestState.CODE_READY}
+)
 
 
 def can_transition(source: RequestState, target: RequestState) -> bool:

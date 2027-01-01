@@ -6,8 +6,8 @@ from app.domain.request_state import CLAIMABLE, RequestState, can_transition
 
 EDGES = {
     "Pending": {"Claimed", "Rejected"},
-    "Claimed": {"Pending", "Failed", "CodeReady"},
-    "CodeReady": {"NeedsCorrection", "Validated"},
+    "Claimed": {"Pending", "Failed", "CodeReady", "Rejected"},
+    "CodeReady": {"NeedsCorrection", "Validated", "Rejected"},
     "NeedsCorrection": {"Claimed", "Rejected"},
     "Validated": {"CodeCommitted"},
     "CodeCommitted": {"Planning"},

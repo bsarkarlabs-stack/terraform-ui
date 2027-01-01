@@ -34,7 +34,7 @@ from app.config import ConfigError
 from app.domain.agent_source import DEFAULT_SOURCE
 from app.domain.branch_naming import REQUEST_CODE_PATTERN, feature_branch_name
 from app.domain.leases import Lease, LeaseError, acquire, is_active, is_expired_claim, require_active
-from app.domain.request_state import CLAIMABLE, RequestState, transition
+from app.domain.request_state import CLAIMABLE, WITHDRAWABLE, RequestState, TransitionError, transition
 from app.domain.secret_check import contains_secret
 from app.domain.submission_rules import MAX_DIFF_BYTES, diff_too_large, files_outside_stack, stack_parts
 from app.domain.validation_retry import (
@@ -44,6 +44,7 @@ from app.domain.validation_retry import (
     decide_retry,
     retry_after_seconds,
 )
+from app.integrations.git_trust import canonical_trusted_paths, claim_git_config
 from app.services.validation import (
     FAILED,
     GitError,
@@ -55,7 +56,6 @@ from app.services.validation import (
     build_outcome,
     early_findings,
 )
-from app.integrations.git_trust import canonical_trusted_paths, claim_git_config
 from app.services.workspace import WorkspaceError, Workspaces
 from app.store.postgres_requests import PostgresRequestStore
 from app.store.requests import RequestRecord, RequestStore, StoreConflict
@@ -372,6 +372,33 @@ class RequestQueue:
         saved = self._put_as_agent(updated)
         self._discard_workspace(record.id)  # released or failed: the clone is never kept
         return saved
+
+    def withdraw(self, request_id: str, project_id: str) -> RequestRecord:
+        """D-043: withdraw an eligible request. The caller (the REST route) has already checked who may do it.
+
+        The state change and the lease close are one store write: an open claim is closed with it, so the agent's
+        next heartbeat or submit is refused as stale. The clone is removed only after that write. A request that
+        is submitted or in any other state is refused with the state named. No Terraform state or infrastructure is
+        touched: code-authoring states have no apply in progress."""
+        with self._lock:
+            now = self._clock()
+            record = self._store.get(request_id)
+            if record is None or str(record.project_id) != str(project_id):
+                raise ScopeError(NOT_IN_SCOPE)
+            record, _ = self._recover(record, now)
+            if record.state not in WITHDRAWABLE:
+                raise TransitionError(f"A {record.state.value} request cannot be withdrawn.")
+            withdrawn = record.with_changes(
+                state=transition(record.state, RequestState.REJECTED), lease=None, workspace=None
+            )
+            try:
+                saved = self._store.put(withdrawn)
+            except StoreConflict as exc:
+                raise TransitionError(
+                    "The request changed while it was being withdrawn. Reload it and try again."
+                ) from exc
+            self._discard_workspace(record.id)
+            return saved
 
     def sweep_all(self) -> dict[str, int]:
         """Recovery pass (B.6). Runs at startup, then on an interval. Safe to run any number of times.

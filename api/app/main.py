@@ -187,6 +187,7 @@ def create_app(
     # The work folder holds disposable clones and diff files. Only the diff endpoint reads it (C5-4).
     app.state.work_root = cfg.work_dir
     app.state.workspaces = workspaces
+    app.state.queue = queue  # D-043: the withdraw route reaches the same queue the agents use.
     app.include_router(me_api.router)
     app.include_router(owner_config_api.router)
     app.include_router(subnets.router)
