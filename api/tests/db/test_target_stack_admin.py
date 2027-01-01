@@ -120,6 +120,7 @@ def test_gap1_admin_creates_a_target_in_the_project(ctx: _Ctx) -> None:
         "key": "uat-east",
         "label": "UAT East",
         "environment": "uat",
+        "environment_name": "uat-east",
         "region_label": "us-east-1",
         "status": "active",
     }
