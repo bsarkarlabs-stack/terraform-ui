@@ -34,7 +34,7 @@ export async function approvePlanAction(input: {
   }
   const result = await approveRequestPlan(input.slug, input.code, input.planId, input.idempotencyKey);
   if (!result.ok) return { ok: false, message: failureText(result.kind) };
-  return { ok: true, message: "Plan approved. The run status appears on the request once it starts." };
+  return { ok: true, message: "Simulated plan approved. This records the approval only: no run starts and nothing is applied." };
 }
 
 export async function rejectPlanAction(input: {
