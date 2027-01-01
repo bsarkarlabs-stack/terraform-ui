@@ -110,6 +110,7 @@ services:
   # writes the result files. No network, no environment or credentials, no Docker socket. It sees only that folder,
   # never ./work (request clones and diffs). The flags match validator/run.sh.
   validator:
+    image: ${SBE_VALIDATOR_IMAGE:-sbe-validator:local}
     build:
       context: ./validator
     entrypoint: ["/usr/local/bin/sbe-worker"]
@@ -128,9 +129,63 @@ services:
     tmpfs:
       - /work:rw,size=32m,mode=1777
       - /tmp:rw,size=64m,mode=1777
+    environment:
+      # "baked" (transition default) or "mirror": the approved provider-mirror volume, read-only (see validator/check.sh).
+      SBE_PROVIDER_SOURCE: ${SBE_PROVIDER_SOURCE:-baked}
     volumes:
       # Same stable folder as the api (SBE_WORK_HOST_DIR). A validator bound to another folder never sees the jobs.
       - ${SBE_WORK_HOST_DIR:-./work}/_validation:/jobs
+      # Approved provider mirror, written only by provider-mirror-prep. Read-only here.
+      - provider-mirror:/mirror:ro
+
+  # Offline provider mirror preparation (automatic). A one-shot on every `up`, like migrate: it skips what is already
+  # present and valid, so a repeat run needs no network. It downloads only the providers in validator/provider-manifest.txt,
+  # verifies each zip's sha256, and publishes atomically. It is the only service here that reaches the network for providers.
+  # It runs no customer code, has no credentials and no job folder. The validator does not wait for it: it uses the last
+  # good published set, and a missing provider is reported as PROVIDER_NOT_PREPARED.
+  provider-mirror-prep:
+    image: ${SBE_VALIDATOR_IMAGE:-sbe-validator:local}
+    build:
+      context: ./validator
+    entrypoint: ["/usr/local/bin/sbe-prep-mirror"]
+    init: true
+    user: "10001:10001"
+    restart: "no"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 1g
+    pids_limit: 256
+    tmpfs:
+      - /tmp:rw,size=1g,mode=1777
+    networks:
+      - app
+    volumes:
+      - provider-mirror:/mirror
+
+  # Forced rebuild of the mirror (same script with --force). Off by default: `--profile provider-rebuild`.
+  provider-mirror-rebuild:
+    profiles: ["provider-rebuild"]
+    image: ${SBE_VALIDATOR_IMAGE:-sbe-validator:local}
+    build:
+      context: ./validator
+    entrypoint: ["/usr/local/bin/sbe-prep-mirror", "--force"]
+    init: true
+    user: "10001:10001"
+    restart: "no"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 1g
+    pids_limit: 256
+    tmpfs:
+      - /tmp:rw,size=1g,mode=1777
+    networks:
+      - app
+    volumes:
+      - provider-mirror:/mirror
 
   web:
     build:
@@ -191,3 +246,5 @@ networks:
 volumes:
   db-data:
   platform-state:
+  # Approved offline provider mirror (see validator/provider-manifest.txt). Kept across rebuilds and restarts.
+  provider-mirror:

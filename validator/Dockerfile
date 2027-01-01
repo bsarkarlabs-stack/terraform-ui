@@ -25,6 +25,12 @@ COPY --chmod=0555 check.sh /usr/local/bin/sbe-check
 COPY --chmod=0555 worker.sh /usr/local/bin/sbe-worker
 # Globbed so the image can be built once to generate the lock file; sbe-check fails without it.
 COPY --chmod=0555 terraform.lock.hc[l] empty.conf /opt/validator/
+# Approved provider list, and the preparation one-shot that fills the provider-mirror volume (network, no customer
+# input). The volume is mounted at /mirror at run time; /mirror is owned by the validator user so a new volume starts
+# writable for the preparation and read-only for the validator (which mounts it :ro).
+COPY --chmod=0444 provider-manifest.txt /opt/validator/
+COPY --chmod=0555 sbe-prep-mirror.sh /usr/local/bin/sbe-prep-mirror
+RUN mkdir -p /mirror && chown 10001:10001 /mirror
 ENV HOME=/tmp CHECKPOINT_DISABLE=1 TF_IN_AUTOMATION=1 TFLINT_PLUGIN_DIR=/opt/tflint-plugins
 USER 10001:10001
 WORKDIR /work

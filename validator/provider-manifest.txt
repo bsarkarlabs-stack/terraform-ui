@@ -1,0 +1,7 @@
+# Approved Terraform providers for the offline validator (checked in; changes need review).
+# One line per provider package: source version os_arch zip_sha256. Fields are separated by spaces.
+# Checksums are the sha256 of the release zip, taken from HashiCorp's published
+# terraform-provider-<type>_<version>_SHA256SUMS for that release. `sbe-prep-mirror` refuses any zip that differs.
+# Only providers with verified checksums are listed. Other clouds are added the same way, with their own SHA256SUMS.
+hashicorp/aws 5.100.0 linux_amd64 1589a2266af699cbd5d80737a0fe02e54ec9cf2ca54e7e00ac51c7359056f274
+hashicorp/aws 5.100.0 linux_arm64 6330766f1d85f01ae6ea90d1b214b8b74cc8c1badc4696b165b36ddd4cc15f7b

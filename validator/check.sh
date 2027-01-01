@@ -1,10 +1,15 @@
 #!/bin/sh
 # Offline check of one HCL directory mounted read-only at /src. Nothing is ever skipped.
-# Exit: 0 pass, 1 findings, 3 tool/mirror/lock missing or wrong, 4 unsafe sandbox, 5 source rejected.
+# Exit: 0 pass, 1 findings, 3 infrastructure (tool, mirror, lock or dependency missing or wrong, unavailable remote
+# module, or a provider/version not on the approved list), 4 unsafe sandbox, 5 source rejected.
 set -u
 die() { code=$1; shift; echo "RESULT: FAIL($code) $*"; exit "$code"; }
 
 SRC=${SBE_SRC:-/src}
+# Provider source. "baked" (default, transition): the AWS copy in the image, used with -plugin-dir.
+# "mirror": the approved provider-mirror volume at /mirror, written by sbe-prep-mirror; no network fallback.
+PROVIDER_SOURCE=${SBE_PROVIDER_SOURCE:-baked}
+VOL=/mirror
 MIRROR=/opt/mirror
 LOCK=/opt/validator/terraform.lock.hcl
 PROVIDER="$MIRROR/registry.terraform.io/hashicorp/aws/5.100.0/linux_amd64/terraform-provider-aws_v5.100.0_x5"
@@ -56,10 +61,39 @@ pids=max
 for tool in terraform tflint trivy timeout; do
   command -v "$tool" >/dev/null 2>&1 || die 3 "missing tool: $tool"
 done
-[ -x "$PROVIDER" ] || die 3 "missing mirror entry: hashicorp/aws 5.100.0 linux_amd64"
 [ -x "$RULESET" ] || die 3 "missing tflint AWS ruleset"
 [ -s "$LOCK" ] || die 3 "missing lock file"
 [ -f /opt/validator/empty.conf ] || die 3 "missing tflint config"
+case "$(uname -m)" in
+  x86_64) ARCH=linux_amd64 ;;
+  aarch64) ARCH=linux_arm64 ;;
+  *) die 3 "unsupported validator architecture $(uname -m)" ;;
+esac
+# The platform's approved pins: one "<source> <version>" per provider block of the lock file.
+LOCKED=$(awk -F'"' '/^provider "registry.terraform.io\//{src=$2; sub(/^registry.terraform.io\//, "", src)} /^[[:space:]]*version[[:space:]]*=/{print src, $2}' "$LOCK")
+[ -n "$LOCKED" ] || die 3 "lock file pins no provider"
+case "$PROVIDER_SOURCE" in
+  baked)
+    [ -x "$PROVIDER" ] || die 3 "missing mirror entry: hashicorp/aws 5.100.0 linux_amd64" ;;
+  mirror)
+    MANIFEST="$VOL/approved-manifest.txt"
+    [ -s "$MANIFEST" ] || die 3 "PROVIDER_NOT_PREPARED: the approved provider mirror is not prepared yet; it is prepared automatically on compose up"
+    printf '%s\n' "$LOCKED" > /tmp/sbe-locked
+    while read -r src ver; do
+      ns=${src%/*}; typ=${src#*/}
+      entry=$(awk -v s="$src" -v v="$ver" -v a="$ARCH" '$0 !~ /^[[:space:]]*#/ && $1==s && $2==v && $3==a {print $4}' "$MANIFEST")
+      if [ -z "$entry" ]; then
+        awk -v s="$src" '$0 !~ /^[[:space:]]*#/ && $1==s {f=1} END {exit !f}' "$MANIFEST" \
+          && die 3 "PROVIDER_VERSION_NOT_APPROVED: $src $ver $ARCH is not an approved version"
+        die 3 "PROVIDER_NOT_APPROVED: $src is not in the approved provider manifest"
+      fi
+      zip="$VOL/registry.terraform.io/$ns/$typ/terraform-provider-${typ}_${ver}_${ARCH}.zip"
+      [ -f "$zip" ] || die 3 "PROVIDER_NOT_PREPARED: dependency missing: $src $ver $ARCH is not prepared; it is prepared automatically on compose up"
+      [ "$(sha256sum "$zip" | cut -d' ' -f1)" = "$entry" ] \
+        || die 3 "PROVIDER_CHECKSUM_MISMATCH: $src $ver $ARCH does not match its approved sha256; the mirror is not used"
+    done < /tmp/sbe-locked ;;
+  *) die 3 "unknown SBE_PROVIDER_SOURCE: $PROVIDER_SOURCE" ;;
+esac
 
 # 2. Sandbox assertions
 [ "$(id -u)" != 0 ] || die 4 "running as root"
@@ -81,7 +115,16 @@ mkdir -p /work/src || die 4 "/work is not writable"
 cp "$SRC"/*.tf /work/src/ 2>/dev/null || die 5 "no *.tf files"
 cd /work/src || die 4 "cannot enter workspace"
 deny() { if grep -Eiq -- "$1" ./*.tf; then die 5 "$2"; fi; }
+# A module with a remote or private source is an unavailable dependency, not a rejected source: it is never fetched.
+remote=$(awk '/^[[:space:]]*module[[:space:]]/{m=1} /^}/{m=0} m && /^[[:space:]]*source[[:space:]]*=/{print}' ./*.tf \
+  | grep -Ecv '"\.\.?/' || true)
+[ "${remote:-0}" -eq 0 ] || die 3 "MODULE_REMOTE_UNAVAILABLE: a module with a remote or private source cannot be fetched offline; modules are report-only in this build"
 deny '^[[:space:]]*module([[:space:]]|"|$)' "module block (no modules are approved)"
+# Every provider the configuration names must be on the locked, approved list. Nothing is fetched to resolve it.
+for s in $(grep -hoE 'source[[:space:]]*=[[:space:]]*"[^"]+"' ./*.tf | sed 's/.*"\([^"]*\)"$/\1/' | sort -u); do
+  printf '%s\n' "$LOCKED" | awk -v s="$s" '$1==s {f=1} END {exit !f}' \
+    || die 3 "PROVIDER_NOT_APPROVED: provider $s is not on the approved provider list"
+done
 deny '(^|[[:space:]{])provisioner([[:space:]]|"|$)' "provisioner block"
 deny '(^|[[:space:]])data[[:space:]]+"(external|http)"' "external/http data source"
 deny '(trivy|tfsec):ignore|tflint-ignore' "inline scanner suppression"
@@ -111,9 +154,22 @@ run trivy trivy config --quiet --cache-dir /tmp/trivy --config /opt/validator/em
   --ignorefile /opt/validator/empty.conf --skip-check-update --skip-version-check --disable-telemetry \
   --exit-code 1 .
 cp "$LOCK" .terraform.lock.hcl && chmod 600 .terraform.lock.hcl
-if run init terraform init -backend=false -input=false -no-color -lockfile=readonly -plugin-dir="$MIRROR"; then
+if [ "$PROVIDER_SOURCE" = mirror ]; then
+  # Filesystem mirror only; the direct (network) installer is excluded, so init cannot fetch anything.
+  cfg=/tmp/sbe-terraformrc
+  printf 'provider_installation {\n  filesystem_mirror {\n    path    = "%s"\n    include = ["registry.terraform.io/*/*"]\n  }\n  direct {\n    exclude = ["registry.terraform.io/*/*"]\n  }\n}\n' "$VOL" > "$cfg"
+  export TF_CLI_CONFIG_FILE="$cfg"
+  INIT_SOURCE=
+else
+  INIT_SOURCE="-plugin-dir=$MIRROR"
+fi
+if run init terraform init -backend=false -input=false -no-color -lockfile=readonly $INIT_SOURCE; then
   run validate terraform validate -no-color
 else
+  # A constraint in the configuration that the approved pinned version does not satisfy is a policy status.
+  if grep -Eq 'Incompatible provider version|no available releases match' /tmp/out; then
+    die 3 "PROVIDER_VERSION_NOT_APPROVED: the configuration's version constraint is not satisfied by the approved pinned version"
+  fi
   # All five phases are always reported; a phase that did not run is a failure.
   echo "== validate: exit 1"
   echo "validate did not run because init failed"
