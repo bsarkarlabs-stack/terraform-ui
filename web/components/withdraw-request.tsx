@@ -30,7 +30,11 @@ export function WithdrawRequest({ slug, code }: { slug: string; code: string }) 
   }
 
   if (done) {
-    return <p role="status">{message}</p>;
+    return (
+      <p role="status" data-testid="withdraw-result">
+        {message}
+      </p>
+    );
   }
 
   if (!confirming) {
