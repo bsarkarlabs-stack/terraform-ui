@@ -59,6 +59,10 @@ def simulated_work(job_id: str) -> str:
     return "simulated background run (no external work)"
 
 
+# The execution mode a request's own queued job gets when it is created (requests_db.py). See queue_background_job.
+MANUAL_MODE = "manual_ide"
+
+
 def _latest_job(conn: Any, project_id: uuid.UUID, request_id: uuid.UUID) -> Any:
     return conn.execute(
         select(jobs.c.id, jobs.c.status, jobs.c.finished_at, jobs.c.created_at)
@@ -83,12 +87,28 @@ def queue_background_job(engine: Engine, project_id: uuid.UUID, request_id: uuid
         if state != "Pending":
             raise ValueError("only a Pending request can be queued for background execution")
         open_job = conn.execute(
-            select(jobs.c.id).where(
+            select(jobs.c.id, jobs.c.status, jobs.c.execution_mode).where(
                 jobs.c.request_id == request_id,
                 jobs.c.status.in_(("queued", "running")),
             )
         ).first()
         if open_job is not None:
+            # A request gets a queued manual_ide job when it is created. That job is converted to the background mode
+            # (one open job per request, kept by the unique index). A running job, or a job already in background mode,
+            # is refused. Nothing is inserted for it.
+            if open_job.status == "queued" and open_job.execution_mode == MANUAL_MODE:
+                converted = conn.execute(
+                    update(jobs)
+                    .where(
+                        jobs.c.id == open_job.id,
+                        jobs.c.status == "queued",
+                        jobs.c.execution_mode == MANUAL_MODE,
+                    )
+                    .values(execution_mode=BACKGROUND_MODE)
+                    .returning(jobs.c.id)
+                ).first()
+                if converted is not None:
+                    return converted.id
             raise ValueError("this request already has an open job")
         return conn.execute(
             insert(jobs)

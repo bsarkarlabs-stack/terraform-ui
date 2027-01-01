@@ -8,7 +8,7 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, select, update
 
 from app.auth.identity import Identity
 from app.db.schema import job_attempts, jobs, requests
@@ -195,3 +195,34 @@ def test_t_j01_db_08_a_restart_mid_run_fails_the_job_and_never_repeats_the_work(
     assert _job_status(app_engine, request_id) == ("failed", True)
     assert _attempts(app_engine, request_id) == [(1, "failed", "restart")]
     assert recover_interrupted(app_engine, utc_now()) == 0
+
+
+def test_t_j01_db_09_the_queued_manual_job_is_converted_and_no_second_job_is_added(app_engine: Engine) -> None:
+    """Every request is created with one queued manual_ide job. A background run converts that job (same id, background
+    mode) instead of adding a second open job, which the unique index would refuse anyway."""
+    project, request_id = _request(app_engine)
+    with app_engine.connect() as conn:
+        manual = conn.execute(select(jobs.c.id, jobs.c.execution_mode).where(jobs.c.request_id == request_id)).one()
+    assert manual.execution_mode == "manual_ide"
+
+    converted_id = queue_background_job(app_engine, project["id"], request_id)
+
+    assert converted_id == manual.id
+    with app_engine.connect() as conn:
+        rows = conn.execute(
+            select(jobs.c.id, jobs.c.execution_mode, jobs.c.status).where(jobs.c.request_id == request_id)
+        ).all()
+    assert [(row.id, row.execution_mode, row.status) for row in rows] == [(manual.id, "background_agent", "queued")]
+
+
+def test_t_j01_db_10_a_running_manual_job_is_refused_and_left_unchanged(app_engine: Engine) -> None:
+    project, request_id = _request(app_engine)
+    with app_engine.begin() as conn:
+        conn.execute(update(jobs).where(jobs.c.request_id == request_id).values(status="running"))
+
+    with pytest.raises(ValueError, match="already has an open job"):
+        queue_background_job(app_engine, project["id"], request_id)
+
+    with app_engine.connect() as conn:
+        row = conn.execute(select(jobs.c.execution_mode, jobs.c.status).where(jobs.c.request_id == request_id)).one()
+    assert (row.execution_mode, row.status) == ("manual_ide", "running")
