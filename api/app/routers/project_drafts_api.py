@@ -405,33 +405,34 @@ def create(
                 detail={"permission": "create_project", "via": "wizard", "draft_id": str(draft_id)},
             )
         raise HTTPException(status_code=403, detail="not allowed for your role")
-    with engine.connect() as conn:
-        row = _owned(conn, draft_id, identity)
-    if row.status == "created":
-        raise HTTPException(status_code=409, detail=DRAFT_CREATED_DETAIL)
-    payload = row.payload or {}
-    issues = blocking_issues(payload)
-    if issues:
-        raise HTTPException(
-            status_code=422,
-            detail={"ready": False, "issues": [issue.as_dict() for issue in issues]},
-        )
-    project = payload.get("project") or {}
-    body = check_project_create(
-        {
-            "slug": str(project.get("slug", "")).strip(),
-            "name": str(project.get("name", "")).strip(),
-            "description": str(project.get("description", "")).strip(),
-        }
-    )
     try:
         with engine.begin() as conn:
-            # Locking the draft row makes two concurrent creates queue: the second sees "created" and gets the 409.
+            # The draft row is locked before its payload is read. A save that committed first is therefore the payload
+            # this create uses, and a concurrent create queues here and then sees "created" and gets the 409.
             locked = conn.execute(
-                select(project_drafts.c.status).where(project_drafts.c.id == draft_id).with_for_update()
+                select(project_drafts.c.status, project_drafts.c.payload)
+                .where(project_drafts.c.id == draft_id, project_drafts.c.owner_user_id == identity.user_id)
+                .with_for_update()
             ).first()
-            if locked is None or locked.status == "created":
+            if locked is None:
+                raise HTTPException(status_code=404, detail="Not found")
+            if locked.status == "created":
                 raise HTTPException(status_code=409, detail=DRAFT_CREATED_DETAIL)
+            payload = locked.payload or {}
+            issues = blocking_issues(payload)
+            if issues:
+                raise HTTPException(
+                    status_code=422,
+                    detail={"ready": False, "issues": [issue.as_dict() for issue in issues]},
+                )
+            project = payload.get("project") or {}
+            body = check_project_create(
+                {
+                    "slug": str(project.get("slug", "")).strip(),
+                    "name": str(project.get("name", "")).strip(),
+                    "description": str(project.get("description", "")).strip(),
+                }
+            )
             project_id = insert_project(conn, identity, body)
             repository, warning = _record_repository(conn, project_id, identity, payload)
             conn.execute(

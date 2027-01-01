@@ -52,29 +52,34 @@ def _payload(**overrides: Any) -> dict[str, Any]:
 
 
 class _Result:
-    def __init__(self, status: str | None) -> None:
-        self._status = status
+    def __init__(self, row: SimpleNamespace | None) -> None:
+        self._row = row
 
     def first(self) -> SimpleNamespace | None:
-        return None if self._status is None else SimpleNamespace(status=self._status)
+        return self._row
 
 
 class _Conn:
-    def __init__(self, draft_status: str | None) -> None:
+    """Answers the locked draft select with the draft's status and the payload as it is at that moment."""
+
+    def __init__(self, draft_status: str | None, payload_source: Any) -> None:
         self.draft_status = draft_status
+        self.payload_source = payload_source
         self.statements: list[str] = []
 
     def execute(self, statement: Any) -> _Result:
         text = " ".join(str(statement).split())
         self.statements.append(text)
-        return _Result(self.draft_status if "FOR UPDATE" in text else None)
+        if "FOR UPDATE" in text:
+            return _Result(SimpleNamespace(status=self.draft_status, payload=self.payload_source()))
+        return _Result(None)
 
 
 class _FakeEngine:
     """begin() is a write transaction that records commit or rollback; connect() is a read that records nothing."""
 
-    def __init__(self, draft_status: str | None = "draft") -> None:
-        self.conn = _Conn(draft_status)
+    def __init__(self, draft_status: str | None = "draft", payload_source: Any = dict) -> None:
+        self.conn = _Conn(draft_status, payload_source)
         self.outcomes: list[str] = []
 
     @property
@@ -114,13 +119,9 @@ def admin() -> Identity:
 @pytest.fixture
 def wiring(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Puts a fake engine and a fixed draft behind the route. Each test changes what it needs."""
-    state: dict[str, Any] = {"engine": _FakeEngine(), "payload": _payload(), "inserted": [], "recorded": []}
+    state: dict[str, Any] = {"payload": _payload(), "inserted": [], "recorded": []}
+    state["engine"] = _FakeEngine(payload_source=lambda: state["payload"])
     monkeypatch.setattr(api, "runtime_engine", lambda request: state["engine"])
-    monkeypatch.setattr(
-        api,
-        "_owned",
-        lambda conn, draft_id, identity: SimpleNamespace(status="draft", payload=state["payload"]),
-    )
 
     def _insert(conn: Any, identity: Identity, body: Any) -> uuid.UUID:
         project_id = uuid.uuid4()
@@ -147,6 +148,16 @@ def test_success_commits_once_with_the_draft_marked_created(wiring: dict[str, An
     assert result["slug"] == "payments-uat"
     assert result["repository"] == {"status": "recorded"}
     assert result["warning"] is None
+
+
+def test_the_draft_is_locked_and_its_payload_is_read_before_any_write(wiring: dict[str, Any], admin: Identity) -> None:
+    _create(admin)
+    statements = wiring["engine"].conn.statements
+    # The first statement of the transaction is the locked read of status and payload, so no write runs before it,
+    # and the draft is marked created last.
+    assert "FOR UPDATE" in statements[0]
+    assert "payload" in statements[0]
+    assert statements[-1].startswith("UPDATE project_drafts")
 
 
 def test_a_failing_repository_step_rolls_back_the_whole_create(
