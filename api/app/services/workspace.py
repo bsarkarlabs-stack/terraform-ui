@@ -162,6 +162,24 @@ class Workspaces:
         return self._root / _check_id(request_id)
 
     def create(self, request_id: str, feature_branch: str | None = None) -> str:
+        """Clone or worktree the source for one claim. The source is trusted for these git calls only."""
+        token = _GIT_EXTRA.set(self._source_trust(request_id))
+        try:
+            return self._create(request_id, feature_branch)
+        finally:
+            _GIT_EXTRA.reset(token)
+
+    def _source_trust(self, request_id: str) -> tuple[str, ...]:
+        """`-c safe.directory=<source>` for this claim's source, so a mounted repository owned by another user works."""
+        try:
+            bound = self._resolver(request_id) if self._resolver is not None else None
+            configured = str(bound.source) if bound is not None else self._source
+            source = local_source_path(configured) if configured and not configured.startswith("-") else None
+        except (ConnectionDetailError, WorkspaceError):
+            return ()
+        return () if source is None else ("-c", f"safe.directory={source}")
+
+    def _create(self, request_id: str, feature_branch: str | None = None) -> str:
         """Clone the source into a fresh folder and, when given, check out the request's feature branch there.
 
         The base branch and commit are read before the checkout and recorded in the binding; the feature branch is

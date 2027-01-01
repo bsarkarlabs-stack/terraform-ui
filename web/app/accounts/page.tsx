@@ -7,6 +7,7 @@ import { listConnections } from "@/lib/api/connections";
 import { listSourceNames } from "@/lib/api/references";
 import { LinkSourceForm } from "@/components/accounts/LinkSourceForm";
 import { featureEnabled } from "@/lib/features";
+import { getAwsProfileStatus, PROFILE_STATE_TEXT } from "@/lib/api/aws-profile";
 import { resolveProject } from "@/lib/project-session";
 import { ConnectionTests } from "./ConnectionTests";
 
@@ -38,6 +39,11 @@ async function AccountsContent({ searchParams }: { searchParams: SearchParams })
   const testsOn = await featureEnabled("connection_tests");
   const savedConnections = testsOn ? await listConnections(slug) : null;
   const sourceNames = canManage ? await listSourceNames(slug) : null;
+  const profilesOn = await featureEnabled("aws_profile_status");
+  const profileStatus = profilesOn ? await getAwsProfileStatus(slug) : null;
+  const profileByLabel = new Map(
+    profileStatus && profileStatus.ok ? profileStatus.data.accounts.map((a) => [a.label, a.profile_state]) : [],
+  );
 
   return (
     <>
@@ -60,6 +66,7 @@ async function AccountsContent({ searchParams }: { searchParams: SearchParams })
                 <th>Environment</th>
                 <th>Connection</th>
                 <th>Status</th>
+                {profilesOn ? <th>Local AWS profile</th> : null}
               </tr>
             </thead>
             <tbody>
@@ -69,12 +76,22 @@ async function AccountsContent({ searchParams }: { searchParams: SearchParams })
                   <td>{a.environment}</td>
                   <td>{a.connection_status}</td>
                   <td>{a.status}</td>
+                  {profilesOn ? (
+                    <td>{profileByLabel.get(a.label) ? PROFILE_STATE_TEXT[profileByLabel.get(a.label)!] : "Unknown"}</td>
+                  ) : null}
                 </tr>
               ))}
             </tbody>
           </table>
         </TableWrap>
       )}
+      {profilesOn ? (
+        <p>
+          Profile mapping: set SBE_AWS_PROFILES_HOST_FILE in the local .env to a JSON file outside the repository, with{" "}
+          <code>{'{"profiles": {"<read role reference>": {"profile": "<local AWS CLI profile name>"}}}'}</code>. The
+          platform stores the reference only. Credentials stay in your AWS CLI configuration on this machine.
+        </p>
+      ) : null}
       {canManage && (
         <section aria-labelledby="add-account">
           <h2 id="add-account">Add an AWS account reference</h2>

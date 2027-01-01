@@ -20,7 +20,8 @@ export type FeatureName =
   | "onboarding_edit"
   | "onboarding_connections"
   | "project_wizard"
-  | "workspace_mode";
+  | "workspace_mode"
+  | "aws_profile_status";
 
 export async function featureEnabled(name: FeatureName): Promise<boolean> {
   const result = await apiGet<Partial<Record<FeatureName, boolean>>>("/api/v1/features");

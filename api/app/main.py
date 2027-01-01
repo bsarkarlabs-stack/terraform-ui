@@ -20,6 +20,7 @@ from app.mcp_server import build_mcp, mcp_lifespan, mount_mcp
 from app.routers import (
     agent_enrollments_api,
     agents_api,
+    aws_profile_api,
     background_runs_api,
     catalog,
     events_api,
@@ -197,6 +198,7 @@ def create_app(
     app.include_router(mcp_access_api.router)
     app.include_router(source_stacks_api.router)
     app.include_router(source_registry_api.router)
+    app.include_router(aws_profile_api.router)
     app.include_router(project_drafts_api.router)
     app.include_router(features_api.router)
     app.include_router(project_activation_api.router)

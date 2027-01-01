@@ -46,6 +46,7 @@ FEATURES: dict[str, Feature] = {
     "onboarding_connections": Feature("K01", "Onboarding connection references panel"),
     "project_wizard": Feature("K00", "Create Project wizard (saved drafts, validation, create)"),
     "workspace_mode": Feature("D6", "Per-project workspace mode: git worktree of the linked source"),
+    "aws_profile_status": Feature("C3", "AWS profile mapping status on the Accounts page (local file only)"),
 }
 
 

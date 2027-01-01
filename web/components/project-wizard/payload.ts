@@ -52,6 +52,7 @@ export function normalisePayload(payload: DraftPayload): DraftPayload {
       repository_url: payload.git?.repository_url ?? "",
       default_branch: payload.git?.default_branch ?? "",
       branches: payload.git?.branches ?? [],
+      source_name: payload.git?.source_name ?? "",
     },
     cloud: { account_label: payload.cloud?.account_label ?? "", region: payload.cloud?.region ?? "" },
     environments: payload.environments ?? [],

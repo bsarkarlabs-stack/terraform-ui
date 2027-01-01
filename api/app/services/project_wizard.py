@@ -176,6 +176,11 @@ def _repo_issues(provider: str, url: str) -> list[Issue]:
     return []
 
 
+# A source name is a registry key, the same rule as the registry file and the database check: lowercase letters,
+# digits and dash. The path never comes from the form.
+SOURCE_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
+
+
 def validate_git(payload: dict[str, Any]) -> list[Issue]:
     """Step 2: provider, repository URL, default branch and the branches the project tracks. No network call."""
     git = payload.get("git") if isinstance(payload.get("git"), dict) else {}
@@ -189,6 +194,9 @@ def validate_git(payload: dict[str, Any]) -> list[Issue]:
     branch = _text(git.get("default_branch"))
     if BRANCH_RE.fullmatch(branch) is None:
         issues.append(Issue("git.default_branch", "Enter a branch name such as main."))
+    source_name = _text(git.get("source_name"))
+    if source_name and SOURCE_NAME_RE.fullmatch(source_name) is None:
+        issues.append(Issue("git.source_name", "Choose a local source from the list."))
     branches = git.get("branches") or []
     if not isinstance(branches, list) or len(branches) > MAX_BRANCHES:
         issues.append(Issue("git.branches", f"Use a list of up to {MAX_BRANCHES} branches."))

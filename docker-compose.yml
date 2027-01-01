@@ -84,9 +84,18 @@ services:
       SBE_MCP_PROJECTS: ${SBE_MCP_PROJECTS:-}
       SBE_WORK_DIR: /var/lib/sbe/work
       SBE_SOURCE_REPO: /srv/source
+      # AWS CLI profile mapping (reference -> local profile name). Names only, never keys. Empty by default.
+      SBE_AWS_PROFILES_FILE: /run/sbe/aws-profiles.json
+      # Named local sources (D6). Paths here are container paths; the folder is mounted below, read only.
+      SBE_SOURCE_REGISTRY_FILE: /run/sbe/sources.json
     volumes:
       # Disposable clones appear in ./work/<request-id> on the laptop, so Cursor can open them.
       - ./work:/var/lib/sbe/work
+      # Your AWS profile mapping file (names only), read-only. Set SBE_AWS_PROFILES_HOST_FILE in .env; default is empty.
+      - ${SBE_AWS_PROFILES_HOST_FILE:-./scripts/aws-profiles.empty.json}:/run/sbe/aws-profiles.json:ro
+      # The source registry file (names to container paths), and the folder that holds those repositories. Read only.
+      - ${SBE_SOURCE_REGISTRY_HOST_FILE:-./scripts/sources.empty.json}:/run/sbe/sources.json:ro
+      - ${SBE_LINKED_SOURCES_HOST_DIR:-./scripts/empty-linked}:/srv/linked:ro
       # Local MOCK Terraform source, read-only. Built by scripts/make-mock-source.sh.
       - ./.mock-source:/srv/source:ro
       # Platform state (workspace bindings) kept across api container recreates. The image creates this folder owned by

@@ -99,3 +99,18 @@ def resolver_from_environment(environ: Mapping[str, str]) -> RoleResolver:
     if not profiles:
         return NotConfiguredRoleResolver()
     return ProfileRoleResolver(profiles)
+
+
+# Local status only. Nothing here reads credentials or calls AWS: "mapped" means the operator's mapping file names a
+# profile for the reference. Whether that profile works is checked only when a real AWS connection is approved.
+PROFILE_STATES: Final = ("no_reference", "not_mapped", "file_unreadable", "mapped")
+
+
+def profile_state(read_role_ref: str | None, environ: Mapping[str, str]) -> str:
+    if not read_role_ref:
+        return "no_reference"
+    try:
+        profiles = load_profiles(environ)
+    except ProfilesFileError:
+        return "file_unreadable"
+    return "mapped" if read_role_ref in profiles else "not_mapped"

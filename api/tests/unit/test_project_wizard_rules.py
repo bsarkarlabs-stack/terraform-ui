@@ -199,3 +199,15 @@ def test_ordinary_saved_text_is_not_refused() -> None:
     payload["team"] = {"admins": ["platform-lead", "ledger-owner"]}
     assert wiz.refused_text_path(payload) is None
     assert wiz.refused_text_path({}) is None
+
+
+def test_source_name_must_be_a_registry_key_not_a_path() -> None:
+    """The wizard stores a registry name only. Anything path-like is refused, so no path ever reaches the draft."""
+    from app.services.project_wizard import validate_git
+
+    base = {"git": {"provider": "github", "repository_url": "https://github.com/acme/infra", "default_branch": "main"}}
+    assert validate_git(base) == []
+    assert validate_git({"git": {**base["git"], "source_name": "dummy-tf"}}) == []
+    for bad in ("/srv/linked/dummy-tf", "../etc", "C:\\repos", "a b", "-x", "Dummy_TF", "x" * 64):
+        issues = validate_git({"git": {**base["git"], "source_name": bad}})
+        assert [issue.field for issue in issues] == ["git.source_name"], bad

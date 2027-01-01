@@ -11,6 +11,7 @@ import {
 } from "@/app/projects/wizard/actions";
 import type { Draft, DraftPayload, DraftValidation, WizardMeta } from "@/lib/api/project-drafts";
 import { normalisePayload, parseList, withCustomTags, withSection, withTag } from "./payload";
+import { SourceOverview, SourcePicker, useSourceNames } from "./SourceOverview";
 
 type Props = {
   draft: Draft | null;
@@ -329,6 +330,7 @@ function StepProjectInfo({
 
 function StepGit({ payload, meta, onChange }: { payload: DraftPayload; meta: WizardMeta; onChange: (next: DraftPayload) => void }) {
   const git = payload.git ?? {};
+  const names = useSourceNames();
   return (
     <>
       <Field label="Git provider">
@@ -359,6 +361,19 @@ function StepGit({ payload, meta, onChange }: { payload: DraftPayload; meta: Wiz
           onChange={(e) => onChange(withSection(payload, "git", { branches: parseList(e.target.value) }))}
         />
       </Field>
+      <SourcePicker
+        names={names}
+        value={git.source_name ?? ""}
+        onChange={(name) => onChange(withSection(payload, "git", { source_name: name }))}
+      />
+      {git.source_name ? (
+        <SourceOverview
+          sourceName={git.source_name}
+          branch={git.default_branch || null}
+          mode="git"
+          onBranch={(branch) => onChange(withSection(payload, "git", { default_branch: branch }))}
+        />
+      ) : null}
     </>
   );
 }
@@ -386,8 +401,19 @@ function StepCloud({ payload, onChange }: { payload: DraftPayload; onChange: (ne
 
 function StepTerraform({ payload, onChange }: { payload: DraftPayload; onChange: (next: DraftPayload) => void }) {
   const tf = payload.terraform ?? {};
+  const git = payload.git ?? {};
   return (
     <>
+      {git.source_name ? (
+        <SourceOverview
+          sourceName={git.source_name}
+          branch={git.default_branch || null}
+          mode="stacks"
+          onStack={(folder) => onChange(withSection(payload, "terraform", { directory: folder }))}
+        />
+      ) : (
+        <p className="hint">Choose a local source on the Git step to list the Terraform stacks on its branches.</p>
+      )}
       <Field
         label="Terraform folder (Optional)"
         hint="A folder inside the repository, such as envs/network. Leave it empty or enter . for the root. Cursor writes the Terraform; the platform only reads it."

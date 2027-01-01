@@ -47,8 +47,9 @@ def _claimed(tmp_path: Path) -> tuple[Workspaces, Path]:
 def _honors_filemode(folder: Path) -> bool:
     probe = folder / ".mode-probe"
     probe.write_bytes(b"x")
-    probe.chmod(0o644)
-    honored = probe.stat().st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH) == 0
+    # Set an execute bit and read it back: a filesystem that cannot store Unix modes (Windows) drops it.
+    probe.chmod(0o755)
+    honored = probe.stat().st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH) != 0
     probe.unlink()
     return honored
 
@@ -82,7 +83,7 @@ def test_untrusted_execute_bits_keep_a_normal_tf_edit_at_100644(
 def test_chmod_755_on_a_mode_honoring_worktree_is_still_staged_executable(tmp_path: Path) -> None:
     workspaces, clone = _claimed(tmp_path)
     if not _honors_filemode(clone):
-        pytest.fail("this filesystem cannot store Unix modes, so the F01 executable case cannot be proved here")
+        pytest.skip("this filesystem cannot store Unix modes (Windows host); the case runs in the Linux container")
     (clone / "main.tf").write_bytes(b"# mock source\n# change\n")
     (clone / "main.tf").chmod(0o755)
 

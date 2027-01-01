@@ -29,6 +29,7 @@ export type DraftPayload = {
     repository_url?: string;
     default_branch?: string;
     branches?: string[];
+    source_name?: string;
   };
   cloud?: { account_label?: string; region?: string };
   environments?: string[];

@@ -8,18 +8,23 @@ must pass first. The project row is written by the existing create route, so its
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from datetime import datetime
 from typing import Any
+from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 
 from app.auth.identity import Identity, current_identity, runtime_engine
-from app.db.schema import project_drafts, projects
+from app.db.schema import project_drafts, projects, repository_connections
+from app.discovery.config import ConnectionDetailError, check_default_branch, check_repo_ref
+from app.discovery.source_registry import RegistryError, load_registry
 from app.feature_flags import require_feature
 from app.routers.project_admin_api import _refuse_account_ids, create_project
+from app.services.audit import record
 from app.services.project_wizard import (
     FIXED_VALUES,
     PROVIDER_HOSTS,
@@ -33,6 +38,8 @@ from app.services.project_wizard import (
     refused_text_path,
     validate_draft,
 )
+from app.services.source_overview import OverviewError, overview
+from app.services.workspace import WorkspaceError
 
 router = APIRouter(
     prefix="/api/v1/project-drafts",
@@ -168,6 +175,42 @@ def wizard_meta(identity: Identity = Depends(current_identity)) -> dict[str, Any
     }
 
 
+@router.get("/source-names", response_model=dict[str, Any], dependencies=[Depends(require_feature("project_wizard"))])
+def wizard_source_names(identity: Identity = Depends(current_identity)) -> dict[str, Any]:
+    """Names of the local sources this installation offers the wizard. Never a path."""
+    try:
+        names = sorted(load_registry(os.environ))
+    except RegistryError:
+        names = []
+    return {"names": names}
+
+
+@router.get(
+    "/source-overview",
+    response_model=dict[str, Any],
+    dependencies=[Depends(require_feature("project_wizard"))],
+)
+def wizard_source_overview(
+    source_name: str = Query(min_length=1, max_length=63),
+    branch: str | None = Query(default=None, max_length=128),
+    identity: Identity = Depends(current_identity),
+) -> dict[str, Any]:
+    """Read-only: branches, recent commits, the last change, and the stacks and modules on one branch."""
+    try:
+        linked = load_registry(os.environ)
+    except RegistryError as exc:
+        raise HTTPException(status_code=400, detail="source registry is not available") from exc
+    root = linked.get(source_name)
+    if root is None:
+        raise HTTPException(status_code=404, detail="unknown source name")
+    try:
+        return overview(root, branch)
+    except OverviewError as exc:
+        raise HTTPException(status_code=400, detail=exc.reason) from exc
+    except WorkspaceError as exc:
+        raise HTTPException(status_code=502, detail="the source could not be read") from exc
+
+
 @router.get("", response_model=list[DraftSummaryOut])
 def list_drafts(request: Request, identity: Identity = Depends(current_identity)) -> list[DraftSummaryOut]:
     with runtime_engine(request).connect() as conn:
@@ -259,6 +302,71 @@ def validate(
 
 
 @router.post("/{draft_id}/create", response_model=dict[str, Any], status_code=201)
+def _repo_ref_from_url(url: str) -> str | None:
+    """owner/name from an https repository URL, or None when the URL does not name one."""
+    segments = [segment for segment in urlsplit(url).path.split("/") if segment]
+    if len(segments) < 2:
+        return None
+    name = segments[1][:-4] if segments[1].endswith(".git") else segments[1]
+    ref = f"{segments[0]}/{name}"
+    try:
+        check_repo_ref(ref)
+    except ConnectionDetailError:
+        return None
+    return ref
+
+
+def _record_repository(request: Request, project_slug: str, identity: Identity, payload: dict[str, Any]) -> str:
+    """Step 2 on create: the project's repository connection, with its local source link when one was chosen.
+    GitHub only, because the database accepts no other provider yet. Returns a short note for the caller."""
+    git = payload.get("git") if isinstance(payload.get("git"), dict) else {}
+    if git.get("provider") != "github":
+        return "not_recorded: only GitHub repositories are stored in this version"
+    ref = _repo_ref_from_url(str(git.get("repository_url") or ""))
+    if ref is None:
+        return "not_recorded: the repository URL does not name owner/repository"
+    branch = str(git.get("default_branch") or "main")
+    try:
+        check_default_branch(branch)
+    except ConnectionDetailError:
+        return "not_recorded: the default branch name is not valid"
+    source = str(git.get("source_name") or "") or None
+    if source is not None:
+        try:
+            known = load_registry(os.environ)
+        except RegistryError:
+            known = {}
+        if source not in known:
+            source = None  # a name removed from the registry since the draft was saved is not linked
+    engine = runtime_engine(request)
+    with engine.begin() as conn:
+        project_id = conn.execute(select(projects.c.id).where(projects.c.slug == project_slug)).scalar_one()
+        conn.execute(
+            repository_connections.insert().values(
+                project_id=project_id,
+                label="primary",
+                provider="github",
+                repo_ref=ref,
+                default_branch=branch,
+                credential_ref=None,
+                source_name=source,
+                status="unverified",
+            )
+        )
+        record(
+            conn,
+            project_id=project_id,
+            actor_type="user",
+            actor_id=identity.login,
+            action="repository.add",
+            outcome="allowed",
+            target_type="repository",
+            target_id="primary",
+            detail={"default_branch": branch, "via": "wizard", "source_linked": source is not None},
+        )
+    return "recorded"
+
+
 def create(
     draft_id: uuid.UUID,
     request: Request,
@@ -292,10 +400,11 @@ def create(
         if exc.status_code == 409:
             raise HTTPException(status_code=409, detail=PROJECT_SLUG_TAKEN_DETAIL) from exc
         raise
+    repository = _record_repository(request, created.slug, identity, row.payload or {})
     with runtime_engine(request).begin() as conn:
         conn.execute(
             update(project_drafts)
             .where(project_drafts.c.id == draft_id)
             .values(status="created", project_slug=created.slug, updated_at=datetime.now().astimezone())
         )
-    return {"slug": created.slug, "draft_id": str(draft_id), "steps": STEP_TITLES}
+    return {"slug": created.slug, "draft_id": str(draft_id), "steps": STEP_TITLES, "repository": repository}
