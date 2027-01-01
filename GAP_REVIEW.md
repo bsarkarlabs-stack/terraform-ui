@@ -49,6 +49,7 @@ The outgoing team’s 30 December handover identifies issues to investigate. No 
 | GAP-35 | P1 | Master §§8, 13, 16, 17.13 | Old phase order, manual branch preference, automatic UAT and mock acceptance can override stronger gates if mixed. | §17.13, §18 | Use revised dependency order, protected promotion and distinct live evidence. No real automatic apply. Respect actual branch rules. | G02 I04 Z03 |
 | GAP-36 | P1 | Master §§5, 9, 17.13 | Historical stack names, profile conventions, alarms, network and source host are unverified. | §5, §9 | Discover target-specific valid pairs and dependencies. Exercise missing inputs, private-runner unavailability and distinct state keys in fixtures. | D01 K02 H02 |
 | GAP-37 | P1 | Latest mandate | Platform push could trigger a deployment, or a stale build could be published. | §18 | Inspect triggers, verify exact destination, commit and policy. Require fresh-checkout tests before and after publication. No live deployment from this run. | Z02 Z03 Z04 |
+| GAP-38 | P1 | Integrator, PostgreSQL run `tests/db/test_schema_matches_migrations.py` on 12cd2b3 and ed1c00e | The model in `api/app/db/schema.py` does not define `apply_events` (table and index `ix_apply_events_operation`), but the migrations create it, so autogenerate reports a removed table and index. Predates 0037: 9e2349c does not touch it. | §17.11, §17.13 | Owner G03 (migration 0030). Reconcile the model and the migration, then rerun `test_schema_matches_migrations.py` on PostgreSQL 16 with 0 failures. | G03 |
 
 ## Disposition
 
